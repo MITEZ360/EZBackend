@@ -2,6 +2,8 @@ package routemanage
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -23,6 +25,10 @@ type PolicyService struct {
 	log    *zap.Logger
 	res    *routekit.Resolver
 	synced time.Time
+	// sig 是上一次真正生效的覆盖集合指纹。Watch 每 15 秒无脑重载一次，
+	// 没有它就只能每次都打日志，一天几千行"覆盖已载入"把有效信息冲掉。
+	sig    string
+	loaded bool
 }
 
 // NewPolicyService 创建覆盖服务。
@@ -87,9 +93,34 @@ func (s *PolicyService) Resync() error {
 	}
 	applied := s.res.SetOverrides(out)
 	s.synced = time.Now()
-	s.log.Info("接口鉴权覆盖已载入",
-		zap.Int("覆盖行", len(rows)), zap.Int("生效", applied))
+
+	// 只在生效集合真的变了的时候打 Info：轮询式重载绝大多数轮次都是空转，
+	// 每轮一条日志会让"谁改了鉴权"这件事淹没在噪音里。
+	sig := overrideSig(out)
+	if !s.loaded || sig != s.sig {
+		s.loaded, s.sig = true, sig
+		s.log.Info("接口鉴权覆盖已载入",
+			zap.Int("覆盖行", len(rows)), zap.Int("生效", applied))
+	} else {
+		s.log.Debug("接口鉴权覆盖无变化", zap.Int("生效", applied))
+	}
 	return nil
+}
+
+// overrideSig 生成与顺序无关的覆盖集合指纹。
+//
+// 用排序后的字符串拼接而不是哈希：集合最多几百条，拼接的开销可忽略，
+// 而指纹在日志/调试时能直接读出来，比一串哈希有用。
+func overrideSig(out []routekit.Override) string {
+	if len(out) == 0 {
+		return ""
+	}
+	items := make([]string, 0, len(out))
+	for _, o := range out {
+		items = append(items, o.Method+" "+o.Path+" "+o.Kind+" "+o.Perm)
+	}
+	sort.Strings(items)
+	return strings.Join(items, "\n")
 }
 
 // Watch 定期重载覆盖，保证多实例环境下"改了这边、那边也生效"。
