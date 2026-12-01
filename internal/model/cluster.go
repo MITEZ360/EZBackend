@@ -46,7 +46,7 @@ func (ClusterNode) TableName() string { return "sys_cluster_node" }
 type ClusterCommand struct {
 	Base
 	Action    string `gorm:"size:32;index;not null" json:"action"`
-	Scope     string `gorm:"size:16" json:"scope"`  // all / selected
+	Scope     string `gorm:"size:16" json:"scope"`        // all / selected
 	Status    string `gorm:"size:16;index" json:"status"` // pending / running / success / partial / failed
 	Payload   string `gorm:"type:text" json:"payload,omitempty"`
 	Total     int    `gorm:"not null;default:0" json:"total"`

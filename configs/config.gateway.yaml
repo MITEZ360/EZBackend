@@ -37,3 +37,7 @@ gov:
   announce: true
   # 对外声明的 host，留空取主机名。跨机部署或需要健康检查时改成真实可达地址。
   advertise_addr: ""
+  # 停机时先摘流再关监听：摘流后等这么久（默认 5s）让实例表传播到所有数据面，
+  # 再进入 server.shutdown_timeout 等在途请求跑完。总停机预算约
+  # drain_delay + shutdown_timeout + 2s，容器 terminationGracePeriodSeconds 要大于它。
+  # drain_delay: 5s

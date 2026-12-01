@@ -4,6 +4,8 @@ import type {
   DeptNode,
   DictItem,
   DictTypeRow,
+  EnvPublic,
+  EnvRow,
   ListQuery,
   MenuNode,
   NoticeRow,
@@ -139,4 +141,28 @@ export const noticeApi = {
   create: (payload: NoticePayload) => api.post<NoticeRow>('/notices', payload),
   update: (id: string, payload: NoticePayload) => api.put<void>(`/notices/${id}`, payload),
   remove: (id: string) => api.del<void>(`/notices/${id}`),
+}
+
+/* ------------------------------------------------------------------ 环境 */
+export interface EnvPayload {
+  name: string
+  env: string
+  scheme: 'http' | 'https'
+  host: string
+  port: number
+  color: string
+  sort: number
+  status: number
+  remark?: string
+}
+
+export const environmentApi = {
+  /** 本环境标识：公开接口，登录页也要用 */
+  current: () => api.get<EnvPublic>('/public/environment', undefined, { silent: true }),
+  list: (query: ListQuery) => api.get<PageResult<EnvRow>>('/environments', query),
+  /** 可跳转环境（登录后）：设置页未授权时页头仍能切换 */
+  switchable: () => api.get<EnvRow[]>('/environments/switchable'),
+  create: (payload: EnvPayload) => api.post<EnvRow>('/environments', payload),
+  update: (id: string, payload: EnvPayload) => api.put<void>(`/environments/${id}`, payload),
+  remove: (id: string) => api.del<void>(`/environments/${id}`),
 }

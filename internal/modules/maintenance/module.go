@@ -4,12 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/backup"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -38,19 +36,19 @@ func setup(c *modulekit.Context) error {
 	svc := backup.NewService(c.DB, c.Config.Backup, c.Config.DB, c.Config.Storage, c.Log)
 	h := NewHandler(svc, c.Migration, c.MigrationMode)
 
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/maintenance/backups", middleware.RequirePerm("ops:backup:list"), h.Backups)
-		g.POST("/maintenance/backups", middleware.RequirePerm("ops:backup:create"), h.CreateBackup)
-		g.GET("/maintenance/backups/:name/meta", middleware.RequirePerm("ops:backup:list"), h.BackupMeta)
-		g.GET("/maintenance/backups/:name/download", middleware.RequirePerm("ops:backup:list"), h.DownloadBackup)
-		g.POST("/maintenance/backups/:name/verify", middleware.RequirePerm("ops:backup:list"), h.VerifyBackup)
-		g.POST("/maintenance/backups/:name/restore", middleware.RequirePerm("ops:backup:restore"), h.RestoreBackup)
-		g.DELETE("/maintenance/backups/:name", middleware.RequirePerm("ops:backup:delete"), h.DeleteBackup)
-		g.GET("/maintenance/prune-plan", middleware.RequirePerm("ops:backup:list"), h.PrunePlan)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/maintenance/backups", routekit.Perm("ops:backup:list"), h.Backups)
+		g.POST("/maintenance/backups", routekit.Perm("ops:backup:create"), h.CreateBackup)
+		g.GET("/maintenance/backups/:name/meta", routekit.Perm("ops:backup:list"), h.BackupMeta)
+		g.GET("/maintenance/backups/:name/download", routekit.Perm("ops:backup:list"), h.DownloadBackup)
+		g.POST("/maintenance/backups/:name/verify", routekit.Perm("ops:backup:list"), h.VerifyBackup)
+		g.POST("/maintenance/backups/:name/restore", routekit.Perm("ops:backup:restore"), h.RestoreBackup)
+		g.DELETE("/maintenance/backups/:name", routekit.Perm("ops:backup:delete"), h.DeleteBackup)
+		g.GET("/maintenance/prune-plan", routekit.Perm("ops:backup:list"), h.PrunePlan)
 
-		g.GET("/maintenance/migrations", middleware.RequirePerm("ops:backup:list"), h.MigrationStatus)
-		g.POST("/maintenance/migrations/up", middleware.RequirePerm("ops:backup:restore"), h.MigrateUp)
-		g.POST("/maintenance/migrations/down", middleware.RequirePerm("ops:backup:restore"), h.MigrateDown)
+		g.GET("/maintenance/migrations", routekit.Perm("ops:backup:list"), h.MigrationStatus)
+		g.POST("/maintenance/migrations/up", routekit.Perm("ops:backup:restore"), h.MigrateUp)
+		g.POST("/maintenance/migrations/down", routekit.Perm("ops:backup:restore"), h.MigrateDown)
 	})
 
 	c.Job("db.backup", func(ctx context.Context, _ map[string]any) (string, error) {

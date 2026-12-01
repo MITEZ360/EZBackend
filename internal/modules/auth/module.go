@@ -1,11 +1,10 @@
 package auth
 
 import (
-	"github.com/gin-gonic/gin"
-
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/modules/menu"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -36,35 +35,35 @@ func setup(c *modulekit.Context) error {
 	// 供给服务实例而不是复制一份令牌逻辑。
 	c.Provide("auth", svc)
 
-	c.Public(func(g *gin.RouterGroup) {
-		g.GET("/auth/captcha", h.Captcha)
-		g.POST("/auth/login", h.Login)
-		g.POST("/auth/refresh", h.Refresh)
-		g.GET("/public/config", h.PublicConfig)
+	c.Public(func(g *routekit.Router) {
+		g.GET("/auth/captcha", routekit.Anon("登录前需要图形验证码"), h.Captcha)
+		g.POST("/auth/login", routekit.Anon("登录入口"), h.Login)
+		g.POST("/auth/refresh", routekit.Anon("访问令牌过期后用刷新令牌换取新令牌"), h.Refresh)
+		g.GET("/public/config", routekit.Anon("登录页需要站点名称、Logo 等品牌配置"), h.PublicConfig)
 
 		// 配置化第三方登录：渠道列表、发起授权与回调均无需登录。
-		g.GET("/oauth/providers", h.OAuthProviders)
-		g.GET("/oauth/authorize/:name", h.OAuthAuthorize)
-		g.GET("/oauth/callback/:name", h.OAuthCallback)
+		g.GET("/oauth/providers", routekit.Anon("登录页展示可用的第三方登录渠道"), h.OAuthProviders)
+		g.GET("/oauth/authorize/:name", routekit.Anon("第三方登录跳转入口，由浏览器直接打开"), h.OAuthAuthorize)
+		g.GET("/oauth/callback/:name", routekit.Anon("第三方渠道回调，请求来自外部站点"), h.OAuthCallback)
 	})
 
-	c.Authed(func(g *gin.RouterGroup) {
-		g.POST("/auth/logout", h.Logout)
-		g.GET("/auth/profile", h.Profile)
-		g.PUT("/auth/profile", h.UpdateProfile)
-		g.PUT("/auth/preferences", h.UpdatePreferences)
-		g.PUT("/auth/password", h.ChangePassword)
-		g.POST("/auth/totp/setup", h.SetupTOTP)
-		g.POST("/auth/totp/enable", h.EnableTOTP)
-		g.POST("/auth/totp/disable", h.DisableTOTP)
-		g.POST("/auth/totp/recovery", h.RegenerateRecoveryCodes)
-		g.GET("/auth/sessions", h.Sessions)
-		g.DELETE("/auth/sessions/:id", h.RevokeSession)
+	c.Authed(func(g *routekit.Router) {
+		g.POST("/auth/logout", routekit.SelfLocked(), h.Logout)
+		g.GET("/auth/profile", routekit.SelfLocked(), h.Profile)
+		g.PUT("/auth/profile", routekit.SelfLocked(), h.UpdateProfile)
+		g.PUT("/auth/preferences", routekit.SelfLocked(), h.UpdatePreferences)
+		g.PUT("/auth/password", routekit.SelfLocked(), h.ChangePassword)
+		g.POST("/auth/totp/setup", routekit.SelfLocked(), h.SetupTOTP)
+		g.POST("/auth/totp/enable", routekit.SelfLocked(), h.EnableTOTP)
+		g.POST("/auth/totp/disable", routekit.SelfLocked(), h.DisableTOTP)
+		g.POST("/auth/totp/recovery", routekit.SelfLocked(), h.RegenerateRecoveryCodes)
+		g.GET("/auth/sessions", routekit.SelfLocked(), h.Sessions)
+		g.DELETE("/auth/sessions/:id", routekit.SelfLocked(), h.RevokeSession)
 
 		// 第三方账号绑定（需登录）。静态段与 :name 分在不同层级，避免 Gin 通配冲突。
-		g.GET("/oauth/bindings", h.OAuthBindings)
-		g.POST("/oauth/bind/:name", h.OAuthBind)
-		g.DELETE("/oauth/bindings/:name", h.OAuthUnbind)
+		g.GET("/oauth/bindings", routekit.SelfLocked(), h.OAuthBindings)
+		g.POST("/oauth/bind/:name", routekit.SelfLocked(), h.OAuthBind)
+		g.DELETE("/oauth/bindings/:name", routekit.SelfLocked(), h.OAuthUnbind)
 	})
 	return nil
 }

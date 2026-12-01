@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/mailer"
 	"github.com/MITEZ360/tenon/internal/platform/migrate"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/storage"
 	"github.com/MITEZ360/tenon/pkg/event"
 )
@@ -71,6 +71,12 @@ type Context struct {
 	Instance string
 	// Routes 返回已注册路由的快照，装配完成后才可调用。
 	Routes func() []Route
+	// Policy 返回每条路由的鉴权声明，装配完成后才可调用。路由管理页据此
+	// 展示"这条接口受哪个权限点保护"，不再依赖定时维护的目录文件。
+	Policy func() []routekit.Route
+	// Resolver 是「代码默认 + 后台覆盖」的策略解析器。模块只能读它，
+	// 覆盖写库由 routemanage 模块自己负责，平台层不反向依赖任何模块。
+	Resolver *routekit.Resolver
 	// Restart 请求进程原地重启；集群与监控模块使用。
 	Restart func()
 	// Sessions 由认证模块在 Setup 中赋值，供鉴权中间件校验会话。
@@ -79,9 +85,11 @@ type Context struct {
 	Auditor Auditor
 
 	// ---- 装配收集 ----
-	public []func(*gin.RouterGroup)
-	authed []func(*gin.RouterGroup)
-	open   []func(*gin.RouterGroup)
+	public []RouteGroup
+	authed []RouteGroup
+	open   []RouteGroup
+	// module 当前正在装配的模块名，由框架在 Setup 前置位，用于给路由打来源标记。
+	module string
 	jobs   map[string]JobFunc
 	svcs   map[string]any
 	after  []func(*Context) error
@@ -98,14 +106,30 @@ func NewContext(base Context) *Context {
 	return &c
 }
 
+// RouteGroup 是一组待挂载的路由，连同声明它的模块名。
+type RouteGroup struct {
+	Module string
+	Fn     func(*routekit.Router)
+}
+
+// SetModule 由框架在调用模块 Setup 之前设置，模块不应调用。
+func (c *Context) SetModule(name string) { c.module = name }
+
 // Public 注册无需登录的接口，挂在 /api/v1 下，按 IP 限流。
-func (c *Context) Public(fn func(*gin.RouterGroup)) { c.public = append(c.public, fn) }
+// 每条路由必须用 routekit.Anon 说明为什么可以匿名。
+func (c *Context) Public(fn func(*routekit.Router)) { c.public = append(c.public, c.bind(fn)) }
 
 // Authed 注册登录后接口，挂在 /api/v1 下，带认证、限流与审计。
-func (c *Context) Authed(fn func(*gin.RouterGroup)) { c.authed = append(c.authed, fn) }
+// 每条路由必须声明 routekit.Perm（权限点）或 routekit.Self（登录即可）。
+func (c *Context) Authed(fn func(*routekit.Router)) { c.authed = append(c.authed, c.bind(fn)) }
 
 // Open 注册程序调用接口，挂在 /api/open/v1 下，用 API 密钥认证。
-func (c *Context) Open(fn func(*gin.RouterGroup)) { c.open = append(c.open, fn) }
+// 策略写 routekit.Perm，编码即密钥所需的 scope。
+func (c *Context) Open(fn func(*routekit.Router)) { c.open = append(c.open, c.bind(fn)) }
+
+func (c *Context) bind(fn func(*routekit.Router)) RouteGroup {
+	return RouteGroup{Module: c.module, Fn: fn}
+}
 
 // Job 注册任务实现。handler 必须与 Spec.Jobs 里声明的 Handler 同名。
 func (c *Context) Job(handler string, fn JobFunc) {
@@ -160,9 +184,9 @@ func Need[T any](c *Context, name string) (T, error) {
 }
 
 // PublicRoutes / AuthedRoutes / OpenRoutes 供框架挂载，模块不应调用。
-func (c *Context) PublicRoutes() []func(*gin.RouterGroup) { return c.public }
-func (c *Context) AuthedRoutes() []func(*gin.RouterGroup) { return c.authed }
-func (c *Context) OpenRoutes() []func(*gin.RouterGroup)   { return c.open }
+func (c *Context) PublicRoutes() []RouteGroup { return c.public }
+func (c *Context) AuthedRoutes() []RouteGroup { return c.authed }
+func (c *Context) OpenRoutes() []RouteGroup   { return c.open }
 
 // RunAfter 依次执行装配完成回调，供框架调用。
 func (c *Context) RunAfter() error {

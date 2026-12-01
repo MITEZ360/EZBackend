@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElConfigProvider } from 'element-plus'
 import { currentLocale, elementLocale } from '@/i18n'
 import { applyDocumentTitle } from '@/router'
+import { useEnvironmentStore } from '@/stores/environment'
 
 // 包一层 ConfigProvider，语言切换时 Element Plus 内置文案（分页/日期/空态等）同步更新。
 const locale = computed(() => elementLocale())
 const route = useRoute()
+
+// 环境标识是公开接口：登录页也要按环境配色与显示环境名，所以在这里拉一次。
+const env = useEnvironmentStore()
+onMounted(() => env.loadCurrent())
 
 // 语言变化时重建页面组件：保证非响应式的静态表格配置、表单规则等也跟随新语言。
 // 用当前语言作为 key，配合下方的 document.title 同步完成整页文案刷新。

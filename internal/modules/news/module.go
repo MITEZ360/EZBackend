@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -25,8 +23,15 @@ func init() {
 			{ID: "m_news", Parent: "m_content", Name: "资讯列表", Type: model.MenuPage, Path: "/content/news",
 				Icon: "file-text", Perm: "content:news:list", Sort: 1},
 			{ID: "m_news_view", Parent: "m_news", Name: "查看资讯", Type: model.MenuButton, Perm: "content:news:view"},
+			// 编辑与上下架共用一个权限点：两者都是日常运营动作，且都可撤销。
+			// 删除单独一个，因为它不可恢复。
+			{ID: "m_news_edit", Parent: "m_news", Name: "编辑资讯", Type: model.MenuButton, Perm: "content:news:edit"},
 			{ID: "m_news_del", Parent: "m_news", Name: "删除资讯", Type: model.MenuButton, Perm: "content:news:delete"},
 			{ID: "m_news_cleanup", Parent: "m_news", Name: "手动清理", Type: model.MenuButton, Perm: "content:news:cleanup"},
+			// 开放接口的两个 scope 也登记成权限点：签发 API 密钥时只能用
+			// 自己已获得的权限，否则"密钥 scope"会绕过 RBAC 变成后门。
+			{ID: "m_news_api_read", Parent: "m_news", Name: "开放读接口", Type: model.MenuButton, Perm: "news:read"},
+			{ID: "m_news_api_ingest", Parent: "m_news", Name: "开放推送接口", Type: model.MenuButton, Perm: "news:ingest"},
 			{ID: "m_news_source", Parent: "m_content", Name: "数据源", Type: model.MenuPage, Path: "/content/source",
 				Icon: "server", Perm: "content:news:list", Sort: 2},
 			{ID: "m_news_source_edit", Parent: "m_news_source", Name: "维护数据源", Type: model.MenuButton, Perm: "content:news:source"},
@@ -51,30 +56,34 @@ func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Cache, c.Log, c.Config.News.RetentionDays)
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/news/stats", middleware.RequirePerm("content:news:list"), h.Stats)
-		g.GET("/news", middleware.RequirePerm("content:news:list"), h.List)
-		g.GET("/news/:id", middleware.RequirePerm("content:news:view"), h.Detail)
-		g.DELETE("/news/:id", middleware.RequirePerm("content:news:delete"), h.Delete)
-		g.POST("/news/cleanup", middleware.RequirePerm("content:news:cleanup"), h.Cleanup)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/news/stats", routekit.Perm("content:news:list"), h.Stats)
+		g.GET("/news", routekit.Perm("content:news:list"), h.List)
+		g.GET("/news/:id", routekit.Perm("content:news:view"), h.Detail)
+		g.PUT("/news/:id", routekit.Perm("content:news:edit"), h.Update)
+		g.PUT("/news/:id/status", routekit.Perm("content:news:edit"), h.SetStatus)
+		g.DELETE("/news/:id", routekit.Perm("content:news:delete"), h.Delete)
+		g.POST("/news/cleanup", routekit.Perm("content:news:cleanup"), h.Cleanup)
 
-		g.GET("/news-sources", middleware.RequirePerm("content:news:list"), h.Sources)
-		g.POST("/news-sources", middleware.RequirePerm("content:news:source"), h.CreateSource)
-		g.PUT("/news-sources/:id", middleware.RequirePerm("content:news:source"), h.UpdateSource)
-		g.DELETE("/news-sources/:id", middleware.RequirePerm("content:news:delete"), h.DeleteSource)
+		g.GET("/news-sources", routekit.Perm("content:news:list"), h.Sources)
+		g.POST("/news-sources", routekit.Perm("content:news:source"), h.CreateSource)
+		g.PUT("/news-sources/:id", routekit.Perm("content:news:source"), h.UpdateSource)
+		g.DELETE("/news-sources/:id", routekit.Perm("content:news:delete"), h.DeleteSource)
 
-		g.GET("/news-categories", middleware.RequirePerm("content:news:list"), h.Categories)
-		g.POST("/news-categories", middleware.RequirePerm("content:news:category"), h.CreateCategory)
-		g.PUT("/news-categories/:id", middleware.RequirePerm("content:news:category"), h.UpdateCategory)
-		g.DELETE("/news-categories/:id", middleware.RequirePerm("content:news:delete"), h.DeleteCategory)
+		g.GET("/news-categories", routekit.Perm("content:news:list"), h.Categories)
+		g.POST("/news-categories", routekit.Perm("content:news:category"), h.CreateCategory)
+		g.PUT("/news-categories/:id", routekit.Perm("content:news:category"), h.UpdateCategory)
+		g.DELETE("/news-categories/:id", routekit.Perm("content:news:delete"), h.DeleteCategory)
 	})
 
+	// 开放接口的默认值：读默认公开（端侧不登录也能看），写必须密钥。
+	// 两者都能在后台改——想收紧成"必须带密钥"就把读接口改成 api_key。
 	open := NewOpenHandler(svc)
-	c.Open(func(g *gin.RouterGroup) {
-		g.POST("/news/batch", middleware.RequirePerm("news:ingest"), open.Ingest)
-		g.GET("/news/meta", middleware.RequirePerm("news:read"), open.Meta)
-		g.GET("/news", middleware.RequirePerm("news:read"), open.List)
-		g.GET("/news/:id", middleware.RequirePerm("news:read"), open.Detail)
+	c.Open(func(g *routekit.Router) {
+		g.POST("/news/batch", routekit.APIKey("news:ingest"), open.Ingest)
+		g.GET("/news/meta", routekit.Public("资讯分类与源等元信息，端侧启动即需要"), open.Meta)
+		g.GET("/news", routekit.Public("资讯列表，端侧不登录也可浏览"), open.List)
+		g.GET("/news/:id", routekit.Public("资讯详情，端侧不登录也可浏览"), open.Detail)
 	})
 
 	// 资讯是滚动窗口数据，清理任务与业务同生命周期，不依赖外部调度。

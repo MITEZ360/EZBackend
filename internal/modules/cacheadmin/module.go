@@ -1,11 +1,9 @@
 package cacheadmin
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -27,11 +25,11 @@ func init() {
 
 func setup(c *modulekit.Context) error {
 	h := NewHandler(NewService(c.Cache))
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/cache/overview", middleware.RequirePerm("ops:cache:list"), h.Overview)
-		g.GET("/cache/keys", middleware.RequirePerm("ops:cache:list"), h.Keys)
-		g.DELETE("/cache/keys", middleware.RequirePerm("ops:cache:delete"), h.Delete)
-		g.POST("/cache/flush", middleware.RequirePerm("ops:cache:flush"), h.Flush)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/cache/overview", routekit.Perm("ops:cache:list"), h.Overview)
+		g.GET("/cache/keys", routekit.Perm("ops:cache:list"), h.Keys)
+		g.DELETE("/cache/keys", routekit.Perm("ops:cache:delete"), h.Delete)
+		g.POST("/cache/flush", routekit.Perm("ops:cache:flush"), h.Flush)
 	})
 	return nil
 }

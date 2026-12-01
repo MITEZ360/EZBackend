@@ -371,6 +371,66 @@ func (s *Service) SetStatus(ctx context.Context, id, status string) error {
 	return nil
 }
 
+// MarkDraining 把实例置为 draining：从负载均衡列表摘除，但在途请求继续完成。
+//
+// 与 offline 的区别在心跳的处理：offline 会被下一次心跳改回 online（进程还
+// 活着就说明它其实可用），而 draining 是主动声明的意向——心跳不会覆盖它，
+// 只能显式恢复，或者等实例真的失联后被回收。蓝绿切换里"老实例留着不杀、
+// 只是不再接新流量"靠的就是这个语义。
+func (s *Service) MarkDraining(ctx context.Context, service, instanceID string) error {
+	instanceID = strings.TrimSpace(instanceID)
+	if instanceID == "" {
+		return errs.Validation("缺少实例标识")
+	}
+	q := func() *gorm.DB {
+		tx := s.db.WithContext(ctx).Model(&model.GovInstance{}).Where("instance_id = ?", instanceID)
+		if service = strings.TrimSpace(service); service != "" {
+			tx = tx.Where("service_id = ?", service)
+		}
+		return tx
+	}
+	// 计数与更新各建一条语句：GORM 的 Count 会把统计子句留在 Statement 上，
+	// 复用同一个 *gorm.DB 去 Update 会拼出 "ambiguous column name" 这种语法错。
+	var count int64
+	if err := q().Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return errs.NotFound("实例不存在")
+	}
+	if err := q().Update("status", "draining").Error; err != nil {
+		return err
+	}
+	s.bump()
+	return nil
+}
+
+// reapStale 把心跳超时的实例置为 offline。
+//
+// 快照构建时已经按 last_seen 过滤，数据面早就看不到这些实例；但服务目录里
+// 它们还挂在 online 上，运维看到的是"三小时前在线"。状态与事实不一致比
+// 直接报错更容易误导人——排查故障时会以为那台还在接流量。
+//
+// 阈值与 govserver 的 offlineAfter 必须一致，否则会出现"网关照发、页面说
+// 在线"和"页面说离线、网关还在发"两种矛盾，前者是事故，后者是噪音。
+func (s *Service) reapStale(ctx context.Context) {
+	cutoff := time.Now().Add(-staleAfter)
+	res := s.db.WithContext(ctx).Model(&model.GovInstance{}).
+		Where("status <> ? AND last_seen < ?", "offline", cutoff).
+		Update("status", "offline")
+	if res.Error != nil {
+		s.log.Warn("回收失联实例失败", zap.Error(res.Error))
+		return
+	}
+	if res.RowsAffected > 0 {
+		s.log.Info("心跳超时的实例已置为离线", zap.Int64("count", res.RowsAffected))
+		s.bump()
+	}
+}
+
+// staleAfter 是实例失联的判定阈值，与 govserver.offlineAfter 保持一致。
+const staleAfter = 90 * time.Second
+
 // VersionView 是版本分布的一项。
 type VersionView struct {
 	Service string `json:"service"`
@@ -393,11 +453,22 @@ func (s *Service) Start(ctx context.Context) {
 	s.syncSelf(ctx)
 	go s.loop(ctx, 30*time.Second, s.heartbeatSelf)
 	go s.loop(ctx, 10*time.Second, s.checkHealth)
+	go s.loop(ctx, 15*time.Second, s.reapStale)
 }
 
-// Close 停止后台循环。
+// Close 停止后台循环，并把本进程自己的实例登记置为 draining。
 func (s *Service) Close() {
-	s.stopOnce.Do(func() { close(s.stop) })
+	s.stopOnce.Do(func() {
+		// 控制面自己也在服务目录里。退出前同样要摘流，否则重启后会留下
+		// 一条"在线、但心跳停在退出那一刻"的记录，最长 90 秒才被回收。
+		if s.cfg != nil && s.cfg.Server.Port > 0 {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = s.MarkDraining(ctx, s.selfService(),
+				fmt.Sprintf("%s:%d", s.advertiseHost(), s.cfg.Server.Port))
+			cancel()
+		}
+		close(s.stop)
+	})
 }
 
 func (s *Service) loop(ctx context.Context, interval time.Duration, fn func(context.Context)) {

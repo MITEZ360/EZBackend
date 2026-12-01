@@ -15,6 +15,7 @@ import (
 
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/internal/platform/lifecycle"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/response"
 	"github.com/MITEZ360/tenon/pkg/utils"
@@ -240,5 +241,21 @@ func Timeout(d time.Duration) gin.HandlerFunc {
 		if ctx.Err() == context.DeadlineExceeded && !c.Writer.Written() {
 			response.FailMsg(c, http.StatusServiceUnavailable, 50300, "请求处理超时")
 		}
+	}
+}
+
+// Inflight 统计在途请求数，供优雅停机判断"活干完了没有"。
+//
+// 必须挂在整个中间件链的最外层：挂在里面会漏掉被限流、鉴权提前拦下的
+// 请求，停机时就会多算；更糟的是漏掉 defer 的机会，计数只增不减。
+func Inflight(state *lifecycle.State) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if state == nil {
+			c.Next()
+			return
+		}
+		done := state.Enter()
+		defer done()
+		c.Next()
 	}
 }

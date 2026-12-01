@@ -1,11 +1,9 @@
 package file
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -28,11 +26,11 @@ func init() {
 
 func setup(c *modulekit.Context) error {
 	h := NewHandler(NewService(c.DB, c.Config, c.Storage, c.Log))
-	c.Authed(func(g *gin.RouterGroup) {
-		g.POST("/files", middleware.RequirePerm("ops:file:upload"), h.Upload)
-		g.GET("/files", middleware.RequirePerm("ops:file:list"), h.List)
-		g.GET("/files/:id/download", middleware.RequirePerm("ops:file:list"), h.Download)
-		g.DELETE("/files/:id", middleware.RequirePerm("ops:file:delete"), h.Delete)
+	c.Authed(func(g *routekit.Router) {
+		g.POST("/files", routekit.Perm("ops:file:upload"), h.Upload)
+		g.GET("/files", routekit.Perm("ops:file:list"), h.List)
+		g.GET("/files/:id/download", routekit.Perm("ops:file:list"), h.Download)
+		g.DELETE("/files/:id", routekit.Perm("ops:file:delete"), h.Delete)
 	})
 	return nil
 }

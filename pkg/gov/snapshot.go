@@ -47,12 +47,27 @@ type Route struct {
 	Headers  map[string]string `json:"headers,omitempty"`
 	Query    map[string]string `json:"query,omitempty"`
 
-	Service   string `json:"service"`
-	Version   string `json:"version,omitempty"`
-	Weight    int    `json:"weight"`
-	Strip     bool   `json:"strip"`
-	TimeoutMs int    `json:"timeoutMs"`
-	Retries   int    `json:"retries"`
+	Service string `json:"service"`
+	// Version 是"只转发到这个版本"，等价于只有一条 100% 的 Split。
+	// Splits 非空时以 Splits 为准，Version 被忽略（控制面在保存时已清空）。
+	Version string `json:"version,omitempty"`
+	// Splits 是按实例版本分流的权重表，用于灰度放量与蓝绿切换。
+	// 权重只表达比例，不要求和为 100：1:99 与 10:990 等价。
+	Splits    []Split `json:"splits,omitempty"`
+	Weight    int     `json:"weight"`
+	Strip     bool    `json:"strip"`
+	TimeoutMs int     `json:"timeoutMs"`
+	Retries   int     `json:"retries"`
+}
+
+// Split 是一条按版本分流的分配项。
+//
+// 版本对应实例上自报的 Version，与 Kubernetes 的 subset、Istio
+// VirtualService 的 destination weight 是同一个概念：先按版本分流，
+// 再在版本内部按实例权重轮询。
+type Split struct {
+	Version string `json:"version"`
+	Weight  int    `json:"weight"`
 }
 
 // RoutePayload 是 route 分区的载荷。

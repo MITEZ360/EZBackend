@@ -3,12 +3,10 @@ package registry
 import (
 	"context"
 
-	"github.com/gin-gonic/gin"
-
 	"github.com/MITEZ360/tenon/internal/govserver"
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -39,21 +37,22 @@ func setup(c *modulekit.Context) error {
 	// 供 route / configcenter 复用：路由校验要确认目标服务存在。
 	c.Provide("registry", svc)
 
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/gov/services", middleware.RequirePerm("registry:service:list"), h.Services)
-		g.POST("/gov/services", middleware.RequirePerm("registry:service:create"), h.CreateService)
-		g.PUT("/gov/services/:id", middleware.RequirePerm("registry:service:update"), h.UpdateService)
-		g.DELETE("/gov/services/:id", middleware.RequirePerm("registry:service:delete"), h.DeleteService)
-		g.GET("/gov/instances", middleware.RequirePerm("registry:service:list"), h.Instances)
-		g.PUT("/gov/instances/:id/status", middleware.RequirePerm("registry:instance:update"), h.SetStatus)
-		g.GET("/gov/versions", middleware.RequirePerm("registry:service:list"), h.Versions)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/gov/services", routekit.Perm("registry:service:list"), h.Services)
+		g.POST("/gov/services", routekit.Perm("registry:service:create"), h.CreateService)
+		g.PUT("/gov/services/:id", routekit.Perm("registry:service:update"), h.UpdateService)
+		g.DELETE("/gov/services/:id", routekit.Perm("registry:service:delete"), h.DeleteService)
+		g.GET("/gov/instances", routekit.Perm("registry:service:list"), h.Instances)
+		g.PUT("/gov/instances/:id/status", routekit.Perm("registry:instance:update"), h.SetStatus)
+		g.GET("/gov/versions", routekit.Perm("registry:service:list"), h.Versions)
 	})
 
 	// 业务进程注册与续约：不能走用户会话，用内置令牌。
-	c.Public(func(g *gin.RouterGroup) {
-		g.POST("/gov/instances/register", h.internalOnly(), h.Register)
-		g.POST("/gov/instances/heartbeat", h.internalOnly(), h.Heartbeat)
-		g.DELETE("/gov/instances/:id", h.internalOnly(), h.Deregister)
+	c.Public(func(g *routekit.Router) {
+		g.POST("/gov/instances/register", routekit.Anon("服务实例自注册，由内部令牌鉴权"), h.internalOnly(), h.Register)
+		g.POST("/gov/instances/heartbeat", routekit.Anon("服务实例心跳，由内部令牌鉴权"), h.internalOnly(), h.Heartbeat)
+		g.POST("/gov/instances/drain", routekit.Anon("实例排空通知，由内部令牌鉴权"), h.internalOnly(), h.Drain)
+		g.DELETE("/gov/instances/:id", routekit.Anon("实例注销，由内部令牌鉴权"), h.internalOnly(), h.Deregister)
 	})
 
 	c.OnStart(func(ctx context.Context) error {

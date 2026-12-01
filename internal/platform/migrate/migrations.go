@@ -375,5 +375,102 @@ func (r *Runner) definitions() []definition {
 				return db.WithContext(ctx).Migrator().DropTable(&model.GovCommandTarget{}, &model.GovCommand{})
 			},
 		},
+		{
+			Version: 15,
+			Name:    "news_content_format",
+			// 资讯正文原来只有一种形态：纯文本。现在要同时承接 markdown
+			// 与富文本 HTML，加一列标记。存量数据全部是纯文本，
+			// 列默认值就是 plain，不需要回填。
+			// 只在当前发行版装了资讯模块、且表已存在时执行：
+			// 没有 news 的发行版凭空建一张空表只会留下垃圾。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				if !db.WithContext(ctx).Migrator().HasTable(&model.NewsArticle{}) {
+					return nil
+				}
+				return db.WithContext(ctx).AutoMigrate(&model.NewsArticle{})
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.NewsArticle{}) ||
+					!m.HasColumn(&model.NewsArticle{}, "ContentFormat") {
+					return nil
+				}
+				return m.DropColumn(&model.NewsArticle{}, "ContentFormat")
+			},
+		},
+		{
+			Version: 16,
+			Name:    "gov_route_splits",
+			// 路由增加按版本分流的权重表，用于灰度放量与蓝绿切换。
+			// 存量规则只可能有单值 version，Splits 为空即走旧语义，
+			// 不需要回填；只在装了治理模块、表已存在时执行。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				if !db.WithContext(ctx).Migrator().HasTable(&model.GovRoute{}) {
+					return nil
+				}
+				return db.WithContext(ctx).AutoMigrate(&model.GovRoute{})
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.GovRoute{}) || !m.HasColumn(&model.GovRoute{}, "Splits") {
+					return nil
+				}
+				return m.DropColumn(&model.GovRoute{}, "Splits")
+			},
+		},
+		{
+			Version: 17,
+			Name:    "sys_environment",
+			// 环境清单：页头据此列出可跳转的其他环境，并按 app.env 认出本环境。
+			// 这里只建表、不写数据——初始记录由模块装配时按 app.env 补，
+			// 迁移脚本不该依赖某个具体部署的环境标识。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				return db.WithContext(ctx).AutoMigrate(&model.SysEnvironment{})
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				return db.WithContext(ctx).Migrator().DropTable(&model.SysEnvironment{})
+			},
+		},
+		{
+			Version: 18,
+			Name:    "sys_environment_source",
+			// 环境条目区分来源：config（app.environments 里声明）与 ui（页面新增）。
+			// 老库补列并回填 ui——存量记录都是管理员手工录的，语义不变。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.SysEnvironment{}) {
+					return nil
+				}
+				if !m.HasColumn(&model.SysEnvironment{}, "Source") {
+					if err := m.AddColumn(&model.SysEnvironment{}, "Source"); err != nil {
+						return err
+					}
+				}
+				return db.WithContext(ctx).Model(&model.SysEnvironment{}).
+					Where("source IS NULL OR source = ''").
+					Update("source", model.EnvSourceUI).Error
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.SysEnvironment{}) ||
+					!m.HasColumn(&model.SysEnvironment{}, "Source") {
+					return nil
+				}
+				return m.DropColumn(&model.SysEnvironment{}, "Source")
+			},
+		},
+		{
+			Version: 19,
+			Name:    "sys_route_policy",
+			// 接口鉴权方式的后台覆盖表。空表即"全部按代码默认"，因此
+			// 建表失败应该阻断启动，而不是静默跳过——否则管理员改的档位会
+			// 在下次重启后无声失效。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				return db.WithContext(ctx).AutoMigrate(&model.RoutePolicy{})
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				return db.WithContext(ctx).Migrator().DropTable(&model.RoutePolicy{})
+			},
+		},
 	}
 }

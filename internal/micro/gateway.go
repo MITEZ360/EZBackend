@@ -182,16 +182,7 @@ func (g *Gateway) ApplySnapshot(snap *gov.Snapshot) error {
 
 // serveGov 按快照规则转发；重试只在响应未写出时进行。
 func (g *Gateway) serveGov(c *gin.Context, tbl *routeTable, rt *gov.Route) {
-	list := tbl.services[rt.Service]
-	if rt.Version != "" {
-		filtered := make([]gov.Instance, 0, len(list))
-		for _, ins := range list {
-			if ins.Version == rt.Version {
-				filtered = append(filtered, ins)
-			}
-		}
-		list = filtered
-	}
+	list := g.candidates(rt, tbl.services[rt.Service])
 	if len(list) == 0 {
 		response.Fail(c, errs.Unavailable("服务 "+rt.Service+" 无可用实例"))
 		return
@@ -203,13 +194,7 @@ func (g *Gateway) serveGov(c *gin.Context, tbl *routeTable, rt *gov.Route) {
 		c.Request = c.Request.WithContext(ctx)
 	}
 
-	retries := rt.Retries
-	if retries < 0 {
-		retries = 0
-	}
-	if retries > 3 {
-		retries = 3
-	}
+	retries := retriesFor(c.Request, rt.Retries)
 
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {
@@ -303,8 +288,9 @@ func (g *Gateway) match(path string) *Route {
 
 // serve 带重试地转发请求；重试仅发生在响应未写出时。
 func (g *Gateway) serve(c *gin.Context, rt *Route) {
+	retries := retriesFor(c.Request, g.retries)
 	var lastErr error
-	for attempt := 0; attempt <= g.retries; attempt++ {
+	for attempt := 0; attempt <= retries; attempt++ {
 		instance, err := g.pick(c.Request.Context(), rt)
 		if err != nil {
 			response.Fail(c, errs.Unavailable("服务不可用: "+err.Error()))
@@ -326,7 +312,7 @@ func (g *Gateway) serve(c *gin.Context, rt *Route) {
 			// 已经开始写响应，无法安全重试
 			break
 		}
-		if attempt < g.retries {
+		if attempt < retries {
 			g.log.Warn("网关转发失败，准备重试",
 				zap.String("prefix", rt.Prefix), zap.String("target", instance.Addr),
 				zap.Int("attempt", attempt+1), zap.Error(lastErr))

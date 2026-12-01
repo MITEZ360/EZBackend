@@ -222,3 +222,58 @@ func TestResolveDriverFromDSN(t *testing.T) {
 		}
 	}
 }
+
+// 环境清单是页头的跳转入口，写错等于多一个打不开的链接，启动时就该拦。
+func TestLoadAppEnvironments(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `
+app:
+  env: dev
+  environments:
+    - env: dev
+      name: 本地开发
+      scheme: http
+      host: 127.0.0.1
+      port: 9020
+      color: "#12b76a"
+    - env: prod
+      name: 生产环境
+      scheme: https
+      host: ops.example.com
+      port: 443
+      sort: 2
+`))
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if len(cfg.App.Environments) != 2 {
+		t.Fatalf("应解析出 2 条环境，实际 %d", len(cfg.App.Environments))
+	}
+	got := cfg.App.Environments[0]
+	if got.Env != "dev" || got.Host != "127.0.0.1" || got.Port != 9020 || got.Color != "#12b76a" {
+		t.Fatalf("解析结果不符: %+v", got)
+	}
+	if cfg.App.Environments[1].Sort != 2 {
+		t.Fatalf("sort 未解析: %+v", cfg.App.Environments[1])
+	}
+}
+
+func TestValidateAppEnvironmentsRejectsBadInput(t *testing.T) {
+	cases := map[string][]AppEnvironment{
+		"标识大写":   {{Env: "Prod", Host: "10.0.0.1"}},
+		"标识数字开头": {{Env: "1prod", Host: "10.0.0.1"}},
+		"标识重复":   {{Env: "dev", Host: "10.0.0.1"}, {Env: "dev", Host: "10.0.0.2"}},
+		"协议非法":   {{Env: "dev", Scheme: "ftp", Host: "10.0.0.1"}},
+		"端口越界":   {{Env: "dev", Port: 70000, Host: "10.0.0.1"}},
+		"配色非法":   {{Env: "dev", Color: "red", Host: "10.0.0.1"}},
+		"地址带协议":  {{Env: "dev", Host: "http://10.0.0.1"}},
+		"地址带路径":  {{Env: "dev", Host: "10.0.0.1/api"}},
+	}
+	for name, list := range cases {
+		if err := validateAppEnvironments(list); err == nil {
+			t.Errorf("%s 应被拒绝: %+v", name, list)
+		}
+	}
+	if err := validateAppEnvironments(nil); err != nil {
+		t.Fatalf("空清单应通过: %v", err)
+	}
+}

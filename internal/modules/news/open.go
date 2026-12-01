@@ -108,7 +108,7 @@ func (h *OpenHandler) List(c *gin.Context) {
 // @Router /api/open/v1/news/{id} [get]
 // KE:SWAGGER-END
 func (h *OpenHandler) Detail(c *gin.Context) {
-	a, err := h.svc.Get(c.Request.Context(), c.Param("id"), true)
+	a, err := h.svc.GetPublished(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		response.Fail(c, err)
 		return

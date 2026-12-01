@@ -1,11 +1,9 @@
 package user
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -43,21 +41,21 @@ func setup(c *modulekit.Context) error {
 	})
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/users", middleware.RequirePerm("system:user:list"), h.List)
-		g.POST("/users", middleware.RequirePerm("system:user:create"), h.Create)
-		g.GET("/users/:id", middleware.RequirePerm("system:user:list"), h.Get)
-		g.PUT("/users/:id", middleware.RequirePerm("system:user:update"), h.Update)
-		g.DELETE("/users/:id", middleware.RequirePerm("system:user:delete"), h.Delete)
-		g.PUT("/users/:id/status", middleware.RequirePerm("system:user:update"), h.SetStatus)
-		g.PUT("/users/:id/password", middleware.RequirePerm("system:user:reset"), h.ResetPassword)
-		g.DELETE("/users/:id/totp", middleware.RequirePerm("system:user:reset-totp"), h.ResetTOTP)
-		g.PUT("/users/:id/roles", middleware.RequirePerm("system:user:update"), h.SetRoles)
-		g.GET("/options/users", middleware.RequirePerm("system:user:list"), h.Options)
-		g.GET("/exports/users", middleware.RequirePerm("system:user:export"), h.Export)
-		g.POST("/users/batch-delete", middleware.RequirePerm("system:user:delete"), h.BatchDelete)
-		g.GET("/imports/users/template", middleware.RequirePerm("system:user:create"), h.ImportTemplate)
-		g.POST("/imports/users", middleware.RequirePerm("system:user:create"), h.Import)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/users", routekit.PermLocked("system:user:list"), h.List)
+		g.POST("/users", routekit.PermLocked("system:user:create"), h.Create)
+		g.GET("/users/:id", routekit.PermLocked("system:user:list"), h.Get)
+		g.PUT("/users/:id", routekit.PermLocked("system:user:update"), h.Update)
+		g.DELETE("/users/:id", routekit.PermLocked("system:user:delete"), h.Delete)
+		g.PUT("/users/:id/status", routekit.PermLocked("system:user:update"), h.SetStatus)
+		g.PUT("/users/:id/password", routekit.PermLocked("system:user:reset"), h.ResetPassword)
+		g.DELETE("/users/:id/totp", routekit.PermLocked("system:user:reset-totp"), h.ResetTOTP)
+		g.PUT("/users/:id/roles", routekit.PermLocked("system:user:update"), h.SetRoles)
+		g.GET("/options/users", routekit.PermLocked("system:user:list"), h.Options)
+		g.GET("/exports/users", routekit.PermLocked("system:user:export"), h.Export)
+		g.POST("/users/batch-delete", routekit.PermLocked("system:user:delete"), h.BatchDelete)
+		g.GET("/imports/users/template", routekit.PermLocked("system:user:create"), h.ImportTemplate)
+		g.POST("/imports/users", routekit.PermLocked("system:user:create"), h.Import)
 	})
 	return nil
 }

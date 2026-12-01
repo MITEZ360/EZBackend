@@ -3,6 +3,8 @@ package routemanage
 import (
 	"strings"
 	"testing"
+
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 // 目录是手工维护的，重复键会让某条路由的说明被静默覆盖，必须挡住。
@@ -41,7 +43,8 @@ func TestBuildExample(t *testing.T) {
 		Method: "PUT",
 		Path:   "/api/v1/users/:id",
 		Body:   `{"nickname":"张三"}`,
-	}, base)
+	}, routekit.Route{Path: "/api/v1/users/:id", Group: routekit.GroupAuthed, Kind: routekit.KindPerm},
+		base)
 	for _, want := range []string{
 		"curl -X PUT",
 		"http://localhost:9000/api/v1/users/9f1c2c4e-8f3a-4b6d-9c2e-6d5a1b7c8e90",
@@ -53,33 +56,51 @@ func TestBuildExample(t *testing.T) {
 		}
 	}
 
-	// 公开接口：不带任何认证头
-	open := buildExample(Meta{Method: "GET", Path: "/healthz", Public: true}, base)
-	if strings.Contains(open, "Authorization") {
-		t.Errorf("公开接口不应带令牌头: %s", open)
+	// 匿名接口：不带任何认证头，与运行时一致
+	anon := buildExample(Meta{Method: "GET", Path: "/public/config"},
+		routekit.Route{Path: "/api/v1/public/config", Group: routekit.GroupPublic, Kind: routekit.KindAnon}, base)
+	if strings.Contains(anon, "Authorization") || strings.Contains(anon, "X-API-Key") {
+		t.Errorf("匿名接口不应带认证头: %s", anon)
 	}
 
 	// 开放接口：用 API 密钥而不是用户令牌
-	apiKey := buildExample(Meta{Method: "GET", Path: "/api/open/v1/news", Auth: "api_key"}, base)
+	apiKey := buildExample(Meta{Method: "GET", Path: "/news"},
+		routekit.Route{Path: "/api/open/v1/news", Group: routekit.GroupOpen, Kind: routekit.KindPerm}, base)
 	if !strings.Contains(apiKey, "X-API-Key") || strings.Contains(apiKey, "Bearer") {
 		t.Errorf("开放接口认证头不正确: %s", apiKey)
+	}
+
+	// 未登记路由也要能生成示例：路径取运行时真实路径
+	bare := buildExample(Meta{}, routekit.Route{Path: "/api/v1/sneaky", Group: routekit.GroupAuthed, Kind: routekit.KindSelf}, base)
+	if !strings.Contains(bare, "http://localhost:9000/api/v1/sneaky") {
+		t.Errorf("未登记路由示例路径不正确: %s", bare)
 	}
 }
 
 func TestListPagingAndFilter(t *testing.T) {
-	routes := []Route{
-		{Method: "GET", Path: "/api/v1/users", Name: "List"},
-		{Method: "POST", Path: "/api/v1/users", Name: "Create"},
-		{Method: "GET", Path: "/api/v1/unknown"},
+	routes := []routekit.Route{
+		{Method: "GET", Path: "/api/v1/users", Handler: "List", Group: routekit.GroupAuthed, Kind: routekit.KindPerm, Perm: "system:user:list", Module: "user"},
+		{Method: "POST", Path: "/api/v1/users", Handler: "Create", Group: routekit.GroupAuthed, Kind: routekit.KindPerm, Perm: "system:user:create", Module: "user"},
+		{Method: "GET", Path: "/api/v1/unknown", Handler: "Unknown", Group: routekit.GroupAuthed, Kind: routekit.KindSelf, Module: "demo"},
 	}
-	svc := NewService(func() []Route { return routes })
+	// 只把 system:user:list 登记成可授权的菜单权限点，故意漏掉 create，
+	// 用来验证"接口受控但角色授不出去"能被页面识别出来。
+	svc := NewService(func() []routekit.Route { return routes }, func() map[string]struct{} {
+		return map[string]struct{}{"system:user:list": {}}
+	})
 
 	all := svc.List(Query{}, "http://localhost:9000")
+	if all.Ungrantable != 1 {
+		t.Errorf("可授权校验不符: ungrantable=%d, want 1", all.Ungrantable)
+	}
 	if all.Total != 3 {
 		t.Fatalf("total=%d, want 3", all.Total)
 	}
 	if all.Registered != 2 || all.Unregistered != 1 {
 		t.Errorf("登记统计不符: registered=%d unregistered=%d", all.Registered, all.Unregistered)
+	}
+	if all.Perm != 2 || all.Self != 1 || all.Anon != 0 {
+		t.Errorf("鉴权方式统计不符: perm=%d self=%d anon=%d", all.Perm, all.Self, all.Anon)
 	}
 	if all.List[0].Group == "" || all.List[0].Title == "" {
 		t.Error("未登记路由也应给出兜底分组与标题")
@@ -95,6 +116,12 @@ func TestListPagingAndFilter(t *testing.T) {
 	filtered := svc.List(Query{Method: "post", Keyword: "users"}, "http://localhost:9000")
 	if filtered.Total != 1 || filtered.List[0].Method != "POST" {
 		t.Fatalf("过滤结果不符: %+v", filtered.List)
+	}
+
+	// 鉴权方式过滤：只看未受权限点保护的接口
+	selfOnly := svc.List(Query{Kind: routekit.KindSelf}, "http://localhost:9000")
+	if selfOnly.Total != 1 || selfOnly.List[0].Path != "/api/v1/unknown" {
+		t.Fatalf("鉴权方式过滤不符: %+v", selfOnly.List)
 	}
 
 	// 超范围页码返回空列表而不是 panic

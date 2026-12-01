@@ -1,11 +1,9 @@
 package dashboard
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -26,8 +24,8 @@ func init() {
 
 func setup(c *modulekit.Context) error {
 	h := NewHandler(NewService(c.DB, c.Cache))
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/dashboard/overview", middleware.RequirePerm("dashboard:view"), h.Overview)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/dashboard/overview", routekit.Perm("dashboard:view"), h.Overview)
 	})
 	return nil
 }

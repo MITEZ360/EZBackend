@@ -30,11 +30,14 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
-        // Vite 8 使用 Rolldown，manualChunks 仅支持函数形式
+        // Vite 8 使用 Rolldown，manualChunks 仅支持函数形式。
+        //
+        // 只手动切 element：其余交给默认分块。手工把所有依赖塞进一个 vendor
+        // 会连带把按需加载的编辑器一起拽到首屏，那是最不该发生的——
+        // 后台绝大多数会话根本不会编辑一条资讯。
         manualChunks(id: string) {
-          if (!id.includes('node_modules')) return undefined
-          if (id.includes('element-plus')) return 'element'
-          return 'vendor'
+          if (id.includes('node_modules') && id.includes('element-plus')) return 'element'
+          return undefined
         },
       },
     },

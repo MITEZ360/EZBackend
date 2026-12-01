@@ -209,6 +209,32 @@ func (c *Client) register() error {
 	return c.post(announcePrefix+"/register", c.announceBody(rev))
 }
 
+// Drain 把本实例标记为 draining，并等待 wait 让控制面把新实例表推到各数据面。
+//
+// 停机流程的第一步，必须在关闭监听之前完成：控制面的实例表有传播延迟
+// （SSE 通常毫秒级，轮询最长一个周期），先关监听就等于在传播窗口里让网关
+// 把请求打到没人接的端口上。wait 就是给这段传播留的时间。
+//
+// 返回错误不阻断停机：控制面不可用时，带着一段可能的失败窗口退出，
+// 好过卡在这里不动。wait 期间 ctx 到期则提前返回。
+func (c *Client) Drain(ctx context.Context, wait time.Duration) error {
+	if c.cfg.Announce == nil || strings.TrimSpace(c.cfg.BaseURL) == "" {
+		return nil
+	}
+	err := c.post(announcePrefix+"/drain", map[string]any{
+		"service":    c.cfg.Announce.Service,
+		"instanceId": c.announceInstanceID(),
+	})
+	if err == nil && wait > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return err
+}
+
 func (c *Client) announceInstanceID() string {
 	if id := strings.TrimSpace(c.cfg.Announce.InstanceID); id != "" {
 		return id

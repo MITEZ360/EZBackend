@@ -105,6 +105,28 @@ X-API-Key: ak_s_8fQ2mN...
 - `kind=service` 的服务端密钥可当作秘密保管；`kind=client` 随安装包分发，只能视为来源标识。
 - 可配置 IP / CIDR 白名单，命中失败的请求返回 `403`。
 
+### 鉴权分级与权限点归属
+
+每条路由在代码里注册时就必须声明鉴权方式（`internal/platform/routekit`），没有默认值：
+
+每个接口五种档位，代码里声明默认值，后台可以在允许的范围内改：
+
+| 档位 | 匿名 | 用户令牌 | API 密钥 | 后台可改 |
+| --- | --- | --- | --- | --- |
+| `anon` 强制匿名 | 可访问 | 可访问 | 可访问 | 否（登录、验证码、注册、找回密码、支付回调、实例自注册） |
+| `public` 公开 | 可访问 | 可访问 | 可访问 | 是（内容类公开接口，示例默认值） |
+| `self` 登录即可 | 拒绝 | 可访问 | 可访问（有效密钥） | 是（本人消息与订单、表单下拉） |
+| `perm` 权限点 | 拒绝 | 需权限点 | 需 scope 含该权限点 | 是（管理端读写接口） |
+| `api_key` 仅密钥 | 拒绝 | 拒绝 | 需 scope | 是（爬虫推送，示例默认值） |
+
+- 权限点与角色通过菜单树关联：权限点就是 `sys_menu.perm`，角色授权就是 `sys_role_menu`，两者不是两套体系。
+- 开放接口的 scope 与权限点同名同义（如 `news:read`），因此同一段业务代码既能被人调用也能被程序调用。
+- 装配末尾会把 gin 实际挂载的路由与声明做差集，`/api/` 下出现未声明的路由直接阻断启动——新增接口忘记声明不会静默上线。
+- **三类接口的鉴权方式写死**，后台不可改：匿名白名单（改了登不进来）、认证与凭据维护（改了改不了密码、退不出去）、授权管理自身（`system:role:*`、`system:user:*`、`system:menu:*`、`system:apikey:*`、`ops:route:update`，改了等于公开提权入口）。
+- 其余接口的档位可以随时在路由管理页改：写 `sys_route_policy` 一行覆盖，本实例立即生效，其他实例 15 秒内收敛。覆盖只存与代码默认不同的部分，因此表丢失或模块被裁掉时退回默认值，而不是退回"全部放开"。
+- 路由管理页面（`GET /api/v1/routes`）逐行展示当前档位、来源（`default` / `override`）、代码默认值、是否写死，并支持直接改档位与"恢复默认"。
+- 页面会核对"权限点有没有对应菜单项"：接口声明了权限点但菜单树里没有这一项时，`grantable` 为 `false`，页面标红「无授权入口」——这种接口除超级管理员外无人可用，属于必须补菜单的漏配。
+
 ---
 
 ## 3. 列表查询通用参数
@@ -331,8 +353,50 @@ X-API-Key: ak_s_8fQ2mN...
 | PUT | `/configs/:id` | 修改 | `system:config:update` |
 | DELETE | `/configs/:id` | 删除 | `system:config:update` |
 
-### 4.9 公告
+### 4.9 环境设置
 
+| 方法 | 路径 | 说明 | 权限点 |
+| --- | --- | --- | --- |
+| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、版本（无需登录） | — |
+| GET | `/environments` | 环境清单分页（设置页） | `system:env:list` |
+| GET | `/environments/switchable` | 可跳转环境（启用且有地址），页头下拉用；登录即可，无需额外权限 | — |
+| POST | `/environments` | 新增 | `system:env:create` |
+| PUT | `/environments/:id` | 修改 | `system:env:update` |
+| DELETE | `/environments/:id` | 删除（本环境与配置文件声明的条目不可删） | `system:env:delete` |
+
+```json
+{
+  "name": "生产环境", "env": "prod", "scheme": "https",
+  "host": "admin.example.com", "port": 9020, "color": "#f04438",
+  "sort": 10, "status": 1, "source": "config"
+}
+```
+
+语义与边界：
+
+- **清单来自配置，改由页面改运营字段。** `app.environments` 声明"有哪些环境、
+  地址是什么"，启动时同步进这张表（`source=config`）；"叫什么、什么配色、排第几、
+  启停"在页面上改，重启不会被打回。这条分工与内置菜单一致：结构跟着配置走，
+  运营字段归管理员。
+- **身份来自配置文件，不来自这张表。** `current` 由服务端按 `app.env` 判定并维护：
+  启动时按该标识找记录，找不到就按标识补一条（`dev`/`test`/`prod`/`staging`
+  自带默认名称与配色），随后把 `current` 收敛到这一条。所以换一份配置就是换一套
+  环境，不需要在页面上勾选"我是谁"——那一定会有人勾错。
+- **`source` 两种来源。** `config`：由 `app.environments` 声明；`ui`：页面上新增。
+  配置条目的标识与地址只读——`PUT` 改这三项返回 409 并说明该改哪里，`DELETE`
+  也返回 409（删了下次启动还会同步回来）。从配置里去掉条目后重启，记录保留但
+  降回 `ui`，届时可删。
+- **`env` 唯一。** 同一标识在清单里只能有一条记录，避免页头出现两个"生产环境"。
+- **本环境不可删除。** 它是当前部署的自我描述，删掉页头就没名字了；换标识请改配置。
+- **地址只收 host + port。** `scheme` 缺省 `http`，默认端口（80/443）拼 URL 时省略；
+  表单里粘完整 URL 会被拆回三段（`https://10.1.2.3:9020` → scheme/host/port），
+  不报错——这是最常见的误填方式。带路径的地址直接 400。
+- **0 权重思路的延伸：停用即隐藏。** `status=0` 的环境不出现在页头切换列表里，
+  但记录保留，方便下线环境留档。
+- **跨环境是整站跳转。** 不同端口/域名就是不同源，`localStorage` 与登录态都不共享，
+  所以前端只做"新标签打开"，不做无刷新切换；目标环境需要单独登录。
+
+### 4.10 公告
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
 | GET | `/notices` | 列表 | `system:notice:list` |
@@ -341,7 +405,7 @@ X-API-Key: ak_s_8fQ2mN...
 | PUT | `/notices/:id` | 修改 | `system:notice:update` |
 | DELETE | `/notices/:id` | 删除 | `system:notice:delete` |
 
-### 4.10 消息中心
+### 4.11 消息中心
 
 收件箱相关接口对**所有登录用户**开放，不挂权限点；发送与撤回属于管理动作。
 
@@ -380,7 +444,7 @@ X-API-Key: ak_s_8fQ2mN...
 **公告联动**：公告发布（`status=1`）时自动同步一条全员站内信，编辑正文会更新同一条消息
 而不重复打扰，转为草稿或删除公告会同步撤回；重新发布时原地恢复。
 
-### 4.11 审计与在线用户
+### 4.12 审计与在线用户
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
@@ -392,7 +456,7 @@ X-API-Key: ak_s_8fQ2mN...
 | GET | `/online/sessions` | 在线用户 | `ops:online:list` |
 | DELETE | `/online/sessions/:id` | 强制下线 | `ops:online:list` |
 
-### 4.12 定时任务
+### 4.13 定时任务
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
@@ -405,7 +469,7 @@ X-API-Key: ak_s_8fQ2mN...
 | POST | `/jobs/:id/run` | 立即执行一次 | `ops:job:run` |
 | GET | `/jobs/logs` | 执行日志 | `ops:job:list` |
 
-### 4.13 文件
+### 4.14 文件
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
@@ -414,13 +478,16 @@ X-API-Key: ak_s_8fQ2mN...
 | GET | `/files/:id/download` | 下载（支持 `?inline=1` 预览） | `ops:file:list` |
 | DELETE | `/files/:id` | 删除（同时删物理文件） | `ops:file:delete` |
 
-### 4.14 监控与缓存管理
+### 4.15 监控与缓存管理
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
 | GET | `/monitor/system` | 运行时/内存/GC/连接池/缓存/路由数 | `ops:monitor:view` |
 | GET | `/monitor/routes` | 全部注册路由 | `ops:monitor:view` |
-| GET | `/routes` | 路由目录：运行时路由 + 作用/备注/权限/请求示例，支持分页与筛选 | `ops:route:list` |
+| GET | `/routes` | 接口清单：运行时鉴权方式（含来源 `default`/`override`、是否写死）+ 作用/备注/请求示例，支持分页、关键字、方法与分级筛选 | `ops:route:list` |
+| GET | `/routes/policies` | 鉴权配置全量视图：当前值、代码默认值、可改性、失效的覆盖行 | `ops:route:list` |
+| PUT | `/routes/policies` | 调整某条接口的鉴权方式（写死或路由不存在时 400/404） | `ops:route:update`（写死） |
+| DELETE | `/routes/policies` | 恢复某条接口的默认鉴权方式 | `ops:route:update`（写死） |
 | POST | `/monitor/restart` | 触发服务原地重启（高危操作） | `ops:monitor:restart` |
 | GET | `/cache/overview` | 缓存后端、键分布、内存与命中率 | `ops:cache:list` |
 | GET | `/cache/keys` | 缓存键分页：前缀（支持 `*`）+ 命名空间筛选 | `ops:cache:list` |
@@ -433,16 +500,17 @@ X-API-Key: ak_s_8fQ2mN...
 | POST | `/ops/cluster/dispatch` | 下发 `restart` / `reload-config`，`scope=all` 表示全部在线节点 | `ops:cluster:operate` |
 | GET | `/ops/cluster/commands` | 最近运维指令及各节点执行明细 | `ops:cluster:view` |
 
-### 4.15 公开接口（无需登录）
+### 4.16 公开接口（无需登录）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/public/config` | 站点名称、版权、备案号、是否开启验证码等 |
 | GET | `/public/configs` | 所有 `public=true` 的参数 |
 | GET | `/public/dicts/:code` | 指定字典的字典项 |
+| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、版本（不含其他环境，避免暴露内网地址） |
 | GET | `/public/notices` | 最新公告 |
 
-### 4.16 运维端点（非 `/api` 前缀）
+### 4.17 运维端点（非 `/api` 前缀）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -450,7 +518,7 @@ X-API-Key: ak_s_8fQ2mN...
 | GET | `/readyz` | 就绪检查：数据库连通 |
 | GET | `/metrics` | Prometheus 指标（可加 token 保护） |
 
-### 4.17 API 密钥（后台管理）
+### 4.18 API 密钥（后台管理）
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
@@ -482,7 +550,7 @@ X-API-Key: ak_s_8fQ2mN...
 - `dailyQuota` 为 0 表示不限额；用量按自然日统计，跨实例共享。
 - 非超管只能授予自己已拥有的权限点，`*` 仅超管可签发。
 
-### 4.18 开放接口（`/api/open/v1`）
+### 4.19 开放接口（`/api/open/v1`）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -490,16 +558,18 @@ X-API-Key: ak_s_8fQ2mN...
 
 请求头二选一：`X-API-Key: <plain>` 或 `Authorization: ApiKey <plain>`。
 
-### 4.19 资讯中心（后台管理）
+### 4.20 资讯中心（后台管理）
 
-> 资讯中心是**可选模块**，默认发行版不含这些接口（`make dist MODULES="user news"`
-> 组装后才存在）。默认构建下它们统一返回 404，侧边栏也不会出现资讯中心。
+> 资讯中心由 `news` 模块提供。默认发行版与 `make dist-content`（内容资讯版）都含它；
+> Base 与治理面不含，那些构建下相关接口统一 404、侧边栏也不会出现资讯中心。
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
 | GET | `/news` | 分页；`keyword`、`category`、`sourceId`、`from`、`to`、`status` | `content:news:list` |
 | GET | `/news/stats` | 总量、今日、近 24 小时、分类与来源分布 | `content:news:list` |
 | GET | `/news/:id` | 详情（含正文） | `content:news:view` |
+| PUT | `/news/:id` | 编辑；只写提交了的字段，未提交的保持原值；可改 `contentFormat` | `content:news:edit` |
+| PUT | `/news/:id/status` | 上架 `1` / 下架 `0`；下架后开放接口立刻不可见 | `content:news:edit` |
 | DELETE | `/news/:id` | 删除单条 | `content:news:delete` |
 | POST | `/news/cleanup` | 立即清理过期数据，返回 `{deleted}` | `content:news:cleanup` |
 | GET | `/news-sources` | 数据源分页 | `content:news:list` |
@@ -513,17 +583,27 @@ X-API-Key: ak_s_8fQ2mN...
 
 列表接口不返回 `content`，正文只在详情里给，避免单页响应过大。
 
+编辑接口的字段都是可选的：只提交改过的项，未提交的保持原值——只改标题不会把正文清空。
+但提交了就必须合法：标题非空且 ≤300 字、正文 ≤200KB、分类必须是已启用项、
+`contentFormat` 必须是 `plain` / `markdown` / `html` 之一（编辑路径不接受空值）、
+发布时间不得超过当前 24 小时，越界直接 `400` 而不是静默截断（推送路径才做截断兜底）。
+
+管理端编辑器按格式切换：纯文本用文本域，Markdown 用 md-editor-v3（实时预览），
+富文本用 tiptap（所见即所得）。**切换格式不转换正文**——md→html 有损、html→md 不可逆，
+自动转一把等于悄悄改稿子；只改解释方式，内容由运营决定要不要重写。
+改格式后后端会按新格式重算字数与内容指纹。
+
 来源与分类都是**运营预置的白名单**，不是爬虫自由填写的字段：未配置或已停用的编码会在推送时被拒。
 两者的 `icon` 存可公开访问的图片 URL（本地上传为 `/uploads/...`，对象存储为外链），
 `color` 作为图标缺失时的兜底主色，客户端不需要各自维护图标映射表。
 
-### 4.20 资讯开放接口（`/api/open/v1`，API 密钥）
+### 4.21 资讯开放接口（`/api/open/v1`，API 密钥）
 
 | 方法 | 路径 | scope | 说明 |
 | --- | --- | --- | --- |
 | POST | `/news/batch` | `news:ingest` | 批量推送，单次最多 200 条 |
 | GET | `/news` | `news:read` | 游标分页，`limit` 最大 100 |
-| GET | `/news/:id` | `news:read` | 详情，异步累加阅读量 |
+| GET | `/news/:id` | `news:read` | 详情，异步累加阅读量；已下架返回 `404` |
 | GET | `/news/meta` | `news:read` | 全量下发来源与分类（含图标、颜色、排序）、保留天数 |
 
 推送：
@@ -540,7 +620,8 @@ Content-Type: application/json
       "externalId": "a1b2c3",
       "title": "标题",
       "summary": "摘要，可省略，缺省时截取正文前 120 字",
-      "content": "正文",
+      "content": "## 小标题\n\n正文",
+      "format": "markdown",
       "url": "https://example.com/a1b2c3",
       "author": "作者",
       "category": "tech",
@@ -559,6 +640,7 @@ Content-Type: application/json
     "source": "tech-daily",
     "received": 200,
     "accepted": 197,
+    "updated": 1,
     "duplicate": 2,
     "invalid": 1,
     "expired": 0,
@@ -566,6 +648,10 @@ Content-Type: application/json
   }
 }
 ```
+
+`accepted`（新增）、`updated`（订正覆盖）、`duplicate`（内容未变）、`invalid`（条目级拒绝）、
+`expired`（早于保留窗口）互不重叠，五者相加不一定等于 `received`——批内重复会计入
+`duplicate`，被截断的标题则是 `accepted`。
 
 元数据：
 
@@ -587,6 +673,7 @@ X-API-Key: ak_c_...
         "color": "#1E6FFF", "sort": 10 }
     ],
     "retentionDays": 7,
+    "formats": ["plain", "markdown", "html"],
     "total": 1280
   }
 }
@@ -596,8 +683,22 @@ X-API-Key: ak_c_...
 一次全量下发 + 客户端缓存即可，不再返回「按名称分组的 Top 12 计数」——
 那种结构既不能直接用于筛选，还会因截断漏项。
 
-- **幂等**：唯一键是 `(source, externalId)`；未传 `externalId` 时用「标题+正文」的内容指纹兜底。
-  重复推送不会报错，直接计入 `duplicate`，因此爬虫可以放心重试整批。
+- **正文格式**：`format` 取 `plain`（默认） / `markdown` / `html`，缺省按 `plain` 处理，
+  老爬虫不传这个字段仍能入库。格式决定消费端怎么解释 `content` 这串字节：
+  `plain` 原样显示（换行即分段），`markdown` 按 Markdown 渲染，`html` 按富文本渲染。
+  服务端不做格式转换——转换有损，存原文 + 标记，由渲染方处理。
+  字数统计与自动摘要都基于**剥离标记后的文字**：`##`、`**`、`<p>` 不计入字数，
+  摘要也不会以 `#` 开头。未知格式（如 `md`、`richtext`）计入 `invalid`，
+  错误明细会列出可选取值。
+- **格式变更算内容变更**：内容指纹包含标题、格式与正文三者。上游只把 `format`
+  从 `plain` 改成 `markdown` 而文本不动，也会计一次 `updated` 并覆盖格式——
+  否则消费端永远拿不到新的解释方式。
+- **幂等与订正**：唯一键是 `(source, externalId)`；未传 `externalId` 时用「标题+正文」的内容指纹兜底。
+  同一个键再次推送时比内容指纹：一样计 `duplicate`、不写库；不一样则覆盖标题、摘要、正文、
+  格式、分类、标签、封面、链接、作者与发布时间，计 `updated`。所以爬虫既能放心重试整批，
+  也能靠重推来订正已发布的内容。
+- **下架不会被重推复活**：`status` 不在覆盖范围内。运营下架一条后，上游再推同一
+  `externalId` 只会更新内容，状态保持下架——下架是运营的决定，不是数据的属性。
 - **过期丢弃**：`publishedAt` 早于保留窗口的条目计入 `expired` 且不入库，
   避免刚写入就被清理、同时让爬虫知道这批数据没有存档价值。
 - **来源白名单**：`source` 必须是后台已创建且启用的数据源，否则整批 `403`、不写入任何一条。
@@ -614,7 +715,7 @@ X-API-Key: ak_c_...
 
 ---
 
-### 4.21 第三方登录（配置化 OAuth2 / OIDC）
+### 4.22 第三方登录（配置化 OAuth2 / OIDC）
 
 新增渠道只需在 `oauth.providers` 里加一段配置，代码无需改动；完整示例见
 `configs/config.oauth.example.yaml`。凭据建议用环境变量
@@ -643,7 +744,7 @@ X-API-Key: ak_c_...
 - `auto_register` + `default_roles`：控制是否自动建号及分配的角色编码。
 - `auth_style`：`auto` / `in_header` / `in_params`，对应 `oauth2.AuthStyle`。
 
-### 4.22 备份与迁移（运维中心）
+### 4.23 备份与迁移（运维中心）
 
 | 方法 | 路径 | 权限点 | 说明 |
 | --- | --- | --- | --- |
@@ -672,7 +773,7 @@ X-API-Key: ak_c_...
 SQLite 恢复需停机执行 `tenon -config ... restore [--dry-run] <文件>`；MySQL / PostgreSQL
 可在开启 `backup.allow_restore` 后在线导入。CLI 子命令见 `docs/deploy.md` 7.1 / 7.2。
 
-### 4.23 流程引擎
+### 4.24 流程引擎
 
 轻量审批流：以单线为主，支持或签/会签、条件跳过、加减签、回退与委托。
 接口都在 `/api/v1` 下，需登录；模块未装配时整组路由不存在（404），
@@ -748,7 +849,7 @@ curl -s -X POST http://localhost:9000/api/v1/flow-instances \
 
 `flowKey` 是流程定义的业务键，`variables` 供条件跳过与表单回填使用。
 
-### 4.24 服务治理（服务目录 / 动态路由 / 配置中心）
+### 4.25 服务治理（服务目录 / 动态路由 / 配置中心）
 
 自研治理面，不依赖 Nacos/Consul。三个模块共用同一个全局版本号 `revision`：
 每次发布自增一次，数据面按这个号决定是否重新拉快照。设计与不变量见
@@ -767,6 +868,7 @@ curl -s -X POST http://localhost:9000/api/v1/flow-instances \
 | GET | `/gov/versions` | 在线实例的版本分布 | `registry:service:list` |
 | POST | `/gov/instances/register` | 实例注册（内部令牌，服务不存在自动建档） | — |
 | POST | `/gov/instances/heartbeat` | 心跳续约（内部令牌，顺便上报已应用版本） | — |
+| POST | `/gov/instances/drain` | 实例自我摘流（内部令牌，停机前调用） | — |
 | DELETE | `/gov/instances/:id` | 进程退出时注销（内部令牌） | — |
 
 注册与心跳走 `X-Internal-Token`，不用用户会话：
@@ -779,6 +881,29 @@ curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/register \
 
 `instanceId` 留空时服务端取 `host:port`；它是跨重启的稳定标识，数据面做失败
 摘除与灰度定位都靠它，不要随进程重启变化。
+
+实例有三种状态，区别在**能不能被心跳改回来**：
+
+| 状态 | 含义 | 进快照 | 心跳能否改回 online |
+| --- | --- | --- | --- |
+| `online` | 正常参与负载均衡 | 是 | — |
+| `draining` | 摘流：不再接新请求，在途请求继续跑完 | 否 | 否，只能显式恢复或重新注册 |
+| `offline` | 已下线（主动注销、健康检查连续失败、心跳超时被回收） | 否 | 是（进程还活着就说明可用） |
+
+`draining` 是**停机与切流用的状态**，不是"下线"的别名：进程还活着，只是不再
+领新活。它不会被心跳覆盖，否则蓝绿切换里"老实例先摘流、观察一会儿再杀"
+就完全不成立——30 秒后它又回到负载均衡名单里了。
+
+进程停机时推荐流程（框架已内置，见 `docs/governance.md` §6.3）：
+
+```bash
+# 1) 自我摘流：立刻从快照里消失，在途请求不受影响
+curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/drain \
+  -H 'X-Internal-Token: <security.internal_token>' -H 'Content-Type: application/json' \
+  -d '{"service":"order-svc","instanceId":"10.0.0.7:8080"}'
+# 2) 等一个快照周期（gov.drain_delay，默认 5s）
+# 3) 关闭监听，等在途请求跑完（server.shutdown_timeout，默认 15s）
+```
 
 #### 动态路由（`route` 模块）
 
@@ -797,6 +922,27 @@ curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/register \
 `status` 的含义是"是否包含在上一次发布里"：`draft` 未发布、`published` 已发布、
 `archived` 已下线。回滚不会复用旧版本号，而是产生一个更大的新版本——数据面只
 接受更新的版本，复用会让它拒绝应用。
+
+**按版本分流（灰度 / 蓝绿）**：规则可以带 `splits`，按实例自报的 `version`
+（即 `app.version`，默认跟随构建注入的版本）分配流量；留空则不分流（全部实例按实例权重轮询）。
+
+```json
+{
+  "name": "订单入口", "prefix": "/api/v1/order", "service": "order-svc",
+  "splits": [{ "version": "v1", "weight": 90 }, { "version": "v2", "weight": 10 }]
+}
+```
+
+- 权重只表达比例，不要求和为 100：`90:10` 与 `900:100` 等价。单条 100 的
+  分流等价于 `version: "v2"`，后者保留兼容但**不能与 `splits` 同时使用**：
+  分流表非空时 `version` 会被服务端清空，避免"页面写 v1、实际走 v2"。
+- 权重可以是 0，表示"这个版本已登记但一点流量都不给"，用于先发实例、验证
+  健康再放量。**但总和不能为 0**，那等于把流量丢进黑洞，保存时直接 400。
+- 分流在网关侧用平滑加权轮询实现（不是随机抽样），任意 100 个请求严格按
+  比例分发，放量过程可预测。
+- 选中版本此轮没有在线实例时，权重在"有实例的版本"里重新归一后再选：
+  灰度批次还没起来时，它的份额退回稳定版本，而不是给用户 503。
+- 改完必须**重新发布**才生效，发布记录与回滚按 revision 走，和普通规则一致。
 
 #### 配置中心（`configcenter` 模块）
 
@@ -828,7 +974,7 @@ curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/register \
 时它会把自己登记为 `gov.service_name`（默认 `tenon-gateway`）的实例，并把已应用
 版本随心跳回报，因此服务目录里能直接看出哪个网关还没跟上。
 
-### 4.25 自动接口文档
+### 4.26 自动接口文档
 
 `docs.enabled` 未配置时，开发环境自动开启、生产环境自动关闭，路径由 `docs.path`
 指定（默认 `/docs`）。

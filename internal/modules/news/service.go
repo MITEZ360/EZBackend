@@ -68,10 +68,13 @@ func (s *Service) Retention() time.Duration { return s.retention }
 
 // IngestItem 爬虫推送的单条资讯。
 type IngestItem struct {
-	ExternalID  string     `json:"externalId" binding:"max=160" label:"外部 ID"`
-	Title       string     `json:"title" label:"标题"`
-	Summary     string     `json:"summary" label:"摘要"`
-	Content     string     `json:"content" label:"正文"`
+	ExternalID string `json:"externalId" binding:"max=160" label:"外部 ID"`
+	Title      string `json:"title" label:"标题"`
+	Summary    string `json:"summary" label:"摘要"`
+	Content    string `json:"content" label:"正文"`
+	// Format 正文格式：plain / markdown / html。缺省按 plain 处理。
+	// 爬虫必须显式标注，否则 markdown 源码会被当成纯文本、客户端显示一堆星号。
+	Format      string     `json:"format" binding:"max=16" label:"正文格式"`
 	URL         string     `json:"url" binding:"max=512" label:"原文链接"`
 	Author      string     `json:"author" binding:"max=64" label:"作者"`
 	Category    string     `json:"category" binding:"max=32" label:"分类"`
@@ -92,11 +95,16 @@ type IngestError struct {
 	Reason string `json:"reason"`
 }
 
-// IngestResult 导入结果。爬虫按 accepted/duplicate/invalid 对账。
+// IngestResult 导入结果。爬虫按 accepted/updated/duplicate/invalid 对账。
+//
+// accepted 与 updated 必须分开报：前者是"我给了新东西"，后者是"我更正了旧东西"。
+// 合成一个数字会让上游无法判断自己推送的到底是增量还是订正，
+// 对账时也看不出是不是一直在重复覆盖同一条。
 type IngestResult struct {
 	Source    string        `json:"source"`
 	Received  int           `json:"received"`
 	Accepted  int           `json:"accepted"`
+	Updated   int           `json:"updated"`
 	Duplicate int           `json:"duplicate"`
 	Invalid   int           `json:"invalid"`
 	Expired   int           `json:"expired"`
@@ -155,13 +163,12 @@ func (s *Service) Ingest(ctx context.Context, req *IngestRequest) (*IngestResult
 	}
 
 	if len(records) > 0 {
-		tx := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-			CreateInBatches(records, 100)
-		if tx.Error != nil {
-			return nil, tx.Error
+		acc, upd, dup, err := s.persist(ctx, src.ID, records)
+		if err != nil {
+			return nil, err
 		}
-		res.Accepted = int(tx.RowsAffected)
-		res.Duplicate += len(records) - res.Accepted
+		res.Accepted, res.Updated = acc, upd
+		res.Duplicate += dup
 	}
 
 	// 统计只做增量累加，避免每次推送都全表 count。
@@ -177,6 +184,91 @@ func (s *Service) Ingest(ctx context.Context, req *IngestRequest) (*IngestResult
 		zap.Int("accepted", res.Accepted), zap.Int("duplicate", res.Duplicate),
 		zap.Int("invalid", res.Invalid), zap.Int("expired", res.Expired))
 	return res, nil
+}
+
+// existingRow 是去重比对需要的最小投影，只取三列避免把正文读进内存。
+type existingRow struct {
+	ID          string
+	ExternalID  string
+	ContentHash string
+}
+
+// persist 把一批规范化后的条目写库，返回新增、更新、重复的条数。
+//
+// 不能简单用 OnConflict DoNothing：上游修正标题或正文时，同一个外部 ID 的
+// 内容指纹会变，静默跳过等于把更正永久丢弃，运营在后台看到的还是错的那一版。
+// 所以先按外部 ID 把本批与库里对一遍——指纹相同才是重复，指纹不同就该覆盖。
+//
+// 整个写入在一个事务里：插入与更新必须同生共死，否则一半新一半旧，
+// 调用方拿到 500 却已经改动了数据。
+func (s *Service) persist(ctx context.Context, sourceID string, recs []*model.NewsArticle) (accepted, updated, dup int, err error) {
+	ids := make([]string, 0, len(recs))
+	for _, r := range recs {
+		ids = append(ids, r.ExternalID)
+	}
+	var rows []existingRow
+	if err := s.db.WithContext(ctx).Model(&model.NewsArticle{}).
+		Select("id, external_id, content_hash").
+		Where("source_id = ? AND external_id IN ?", sourceID, ids).
+		Find(&rows).Error; err != nil {
+		return 0, 0, 0, err
+	}
+	old := make(map[string]existingRow, len(rows))
+	for _, r := range rows {
+		old[r.ExternalID] = r
+	}
+
+	inserts := make([]*model.NewsArticle, 0, len(recs))
+	updates := make([]*model.NewsArticle, 0, len(recs))
+	for _, r := range recs {
+		prev, ok := old[r.ExternalID]
+		if !ok {
+			inserts = append(inserts, r)
+			continue
+		}
+		if prev.ContentHash == r.ContentHash {
+			dup++
+			continue
+		}
+		r.ID = prev.ID
+		updates = append(updates, r)
+	}
+
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(inserts) > 0 {
+			// 并发推送同一条新数据时先到的那笔赢，后到的 RowsAffected 为 0。
+			// 这不是错误，对调用方而言它就是重复数据。
+			t := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(inserts, 100)
+			if t.Error != nil {
+				return t.Error
+			}
+			accepted = int(t.RowsAffected)
+			dup += len(inserts) - accepted
+		}
+		for _, r := range updates {
+			// 只覆盖上游该负责的字段。status 故意不在列表里：
+			// 运营手动下架的内容，不应该因为上游重推一次就自动重新上架——
+			// 下架是运营的决定，不是数据的属性。
+			//
+			// 用 Select + struct 而不是 map：tags 是 serializer:json 字段，
+			// 走 map 会绕过序列化器，把 []string 原样丢给驱动直接报错；
+			// 而 Select 明确列出的列即使零值也会写入，
+			// 上游把链接、作者清空时能真正清掉。
+			t := tx.Model(&model.NewsArticle{}).Where("id = ?", r.ID).
+				Select("title", "summary", "content", "content_format", "url", "author",
+					"category", "tags", "cover_url", "content_hash", "word_count", "published_at").
+				Updates(r)
+			if t.Error != nil {
+				return t.Error
+			}
+			updated += int(t.RowsAffected)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return accepted, updated, dup, nil
 }
 
 // requireSource 按编码取已启用的数据源。
@@ -227,12 +319,21 @@ func normalizeItem(src *model.NewsSource, it IngestItem, now time.Time) (*model.
 	if len(it.Content) > MaxContent {
 		return nil, "正文超过 200KB"
 	}
-	content := strings.TrimSpace(it.Content)
-	summary := strings.TrimSpace(it.Summary)
-	if summary == "" && content != "" {
-		summary = firstRunes(content, 120)
+	format, ok := NormalizeFormat(it.Format)
+	if !ok {
+		// 格式决定消费端怎么渲染，标错了比标空更危险：一条 html 被当成
+		// markdown 会显示成源码，反过来则可能把上游的 <script> 直接执行。
+		return nil, "正文格式不支持：" + it.Format + "（可选 plain / markdown / html）"
 	}
-	hash := contentHash(title, content)
+	content := strings.TrimSpace(it.Content)
+	// 摘要与字数都基于去掉标记后的文字：markdown 的 "# " 和 html 的 <p>
+	// 不是内容，算进去只会让列表里的摘要一开头就是符号。
+	plain := PlainText(format, content)
+	summary := strings.TrimSpace(it.Summary)
+	if summary == "" && plain != "" {
+		summary = firstRunes(plain, 120)
+	}
+	hash := contentHash(title, format, content)
 
 	ext := strings.TrimSpace(it.ExternalID)
 	if ext == "" {
@@ -257,29 +358,30 @@ func normalizeItem(src *model.NewsSource, it IngestItem, now time.Time) (*model.
 		published = now
 	}
 
-	words := len([]rune(content))
+	words := len([]rune(plain))
 	if words == 0 {
 		words = len([]rune(summary))
 	}
 
 	return &model.NewsArticle{
-		SourceID:    src.ID,
-		SourceCode:  src.Code,
-		SourceName:  src.Name,
-		ExternalID:  ext,
-		Title:       title,
-		Summary:     summary,
-		Content:     content,
-		URL:         strings.TrimSpace(it.URL),
-		Author:      strings.TrimSpace(it.Author),
-		Category:    category,
-		Tags:        cleanTags(it.Tags),
-		CoverURL:    strings.TrimSpace(it.CoverURL),
-		ContentHash: hash,
-		WordCount:   words,
-		PublishedAt: published,
-		IngestedAt:  now,
-		Status:      model.StatusEnabled,
+		SourceID:      src.ID,
+		SourceCode:    src.Code,
+		SourceName:    src.Name,
+		ExternalID:    ext,
+		Title:         title,
+		Summary:       summary,
+		Content:       content,
+		ContentFormat: format,
+		URL:           strings.TrimSpace(it.URL),
+		Author:        strings.TrimSpace(it.Author),
+		Category:      category,
+		Tags:          cleanTags(it.Tags),
+		CoverURL:      strings.TrimSpace(it.CoverURL),
+		ContentHash:   hash,
+		WordCount:     words,
+		PublishedAt:   published,
+		IngestedAt:    now,
+		Status:        model.StatusEnabled,
 	}, ""
 }
 
@@ -421,6 +523,226 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// GetPublished 开放接口取详情：只返回已上架条目。
+//
+// 下架不等于删除，但对外必须表现成不存在——否则运营下架一篇违规内容后，
+// 手里有链接的人仍然能读到全文，下架就只是把列表里的入口藏起来了。
+func (s *Service) GetPublished(ctx context.Context, id string) (*model.NewsArticle, error) {
+	a, err := s.Get(ctx, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if a.Status != model.StatusEnabled {
+		return nil, errs.NotFound("资讯不存在或已过期")
+	}
+	// 阅读计数只对真正可见的条目生效，否则下架内容还能被继续刷高。
+	go func() {
+		_ = s.db.Model(&model.NewsArticle{}).Where("id = ?", id).
+			UpdateColumn("view_count", gorm.Expr("view_count + 1")).Error
+	}()
+	return a, nil
+}
+
+// UpdateInput 管理端编辑入参。
+//
+// 用指针区分"没提交"与"提交了空值"：编辑表单只改标题时不该把正文清空。
+// Tags 例外——nil 表示不动，空数组表示明确清空标签。
+type UpdateInput struct {
+	Title   *string `json:"title"`
+	Summary *string `json:"summary"`
+	Content *string `json:"content"`
+	// ContentFormat 正文格式。运营可以把上游推来的纯文本改成 markdown，
+	// 转换由人来做，后端不猜——自动转换是有损的，猜错比不改更糟。
+	ContentFormat *string    `json:"contentFormat"`
+	Category      *string    `json:"category"`
+	Tags          []string   `json:"tags"`
+	CoverURL      *string    `json:"coverUrl"`
+	URL           *string    `json:"url"`
+	Author        *string    `json:"author"`
+	PublishedAt   *time.Time `json:"publishedAt"`
+}
+
+// Update 管理端编辑。只写提交了的字段，其余保持原值。
+//
+// 与推送路径的差别：推送接受截断与兜底（爬虫给什么就存什么，脏数据不能拖垮
+// 整批），编辑则一律拒绝——后台是人手在改，把超长标题悄悄截断、
+// 把不存在的分类悄悄放过，运营看不出自己的输入被改过。
+func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (*model.NewsArticle, error) {
+	var a model.NewsArticle
+	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&a).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errs.NotFound("资讯不存在或已过期")
+		}
+		return nil, err
+	}
+
+	// 改动先落在内存对象上，最后用 Select 明确列出改动列统一写回。
+	//
+	// 不用 map[string]any：tags 是 serializer:json 字段，map 会绕过序列化器
+	// 把 []string 直接丢给驱动；而 Select 列出列名后 struct 零值也会写入，
+	// 运营把摘要、链接清空时能真正清掉。
+	touched := make([]string, 0, 8)
+	marked := make(map[string]struct{}, 8)
+	mark := func(cols ...string) {
+		for _, c := range cols {
+			if _, ok := marked[c]; ok {
+				continue
+			}
+			marked[c] = struct{}{}
+			touched = append(touched, c)
+		}
+	}
+
+	oldTitle, oldContent, oldFormat := a.Title, a.Content, a.ContentFormat
+
+	// 原摘要若是正文自动截取的前 120 字，正文改了就该跟着变；
+	// 运营手写过的摘要则保持不变——那是他的判断，不该被重新计算覆盖。
+	// 旧版本按源码直接截取，历史数据要一并认定为自动摘要，
+	// 否则改完正文，摘要还停在 "# 标题" 那一版。
+	autoSummary := a.Summary == "" ||
+		a.Summary == firstRunes(PlainText(oldFormat, oldContent), 120) ||
+		a.Summary == firstRunes(oldContent, 120)
+
+	if in.Title != nil {
+		title := strings.TrimSpace(*in.Title)
+		if title == "" {
+			return nil, errs.Validation("标题不能为空")
+		}
+		if len([]rune(title)) > 300 {
+			return nil, errs.Validation("标题不能超过 300 字")
+		}
+		a.Title = title
+		mark("title")
+	}
+
+	if in.ContentFormat != nil {
+		// 编辑不接受空值：清空格式等于"不知道该怎么解释这串字节"，
+		// 而库里必须留一个确定的解释方式。
+		if strings.TrimSpace(*in.ContentFormat) == "" {
+			return nil, errs.Validation("正文格式不能为空")
+		}
+		format, ok := NormalizeFormat(*in.ContentFormat)
+		if !ok {
+			return nil, errs.Validation("正文格式不支持：" + *in.ContentFormat + "（可选 plain / markdown / html）")
+		}
+		a.ContentFormat = format
+		mark("content_format")
+	}
+
+	contentTouched := in.Content != nil
+	if contentTouched {
+		if len(*in.Content) > MaxContent {
+			return nil, errs.Validation("正文超过 200KB")
+		}
+		a.Content = strings.TrimSpace(*in.Content)
+		mark("content")
+	}
+
+	// 字数按剥离标记后的文字算。格式变了也要重算：同一段 html 从 plain
+	// 改成 html，字数会从"含标签"掉到"纯文字"，不重算就一直偏大。
+	if contentTouched || in.ContentFormat != nil {
+		plain := PlainText(a.ContentFormat, a.Content)
+		words := len([]rune(plain))
+		if words == 0 {
+			words = len([]rune(a.Summary))
+		}
+		a.WordCount = words
+		mark("word_count")
+	}
+
+	if in.Summary != nil {
+		a.Summary = strings.TrimSpace(*in.Summary)
+		mark("summary")
+	} else if autoSummary && (contentTouched || in.ContentFormat != nil) {
+		if s := firstRunes(PlainText(a.ContentFormat, a.Content), 120); s != a.Summary {
+			a.Summary = s
+			mark("summary")
+		}
+	}
+
+	// 指纹只在标题、正文或格式真的变了之后重算：提交了同样的值不该算"内容变更"，
+	// 否则上游下次推送会因为指纹不同而误判成一次更新。
+	// 格式也算内容的一部分——同样的字节按 markdown 和按纯文本渲染，
+	// 读者看到的是两个东西。
+	if a.Title != oldTitle || a.Content != oldContent || a.ContentFormat != oldFormat {
+		a.ContentHash = contentHash(a.Title, a.ContentFormat, a.Content)
+		mark("content_hash")
+	}
+
+	if in.Category != nil {
+		category := strings.ToLower(strings.TrimSpace(*in.Category))
+		if category == "" {
+			return nil, errs.Validation("分类不能为空")
+		}
+		cats, err := s.enabledCategories(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := cats[category]; !ok {
+			return nil, errs.Validation("分类未配置或已停用：" + category)
+		}
+		a.Category = category
+		mark("category")
+	}
+
+	if in.Tags != nil {
+		a.Tags = cleanTags(in.Tags)
+		mark("tags")
+	}
+	if in.CoverURL != nil {
+		a.CoverURL = strings.TrimSpace(*in.CoverURL)
+		mark("cover_url")
+	}
+	if in.URL != nil {
+		a.URL = strings.TrimSpace(*in.URL)
+		mark("url")
+	}
+	if in.Author != nil {
+		a.Author = strings.TrimSpace(*in.Author)
+		mark("author")
+	}
+	if in.PublishedAt != nil {
+		published := in.PublishedAt.UTC()
+		if published.After(time.Now().UTC().Add(24 * time.Hour)) {
+			return nil, errs.Validation("发布时间不能超过当前时间 24 小时")
+		}
+		a.PublishedAt = published
+		mark("published_at")
+	}
+
+	if len(touched) > 0 {
+		if err := s.db.WithContext(ctx).Model(&model.NewsArticle{}).
+			Where("id = ?", id).Select(touched).Updates(&a).Error; err != nil {
+			return nil, err
+		}
+	}
+	return s.Get(ctx, id, false)
+}
+
+// SetStatus 上架或下架。下架后开放接口立刻查不到这条。
+func (s *Service) SetStatus(ctx context.Context, id string, status int8) (*model.NewsArticle, error) {
+	if status != model.StatusEnabled && status != model.StatusDisabled {
+		return nil, errs.Validation("状态只能是 0（下架）或 1（上架）")
+	}
+	res := s.db.WithContext(ctx).Model(&model.NewsArticle{}).
+		Where("id = ?", id).Update("status", status)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		// 状态本来就是这个值时 RowsAffected 也是 0，需要区分"没这条"和"不用改"。
+		var count int64
+		if err := s.db.WithContext(ctx).Model(&model.NewsArticle{}).
+			Where("id = ?", id).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count == 0 {
+			return nil, errs.NotFound("资讯不存在或已过期")
+		}
+	}
+	return s.Get(ctx, id, false)
+}
+
 // Stats 概览统计。窗口固定为保留期，用于管理端看板。
 type Stats struct {
 	Total      int64       `json:"total"`
@@ -474,6 +796,10 @@ type Meta struct {
 	Categories    []MetaCategory `json:"categories"`
 	RetentionDays int            `json:"retentionDays"`
 	Total         int64          `json:"total"`
+	// Formats 声明本服务会下发哪些正文格式。
+	// 客户端据此判断自己能不能渲染；不认识的格式应当降级成纯文本显示，
+	// 而不是渲染空白——内容变了而客户端没升级，是常态。
+	Formats []string `json:"formats"`
 }
 
 // MetaSource 来源的对外视图。
@@ -501,6 +827,7 @@ func (s *Service) BuildMeta(ctx context.Context) (*Meta, error) {
 		Sources:       []MetaSource{},
 		Categories:    []MetaCategory{},
 		RetentionDays: int(s.retention.Hours() / 24),
+		Formats:       model.ContentFormats,
 	}
 	var srcs []*model.NewsSource
 	if err := s.db.WithContext(ctx).Where("status = ?", model.StatusEnabled).
@@ -798,8 +1125,14 @@ func (s *Service) applyWindow(db *gorm.DB, opt ListOptions) *gorm.DB {
 	return db
 }
 
-func contentHash(title, content string) string {
-	sum := sha256.Sum256([]byte(title + "\n" + content))
+// contentHash 计算内容指纹，用于判断"这条数据变了没有"。
+//
+// 格式参与计算：同样的字节按 markdown 渲染和按纯文本渲染是两种内容，
+// 上游把格式从 plain 改成 markdown 时必须算一次变更，否则消费端永远
+// 拿不到新格式。代价是升级后老数据首次重推会被算作一次 updated——
+// 一次性、且只会重写同一条，可以接受。
+func contentHash(title, format, content string) string {
+	sum := sha256.Sum256([]byte(title + "\n" + format + "\n" + content))
 	return hex.EncodeToString(sum[:])
 }
 

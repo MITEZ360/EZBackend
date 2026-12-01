@@ -347,18 +347,65 @@ export interface RouteInfo {
 }
 
 /** 路由目录条目：运行时路由 + 作用/备注/示例 */
+/** 路由鉴权方式：匿名 / 登录即可 / 权限点 */
+export type RouteKind = 'anon' | 'public' | 'self' | 'perm' | 'api_key'
+
 export interface RouteEntry {
   method: string
   path: string
   name?: string
+  /** 业务分组，来自路由目录 */
   group: string
+  /** 挂载分组：public / authed / open */
+  groupKind: string
+  kind: RouteKind
+  perm?: string
+  /** 匿名理由，只有 kind=anon 有值 */
+  reason?: string
+  module: string
   title: string
   desc: string
-  perm: string
-  public: boolean
-  auth: string
   example: string
   registered: boolean
+  /** 权限点是否有对应菜单项：false 表示角色树勾不到，提交不了授权 */
+  grantable: boolean
+  /** 鉴权方式写死，页面不允许调整 */
+  fixed: boolean
+  /** 当前值来自代码默认还是后台覆盖 */
+  source: 'default' | 'override'
+  defaultKind: RouteKind
+  defaultPerm?: string
+  /** 覆盖行指向的路由已不存在 */
+  stale?: boolean
+}
+
+/** 一条接口的鉴权配置：当前值 + 代码默认值 + 是否允许改 */
+export interface PolicyRow {
+  method: string
+  path: string
+  kind: RouteKind
+  perm?: string
+  reason?: string
+  /** default 表示按代码声明，override 表示被后台改过 */
+  source: 'default' | 'override'
+  defaultKind: RouteKind
+  defaultPerm?: string
+  /** 写死的接口：登录入口、凭据维护、授权管理自身 */
+  fixed: boolean
+  module: string
+  /** 覆盖行指向的路由已不存在（改名或删除） */
+  stale?: boolean
+  operator?: string
+  updatedAt?: string
+  remark?: string
+}
+
+export interface PolicyPage {
+  list: PolicyRow[]
+  total: number
+  fixed: number
+  override: number
+  stale: number
 }
 
 export interface RoutePage {
@@ -368,6 +415,10 @@ export interface RoutePage {
   pageSize: number
   registered: number
   unregistered: number
+  anon: number
+  self: number
+  perm: number
+  ungrantable: number
   groups: { name: string; count: number }[]
 }
 
@@ -479,6 +530,8 @@ export interface NewsArticle {
   title: string
   summary?: string
   content?: string
+  /** 正文格式：plain / markdown / html */
+  contentFormat: 'plain' | 'markdown' | 'html'
   url?: string
   author?: string
   category: string
@@ -651,4 +704,34 @@ export interface ClusterCommand {
 
 export interface ClusterCommandsResult {
   list: ClusterCommand[]
+}
+
+/** 环境清单里的一项：另一套可以跳转过去的部署 */
+export interface EnvRow {
+  id: string
+  name: string
+  env: string
+  scheme: string
+  host: string
+  port: number
+  /** 后端拼好的跳转地址，host 为空时是空串 */
+  url: string
+  color: string
+  /** 本环境由服务端按 app.env 判定，前端只读 */
+  current: boolean
+  /** config：地址由配置文件 app.environments 声明（不可改地址、不可删）；ui：页面新增 */
+  source: string
+  sort: number
+  status: number
+  remark?: string
+  createdAt: string
+}
+
+/** 公开接口下发的本环境标识 */
+export interface EnvPublic {
+  name: string
+  env: string
+  color: string
+  siteName: string
+  version: string
 }

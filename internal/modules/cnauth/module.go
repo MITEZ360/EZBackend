@@ -3,11 +3,10 @@ package cnauth
 import (
 	"fmt"
 
-	"github.com/gin-gonic/gin"
-
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/modules/auth"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/sms"
 )
 
@@ -40,12 +39,12 @@ func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Config, authSvc, c.Authz, sender, c.Log)
 	h := NewHandler(svc, c.Config.Server.TrustProxy)
 
-	c.Public(func(g *gin.RouterGroup) {
-		g.GET("/public/cn-config", h.PublicConfig)
-		g.POST("/auth/register", h.Register)
-		g.POST("/auth/sms/code", h.SendCode)
-		g.POST("/auth/login/phone", h.LoginByPhone)
-		g.POST("/auth/password/reset", h.ResetPassword)
+	c.Public(func(g *routekit.Router) {
+		g.GET("/public/cn-config", routekit.Anon("注册登录页读取协议与备案信息"), h.PublicConfig)
+		g.POST("/auth/register", routekit.Anon("注册入口"), h.Register)
+		g.POST("/auth/sms/code", routekit.Anon("注册与手机号登录发送短信验证码"), h.SendCode)
+		g.POST("/auth/login/phone", routekit.Anon("手机验证码登录入口"), h.LoginByPhone)
+		g.POST("/auth/password/reset", routekit.Anon("忘记密码自助重置"), h.ResetPassword)
 	})
 	return nil
 }

@@ -34,11 +34,31 @@ export interface CategoryPayload {
   remark?: string
 }
 
+/** 管理端编辑入参。字段可选——只提交改过的项，未提交的保持原值。 */
+export interface NewsUpdatePayload {
+  title?: string
+  summary?: string
+  content?: string
+  /** 正文格式，与正文一起提交；后端按它决定字数与消费端渲染 */
+  contentFormat?: 'plain' | 'markdown' | 'html'
+  category?: string
+  tags?: string[]
+  coverUrl?: string
+  url?: string
+  author?: string
+  publishedAt?: string
+}
+
 export const newsApi = {
   list: (query: NewsQuery) =>
     api.get<PageResult<NewsArticle>>('/news', query as Record<string, unknown>),
   detail: (id: string) => api.get<NewsArticle>(`/news/${id}`),
   stats: () => api.get<NewsStats>('/news/stats'),
+  update: (id: string, payload: NewsUpdatePayload) =>
+    api.put<NewsArticle>(`/news/${id}`, payload),
+  /** 上架 1 / 下架 0。下架后开放接口立刻查不到。 */
+  setStatus: (id: string, status: number) =>
+    api.put<NewsArticle>(`/news/${id}/status`, { status }),
   remove: (id: string) => api.del<void>(`/news/${id}`),
   /** 手动触发过期清理，返回删除条数 */
   cleanup: () => api.post<{ deleted: number }>('/news/cleanup'),

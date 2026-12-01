@@ -1,11 +1,9 @@
 package role
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -30,15 +28,15 @@ func init() {
 
 func setup(c *modulekit.Context) error {
 	h := NewHandler(NewService(c.DB, c.Authz))
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/roles", middleware.RequirePerm("system:role:list"), h.List)
-		g.POST("/roles", middleware.RequirePerm("system:role:create"), h.Create)
-		g.GET("/roles/:id", middleware.RequirePerm("system:role:list"), h.Get)
-		g.PUT("/roles/:id", middleware.RequirePerm("system:role:update"), h.Update)
-		g.DELETE("/roles/:id", middleware.RequirePerm("system:role:delete"), h.Delete)
-		g.GET("/roles/:id/menus", middleware.RequirePerm("system:role:list"), h.Menus)
-		g.PUT("/roles/:id/menus", middleware.RequirePerm("system:role:assign"), h.SetMenus)
-		g.GET("/options/roles", h.All)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/roles", routekit.PermLocked("system:role:list"), h.List)
+		g.POST("/roles", routekit.PermLocked("system:role:create"), h.Create)
+		g.GET("/roles/:id", routekit.PermLocked("system:role:list"), h.Get)
+		g.PUT("/roles/:id", routekit.PermLocked("system:role:update"), h.Update)
+		g.DELETE("/roles/:id", routekit.PermLocked("system:role:delete"), h.Delete)
+		g.GET("/roles/:id/menus", routekit.PermLocked("system:role:list"), h.Menus)
+		g.PUT("/roles/:id/menus", routekit.PermLocked("system:role:assign"), h.SetMenus)
+		g.GET("/options/roles", routekit.Self(), h.All)
 	})
 	return nil
 }

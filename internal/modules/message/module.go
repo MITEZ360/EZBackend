@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -47,21 +45,21 @@ func setup(c *modulekit.Context) error {
 	c.Provide("message", svc)
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/messages", h.Inbox)
-		g.GET("/messages/unread-count", h.UnreadCount)
-		g.GET("/messages/recent", h.Recent)
-		g.PUT("/messages/read-all", h.MarkAllRead)
-		g.DELETE("/messages/read", h.DeleteRead)
-		g.POST("/messages/batch-delete", h.BatchDelete)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/messages", routekit.Self(), h.Inbox)
+		g.GET("/messages/unread-count", routekit.Self(), h.UnreadCount)
+		g.GET("/messages/recent", routekit.Self(), h.Recent)
+		g.PUT("/messages/read-all", routekit.Self(), h.MarkAllRead)
+		g.DELETE("/messages/read", routekit.Self(), h.DeleteRead)
+		g.POST("/messages/batch-delete", routekit.Self(), h.BatchDelete)
 
-		g.POST("/messages/send", middleware.RequirePerm("system:message:send"), h.Send)
-		g.GET("/messages/sent", middleware.RequirePerm("system:message:list"), h.Sent)
-		g.DELETE("/messages/sent/:id", middleware.RequirePerm("system:message:delete"), h.Revoke)
+		g.POST("/messages/send", routekit.Perm("system:message:send"), h.Send)
+		g.GET("/messages/sent", routekit.Perm("system:message:list"), h.Sent)
+		g.DELETE("/messages/sent/:id", routekit.Perm("system:message:delete"), h.Revoke)
 
-		g.GET("/messages/:id", h.Detail)
-		g.PUT("/messages/:id/read", h.MarkRead)
-		g.DELETE("/messages/:id", h.Delete)
+		g.GET("/messages/:id", routekit.Self(), h.Detail)
+		g.PUT("/messages/:id/read", routekit.Self(), h.MarkRead)
+		g.DELETE("/messages/:id", routekit.Self(), h.Delete)
 	})
 
 	c.Job("message.cleanup", func(ctx context.Context, p map[string]any) (string, error) {

@@ -3,12 +3,10 @@ package cluster
 import (
 	"context"
 
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/modules/configcenter"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -43,10 +41,10 @@ func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Config, c.Log, cfgSvc, c.Restart)
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/ops/cluster/nodes", middleware.RequirePerm("ops:cluster:view"), h.Nodes)
-		g.POST("/ops/cluster/dispatch", middleware.RequirePerm("ops:cluster:operate"), h.Dispatch)
-		g.GET("/ops/cluster/commands", middleware.RequirePerm("ops:cluster:view"), h.Commands)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/ops/cluster/nodes", routekit.Perm("ops:cluster:view"), h.Nodes)
+		g.POST("/ops/cluster/dispatch", routekit.Perm("ops:cluster:operate"), h.Dispatch)
+		g.GET("/ops/cluster/commands", routekit.Perm("ops:cluster:view"), h.Commands)
 	})
 
 	// 心跳循环随模块存在：模块被裁掉时这两个回调根本不会注册。

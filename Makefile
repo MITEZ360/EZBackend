@@ -29,6 +29,14 @@ BASE_MODULES := dashboard user role dept message audit monitor job file maintena
 GOV_NAME    := Gov
 GOV_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin configcenter registry route
 
+# 内容资讯发行版：Base 的后台管理能力 + 资讯中心 + 开放密钥。
+# 定位是"上游只管推、下游只管查"的内容中台：写入口是开放接口的批量推送
+# （幂等、去重、可订正），读出口是游标分页的查询（只返回已上架内容）。
+# apikey 必须装——推送与查询都靠它发 scope，没有密钥这套接口根本不会挂载；
+# routemanage 装上，运维仍需要看静态路由清单。
+CONTENT_NAME    := Content
+CONTENT_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin routemanage configcenter apikey news
+
 # 交叉编译目标
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
@@ -193,6 +201,17 @@ dist-gov: ## 组装治理面发行版（Base + 注册发现 + 动态路由 + 配
 	CGO_ENABLED=0 go build -tags profile -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP)-gov ./cmd/tenon
 	@echo "已生成 $(GOV_NAME) 发行版 $(BIN_DIR)/$(APP)-gov（$$(du -h $(BIN_DIR)/$(APP)-gov | cut -f1)）"
 	@# 前端产物目录是共用的：治理面的前端已随上面的 go build 打进二进制，
+	@# 这里再构建一次完整版，避免 web/dist 停留在裁剪状态、与 bin/tenon 不一致。
+	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为完整版前端"
+
+.PHONY: dist-content
+dist-content: ## 组装内容资讯发行版（Base + 资讯中心 + 开放密钥），产物 bin/tenon-content
+	@mkdir -p $(BIN_DIR)
+	go run ./cmd/distgen -modules "$(CONTENT_MODULES)" -name "$(CONTENT_NAME)"
+	@$(MAKE) --no-print-directory web MODULES="$(CONTENT_MODULES)" VITE_EDITION=content
+	CGO_ENABLED=0 go build -tags profile -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP)-content ./cmd/tenon
+	@echo "已生成 $(CONTENT_NAME) 发行版 $(BIN_DIR)/$(APP)-content（$$(du -h $(BIN_DIR)/$(APP)-content | cut -f1)）"
+	@# 前端产物目录是共用的：内容版的前端已随上面的 go build 打进二进制，
 	@# 这里再构建一次完整版，避免 web/dist 停留在裁剪状态、与 bin/tenon 不一致。
 	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为完整版前端"
 

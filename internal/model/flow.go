@@ -82,25 +82,25 @@ type FlowAssignee struct {
 // FlowCondition 是结构化跳过条件。Op 支持 eq/ne/gt/gte/lt/lte/in；
 // 多条件通过 Group 组合，Group 为空时按单个条件处理。
 type FlowCondition struct {
-	Field string `json:"field,omitempty"`
-	Op    string `json:"op,omitempty"`
-	Value any    `json:"value,omitempty"`
+	Field string          `json:"field,omitempty"`
+	Op    string          `json:"op,omitempty"`
+	Value any             `json:"value,omitempty"`
 	All   []FlowCondition `json:"all,omitempty"`
 	Any   []FlowCondition `json:"any,omitempty"`
 }
 
 // FlowNode 是一个流程节点，nodes 数组即流程定义。
 type FlowNode struct {
-	ID            string          `json:"id" binding:"required"`
-	Name          string          `json:"name" binding:"required"`
-	Type          string          `json:"type,omitempty"`
-	Assignees     []FlowAssignee  `json:"assignees,omitempty"`
-	Mode          string          `json:"mode,omitempty"`
-	OnReject      string          `json:"onReject,omitempty"`
-	Sequential    bool            `json:"sequential,omitempty"`
-	SkipWhen      *FlowCondition  `json:"skipWhen,omitempty"`
-	TimeoutHours  int             `json:"timeoutHours,omitempty"`
-	TimeoutAction string          `json:"timeoutAction,omitempty"`
+	ID            string         `json:"id" binding:"required"`
+	Name          string         `json:"name" binding:"required"`
+	Type          string         `json:"type,omitempty"`
+	Assignees     []FlowAssignee `json:"assignees,omitempty"`
+	Mode          string         `json:"mode,omitempty"`
+	OnReject      string         `json:"onReject,omitempty"`
+	Sequential    bool           `json:"sequential,omitempty"`
+	SkipWhen      *FlowCondition `json:"skipWhen,omitempty"`
+	TimeoutHours  int            `json:"timeoutHours,omitempty"`
+	TimeoutAction string         `json:"timeoutAction,omitempty"`
 }
 
 // Flow 流程定义模板。

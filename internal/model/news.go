@@ -15,6 +15,20 @@ const (
 	NewsSourceRSS     = "rss"
 )
 
+// 正文格式。正文按原样存储，格式只描述"该怎么解释这串字节"。
+//
+// 不在入库时把 markdown / html 转成统一格式：转换是有损的（表格、脚注、
+// 代码块语言标签都会丢），而消费端可能是 App、小程序或 Web，各自有渲染器。
+// 存原文 + 标记格式，消费端按自己的渲染能力处理，是唯一不丢信息的做法。
+const (
+	ContentFormatPlain    = "plain"    // 纯文本，换行即分段
+	ContentFormatMarkdown = "markdown" // Markdown 源码
+	ContentFormatHTML     = "html"     // 富文本 HTML 片段
+)
+
+// ContentFormats 是全部合法格式，用于校验与开放端自我描述。
+var ContentFormats = []string{ContentFormatPlain, ContentFormatMarkdown, ContentFormatHTML}
+
 // NewsSource 采集来源。爬虫按 Code 归属，便于统计产量与定位异常源。
 //
 // 来源是「白名单」而非自由字符串：推送时必须命中已启用的来源，
@@ -60,25 +74,28 @@ func (NewsCategory) TableName() string { return "news_category" }
 // 刻意不使用 Base：资讯是 7 天滚动的时序数据，软删除只会让表无限膨胀，
 // 因此升级为硬删除，主键与时间字段单独声明。
 type NewsArticle struct {
-	ID          string    `gorm:"primaryKey;size:32" json:"id"`
-	SourceID    string    `gorm:"size:32;not null;uniqueIndex:uk_news_dedup,priority:1" json:"sourceId"`
-	SourceCode  string    `gorm:"size:32;index" json:"sourceCode"`
-	SourceName  string    `gorm:"size:64" json:"sourceName"`
-	ExternalID  string    `gorm:"size:160;not null;uniqueIndex:uk_news_dedup,priority:2" json:"externalId"`
-	Title       string    `gorm:"size:300;not null" json:"title"`
-	Summary     string    `gorm:"size:600" json:"summary,omitempty"`
-	Content     string    `gorm:"type:text" json:"content,omitempty"`
-	URL         string    `gorm:"size:512" json:"url,omitempty"`
-	Author      string    `gorm:"size:64" json:"author,omitempty"`
-	Category    string    `gorm:"size:32;not null;index:idx_news_category,priority:1" json:"category"`
-	Tags        []string  `gorm:"serializer:json;type:text" json:"tags"`
-	CoverURL    string    `gorm:"size:512" json:"coverUrl,omitempty"`
-	ContentHash string    `gorm:"size:64;index:idx_news_hash" json:"-"`
-	WordCount   int       `gorm:"default:0" json:"wordCount"`
-	ViewCount   int64     `gorm:"default:0" json:"viewCount"`
-	PublishedAt time.Time `gorm:"index:idx_news_published,priority:1;index:idx_news_category,priority:2" json:"publishedAt"`
-	IngestedAt  time.Time `gorm:"index:idx_news_ingested" json:"ingestedAt"`
-	Status      int8      `gorm:"index;default:1" json:"status"`
+	ID         string `gorm:"primaryKey;size:32" json:"id"`
+	SourceID   string `gorm:"size:32;not null;uniqueIndex:uk_news_dedup,priority:1" json:"sourceId"`
+	SourceCode string `gorm:"size:32;index" json:"sourceCode"`
+	SourceName string `gorm:"size:64" json:"sourceName"`
+	ExternalID string `gorm:"size:160;not null;uniqueIndex:uk_news_dedup,priority:2" json:"externalId"`
+	Title      string `gorm:"size:300;not null" json:"title"`
+	Summary    string `gorm:"size:600" json:"summary,omitempty"`
+	Content    string `gorm:"type:text" json:"content,omitempty"`
+	// ContentFormat 正文格式。默认 plain：上线时已有的存量数据都是纯文本，
+	// 老爬虫不传 format 也必须能继续入库，缺省即纯文本而不是报错。
+	ContentFormat string    `gorm:"size:16;not null;default:plain" json:"contentFormat"`
+	URL           string    `gorm:"size:512" json:"url,omitempty"`
+	Author        string    `gorm:"size:64" json:"author,omitempty"`
+	Category      string    `gorm:"size:32;not null;index:idx_news_category,priority:1" json:"category"`
+	Tags          []string  `gorm:"serializer:json;type:text" json:"tags"`
+	CoverURL      string    `gorm:"size:512" json:"coverUrl,omitempty"`
+	ContentHash   string    `gorm:"size:64;index:idx_news_hash" json:"-"`
+	WordCount     int       `gorm:"default:0" json:"wordCount"`
+	ViewCount     int64     `gorm:"default:0" json:"viewCount"`
+	PublishedAt   time.Time `gorm:"index:idx_news_published,priority:1;index:idx_news_category,priority:2" json:"publishedAt"`
+	IngestedAt    time.Time `gorm:"index:idx_news_ingested" json:"ingestedAt"`
+	Status        int8      `gorm:"index;default:1" json:"status"`
 }
 
 // TableName 指定表名。

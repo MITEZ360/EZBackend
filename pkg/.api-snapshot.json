@@ -38,12 +38,14 @@
     "var ErrNotFound = errors.New(\"服务未注册\")"
   ],
   "pkg/errs/errs.go": [
+    "const CodePayloadTooLarge = 41300",
     "func (e *Error) Error() string",
     "func (e *Error) Unwrap() error { return e.Err }",
     "func (e *Error) WithCause(err error) *Error",
     "func (e *Error) WithDetails(d any) *Error",
     "func APIKeyInvalid(msg string) *Error",
     "func BadRequest(msg string) *Error { return New(http.StatusBadRequest, CodeBadRequest, msg) }",
+    "func BindError(err error) *Error",
     "func Conflict(msg string) *Error { return New(http.StatusConflict, CodeConflict, msg) }",
     "func Forbidden(msg string) *Error { return New(http.StatusForbidden, CodeForbidden, msg) }",
     "func From(err error) *Error",
@@ -52,6 +54,7 @@
     "func New(status, code int, msg string) *Error",
     "func Newf(status, code int, format string, args ...any) *Error",
     "func NotFound(msg string) *Error { return New(http.StatusNotFound, CodeNotFound, msg) }",
+    "func PayloadTooLarge(msg string) *Error",
     "func TooMany(msg string) *Error { return New(http.StatusTooManyRequests, CodeTooManyRequests, msg) }",
     "func Unauthorized(msg string) *Error { return New(http.StatusUnauthorized, CodeUnauthorized, msg) }",
     "func Unavailable(msg string) *Error { return New(http.StatusServiceUnavailable, CodeUnavailable, msg) }",
@@ -72,6 +75,75 @@
     "type Handler func(ctx context.Context, e Event)",
     "type Options struct",
     "type Stats struct"
+  ],
+  "pkg/gov/balance.go": [
+    "func (b *Balancer) Cooldown(id string) time.Duration",
+    "func (b *Balancer) Fail(id string)",
+    "func (b *Balancer) Pick(service string, list []Instance, hashKey string) (Instance, bool)",
+    "func (b *Balancer) PickSplit(key string, splits []Split) (Split, bool)",
+    "func (b *Balancer) Success(id string)",
+    "func NewBalancer(cooldown time.Duration) *Balancer",
+    "type Balancer struct"
+  ],
+  "pkg/gov/breaker.go": [
+    "func (b *Breaker) Allow(key string) bool",
+    "func (b *Breaker) Fail(key string)",
+    "func (b *Breaker) Success(key string)",
+    "func NewBreaker(threshold int, openFor time.Duration) *Breaker",
+    "type Breaker struct"
+  ],
+  "pkg/gov/client.go": [
+    "func (c *Client) Drain(ctx context.Context, wait time.Duration) error",
+    "func (c *Client) Reload() error",
+    "func (c *Client) Snapshot() *Snapshot { return c.store.Load() }",
+    "func (c *Client) Start(ctx context.Context)",
+    "func (c *Client) Sync() error",
+    "func NewClient(cfg ClientConfig) *Client",
+    "type AnnounceConfig struct",
+    "type Client struct",
+    "type ClientConfig struct"
+  ],
+  "pkg/gov/limit.go": [
+    "func (l *Limiter) Allow(key string) bool",
+    "func NewLimiter(rate, burst float64) *Limiter",
+    "type Limiter struct"
+  ],
+  "pkg/gov/routing.go": [
+    "func (c *CompiledRoutes) Len() int",
+    "func (c *CompiledRoutes) Match(method, path string, header http.Header, query url.Values) *Route",
+    "func Compile(routes []Route) *CompiledRoutes",
+    "func NormalizeSplits(in []Split) []Split",
+    "func SortRoutes(routes []Route) []Route",
+    "func SplitTotal(splits []Split) int",
+    "type CompiledRoutes struct"
+  ],
+  "pkg/gov/secret.go": [
+    "const EncPrefix = \"enc:\"",
+    "func Decrypt(v, key string) (string, error)",
+    "func Encrypt(plain, key string) (string, error)",
+    "func Masked(v string) string",
+    "func MasterKey() string { return strings.TrimSpace(os.Getenv(\"TENON_MASTER_KEY\")) }"
+  ],
+  "pkg/gov/snapshot.go": [
+    "func (s *Snapshot) Config(namespace string) (ConfigPayload, bool)",
+    "func (s *Snapshot) Fingerprint() string",
+    "func (s *Snapshot) Part(key string) (Part, bool)",
+    "func (s *Snapshot) Registry() (RegistryPayload, bool)",
+    "func (s *Snapshot) Routes() (RoutePayload, bool)",
+    "func (s *Store) Load() *Snapshot",
+    "func (s *Store) Store(v *Snapshot)",
+    "func Checksum(b []byte) string",
+    "type ConfigItem struct",
+    "type ConfigPayload struct",
+    "type Instance struct",
+    "type Part struct",
+    "type RegistryPayload struct",
+    "type Route struct",
+    "type RoutePayload struct",
+    "type Service struct",
+    "type Snapshot struct",
+    "type Split struct",
+    "type Store struct"
   ],
   "pkg/i18n/i18n.go": [
     "func FromAcceptLanguage(header string) string",

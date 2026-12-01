@@ -30,10 +30,12 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/database"
 	"github.com/MITEZ360/tenon/internal/platform/datetime"
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
+	"github.com/MITEZ360/tenon/internal/platform/lifecycle"
 	"github.com/MITEZ360/tenon/internal/platform/logger"
 	"github.com/MITEZ360/tenon/internal/platform/mailer"
 	"github.com/MITEZ360/tenon/internal/platform/migrate"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/storage"
 	"github.com/MITEZ360/tenon/internal/router"
 	"github.com/MITEZ360/tenon/pkg/discovery"
@@ -71,6 +73,11 @@ type App struct {
 	stopBg context.CancelFunc
 	// closers 是装配期创建、停机期必须显式释放的资源（服务发现等）。
 	closers []func()
+
+	// Life 记录进程是否在排空、手上还有多少在途请求，停机顺序依赖它。
+	Life *lifecycle.State
+	// govCli 是数据面订阅控制面的客户端，停机第一步用它自我摘流。
+	govCli *gov.Client
 }
 
 // RequestRestart 由管理端运维接口调用，触发进程原地重启。
@@ -264,6 +271,14 @@ func New(cfgPath string) (*App, error) {
 		},
 	})
 
+	// 路由鉴权注册表：模块在挂载时把"接口 → 权限点"写进来，装配完成后
+	// 既是审计依据（未声明即拒绝启动），也是路由管理页的事实来源。
+	// 解析器在其上叠一层后台覆盖，鉴权中间件逐请求读它。
+	policyReg := routekit.NewRegistry()
+	policyRes := routekit.NewResolver(policyReg)
+	mods.Policy = policyReg.Snapshot
+	mods.Resolver = policyRes
+
 	// 治理面控制服务先于模块创建：模块在 Setup 里通过 Lookup("govserver")
 	// 取到它，数据变更后调用 Bump 广播新版本。
 	govSrv := govserver.New(db, cfg.Security.InternalToken, lg)
@@ -274,6 +289,7 @@ func New(cfgPath string) (*App, error) {
 		if spec.Setup == nil {
 			continue
 		}
+		mods.SetModule(spec.Name)
 		if err := spec.Setup(mods); err != nil {
 			closeDB(db)
 			return nil, fmt.Errorf("模块 %s 装配失败: %w", spec.Name, err)
@@ -287,15 +303,39 @@ func New(cfgPath string) (*App, error) {
 	// 把各模块注册的任务实现交给调度模块。
 	mods.FlushJobs()
 
+	life := lifecycle.New()
 	engine = router.New(router.Deps{
 		Cfg: cfg, Log: lg, DB: db, Cache: ch, Limiter: limiter, Storage: store,
-		JWT: jwtMgr, Authz: authzLoader, Modules: mods, Gov: govSrv,
+		JWT: jwtMgr, Authz: authzLoader, Modules: mods, Gov: govSrv, Life: life,
+		Resolver: policyRes,
 	})
+
+	// 装配收口：任何绕过 routekit 直接挂在 /api/ 下的路由都视为漏配鉴权，
+	// 直接阻断启动。宁可起不来，也不要带着一个没人知道权限的接口上线。
+	if missing := policyReg.Audit(engine.Routes()); len(missing) > 0 {
+		closeDB(db)
+		return nil, fmt.Errorf("以下接口未声明鉴权策略: %s", strings.Join(missing, ", "))
+	}
+	stats := policyReg.Stats()
+	lg.Info("路由鉴权声明已汇总",
+		zap.Int("权限点", stats[routekit.KindPerm]),
+		zap.Int("登录即可", stats[routekit.KindSelf]),
+		zap.Int("公开", stats[routekit.KindPublic]),
+		zap.Int("匿名", stats[routekit.KindAnon]),
+		zap.Int("仅密钥", stats[routekit.KindAPIKey]),
+		zap.Int("后台覆盖", policyRes.Count()))
+	// 覆盖表在模块启动时载入，这里再同步一次：模块 Setup 可能早于引擎装配，
+	// 那时路由还没注册，Fixed 校验拿不到声明。
+	if applier, ok := mods.Lookup("routepolicy").(interface{ Resync() error }); ok {
+		if err := applier.Resync(); err != nil {
+			lg.Warn("策略覆盖重新载入失败", zap.Error(err))
+		}
+	}
 
 	app = &App{Cfg: cfg, Log: lg, DB: db, Cache: ch, Limiter: limiter, Storage: store,
 		Mailer: mail, Engine: engine, restartCh: make(chan struct{}, 1),
 		Events: bus, Instance: resolveInstanceID(cfg), Started: time.Now(),
-		Modules: registry.asSet(), mods: mods}
+		Modules: registry.asSet(), mods: mods, Life: life}
 
 	// 配置中心需要知道实际启用的集合（含依赖补齐），供管理端区分
 	// 「配置值」与「当前运行」。
@@ -414,12 +454,16 @@ func (a *App) Run() error {
 		return err
 	case sig := <-sigCh:
 		a.Log.Info("收到退出信号，开始优雅停机", zap.String("signal", sig.String()))
-		ctx, cancel := context.WithTimeout(context.Background(), a.Cfg.Server.ShutdownTimeout)
+		// 摘流等待与在途排空是两段时间，预算要相加：
+		// 用同一个 deadline 会让排空预算被摘流吃掉，长请求直接被打断。
+		ctx, cancel := context.WithTimeout(context.Background(),
+			a.Cfg.Server.ShutdownTimeout+a.Cfg.Gov.DrainDelay+2*time.Second)
 		defer cancel()
 		return a.Shutdown(ctx)
 	case <-a.restartCh:
 		a.Log.Info("管理端触发重启，正在重新执行进程")
-		ctx, cancel := context.WithTimeout(context.Background(), a.Cfg.Server.ShutdownTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(),
+			a.Cfg.Server.ShutdownTimeout+a.Cfg.Gov.DrainDelay+2*time.Second)
 		if err := a.Shutdown(ctx); err != nil {
 			a.Log.Warn("重启前优雅停机异常", zap.Error(err))
 		}
@@ -432,20 +476,37 @@ func (a *App) Run() error {
 	}
 }
 
-// Shutdown 依次停止模块后台循环、HTTP、事件总线与存储连接。
+// Shutdown 依次停止接入、排空在途、停止后台循环并释放资源。
+//
+// 顺序是这套机制的核心，四步不能换位：
+//  1. 标记排空：就绪探针开始回 503，外部负载均衡据此把本机摘掉；
+//  2. 通知控制面把本实例置为 draining，并等实例表传播到各数据面；
+//  3. 关闭监听并等在途请求结束——此时不会再有新请求进来，
+//     已有的连接可以安静地把活干完；
+//  4. 停后台循环、关连接池。
+//
+// 反过来做（先关监听再摘流）的话，控制面还没来得及把新实例表推下去，
+// 传播窗口里的请求就打到已经没人接的端口上了——表现是每次发布都有几十
+// 秒的零星 502，且只在真正部署时出现，测试环境永远复现不了。
 func (a *App) Shutdown(ctx context.Context) error {
 	var err error
-	// 先掐断后台订阅：治理快照的轮询与 SSE 长连接都挂在它上面，
+	if a.Life != nil {
+		a.Life.BeginDrain()
+	}
+	if a.govCli != nil {
+		a.drainFromControlPlane(ctx)
+	}
+	if a.server != nil {
+		err = a.server.Shutdown(ctx)
+	}
+	// 再停后台订阅：治理快照的轮询与 SSE 长连接都挂在它上面，
 	// 不取消就会留下一条永远不关的 HTTP 连接（以及一个不断拉取的 goroutine）。
 	if a.stopBg != nil {
 		a.stopBg()
 	}
-	// 再停后台循环，避免重启过程中又领到新指令。
+	// 停后台循环，避免重启过程中又领到新指令。
 	if a.mods != nil {
 		a.mods.Stop()
-	}
-	if a.server != nil {
-		err = a.server.Shutdown(ctx)
 	}
 	if a.Events != nil {
 		a.Events.Close()
@@ -467,6 +528,22 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.Log.Info("服务已退出")
 	_ = a.Log.Sync()
 	return err
+}
+
+// drainFromControlPlane 通知控制面把本实例摘除，并等实例表传播到位。
+//
+// 摘流本身要快：控制面不可达时最多等两秒，失败只记一条日志继续停机。
+// 卡在这里不动比带着一段失败窗口退出更糟——进程退不掉，运维就只能
+// kill -9，那才真的会切断在途请求。
+func (a *App) drainFromControlPlane(ctx context.Context) {
+	delay := a.Cfg.Gov.DrainDelay
+	dctx, cancel := context.WithTimeout(ctx, delay+2*time.Second)
+	defer cancel()
+	if err := a.govCli.Drain(dctx, delay); err != nil {
+		a.Log.Warn("停机前摘流失败，继续关闭", zap.Error(err))
+		return
+	}
+	a.Log.Info("已从服务目录摘流，等待实例表传播", zap.Duration("delay", delay))
 }
 
 // Addr 返回监听地址。
@@ -505,7 +582,8 @@ func newGateway(cfg *config.Config, lg *zap.Logger) (*App, error) {
 		_ = reg.Close()
 		return nil, err
 	}
-	deps := router.Deps{Cfg: cfg, Log: lg, Gateway: gw}
+	life := lifecycle.New()
+	deps := router.Deps{Cfg: cfg, Log: lg, Gateway: gw, Life: life}
 	bg, stopBg := context.WithCancel(context.Background())
 
 	// 数据面订阅控制面快照。控制面地址为空时保持纯静态路由，
@@ -540,7 +618,7 @@ func newGateway(cfg *config.Config, lg *zap.Logger) (*App, error) {
 	engine := router.New(deps)
 	app := &App{
 		Cfg: cfg, Log: lg, Engine: engine, Gateway: gw, Started: time.Now(),
-		bg: bg, stopBg: stopBg,
+		bg: bg, stopBg: stopBg, Life: life, govCli: govClient,
 		closers: []func(){func() { _ = reg.Close() }},
 	}
 	app.server = newServer(cfg, engine)

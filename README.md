@@ -33,6 +33,7 @@
 | 业务覆盖 | 16 个业务模块、159 条 REST 接口、26 个页面、6 个内置任务执行器 | 覆盖中小企业通用后台需求 |
 | 上线保障 | 版本化迁移与回滚、定时备份与校验恢复、Swagger 自动接口文档 | 发布流程可控，不靠手写脚本 |
 | 部署弹性 | `mono` / `gateway` / `service` 三种形态同一份代码 | 从 1 台机器平滑演进到微服务 |
+| 升级切换 | 控制面按版本加权分流 + 进程两阶段终止排空 | 灰度放量、秒级回滚，在途请求不中断 |
 
 **所有能力都基于成熟组件**：HTTP 用 Gin、ORM 用 GORM、配置用 Viper、日志用 Zap + lumberjack、
 缓存用 go-redis、任务用 robfig/cron、JWT 用 golang-jwt、校验用 validator、Excel 用 excelize、
@@ -92,6 +93,7 @@ make swag-install && make docs                              # 重新生成 OpenA
 | --- | --- |
 | 认证 | 账号密码登录、图形验证码、JWT 双令牌（access 2h / refresh 7d）、令牌轮换、单点登录开关、登录失败锁定、两步验证（TOTP 扫码绑定、10 个一次性恢复码、管理员重置）、会话管理（踢下线） |
 | 授权 | RBAC（用户-角色-菜单）、按钮级权限点（`system:user:create`）、通配符超级管理员、权限缓存 + 版本号整体失效 |
+| 接口鉴权 | 路由注册时声明鉴权档位（强制匿名 / 公开 / 登录即可 / 权限点 / 仅密钥），装配末尾做差集校验，`/api/` 下未声明的路由阻断启动；后台可按接口热调档位并恢复默认，匿名白名单、凭据维护、授权管理三类写死 |
 | 数据权限 | 全部 / 本部门 / 本部门及以下 / 仅本人，按角色取最大范围 |
 | 组织 | 无限级部门树、负责人、成员数统计、防环校验 |
 | 用户 | 增删改查、状态启停、重置密码、分配角色、手机号脱敏、Excel 导入 / 导出（含失败明细）、批量删除 |
@@ -105,6 +107,7 @@ make swag-install && make docs                              # 重新生成 OpenA
 | 字典 | 字典类型 + 字典项、前端 `PublicData` 一次性拉取、10 分钟缓存 |
 | 参数 | 分组键值配置、公开参数（登录页可读）、敏感值加密展示 |
 | 公告 | 通知/公告/预警、置顶、发布状态 |
+| 环境标识 | 本环境名称与主题色（顶部色带 + 强调色）、可跳转环境清单（名称/IP/端口/配色）、页头一键切换；清单由 `app.environments` 声明（框架级配置，各项目共用），运营字段在页面改；身份由 `app.env` 决定，跨环境整站跳转 |
 | 消息 | 站内信收件箱、未读数轮询、已读回执、全员/角色/指定用户投递、撤回、公告发布自动同步 |
 | 审计 | 登录日志、操作日志（请求/响应体脱敏截断）、在线用户、批量异步落库、自动清理 |
 | 任务 | cron 表达式、跳过并发执行、启用停用、手动触发、执行日志、防重入、Redis 分布式锁（多实例只跑一份） |
@@ -126,10 +129,10 @@ make swag-install && make docs                              # 重新生成 OpenA
 │   ├── bootstrap/           # 装配：配置 → 日志 → 数据库 → 缓存 → 模块 → 路由 → 生命周期
 │   ├── router/              # 路由注册，按模块拆分（auth/system/ops），支持模块裁剪
 │   ├── middleware/          # trace/日志/恢复/CORS/限流/审计/指标/鉴权鉴权点
-│   ├── micro/               # 网关：前缀路由 + 服务发现 + 重试 + 熔断
+│   ├── micro/               # 网关：前缀路由 + 服务发现 + 按版本分流 + 重试 + 熔断
 │   ├── model/               # GORM 模型（用户/角色/菜单/部门/字典/参数/日志/任务/文件/消息）
 │   ├── modules/             # 16 个业务模块，统一 service.go + handler.go
-│   └── platform/            # 基础设施：config logger database cache authn authz crypto idgen httpx
+│   └── platform/            # 基础设施：config logger database cache authn authz crypto idgen httpx lifecycle
 ├── pkg/                     # 通用库：errs response query utils event client discovery version
 ├── web/                     # 管理控制台：Vue 3 + TS + Element Plus + Vite
 │   ├── src/                 #   api / components / layouts / pages / router / stores / styles
@@ -146,12 +149,13 @@ make swag-install && make docs                              # 重新生成 OpenA
 
 ```
 Client
+  → Inflight（在途计数，停机时据此判断"活干完了没有"）
   → Recovery（panic 兜底）
   → Trace（生成/复用 X-Trace-Id，写入日志与响应头）
   → AccessLog（方法/路径/状态/耗时/字节/IP/UA，慢请求 Warn）
   → CORS / SecurityHeaders / BodyLimit / RateLimit / Metrics
   → Auth（解析 JWT → 校验会话 → 加载权限点缓存）
-  → RequirePerm（权限点匹配，超级管理员放行）
+  → AuthGate（按路由档位解析身份与权限点：用户走 RBAC，密钥走 scope，超级管理员放行）
   → Audit（非 GET 请求记录操作日志，敏感字段脱敏）
   → Handler → Service（数据权限过滤 / 事务 / 缓存）
   → response.OK/PageOK（{code,message,data,traceId}）
@@ -172,8 +176,9 @@ make compose    # MySQL + Redis + Tenon 一键编排
 make dist-list  # 列出可组装的模块与依赖（+ 表示默认发行版不含）
 make dist-base             # Base 发行版：只要后台管理基础功能，产物 bin/tenon-base
 make dist-gov              # 治理面发行版：Base + 注册发现/动态路由/配置中心，产物 bin/tenon-gov
+make dist-content          # 内容资讯发行版：Base + 资讯推送/查询 + 开放密钥，产物 bin/tenon-content
 make dist MODULES="user configcenter cluster"  # 只编入这些模块
-make dist MODULES=all      # 全量：含默认不装的资讯、注册/短信、充值模块
+make dist MODULES=all      # 全量：含默认不装的注册/短信、充值模块
 make dist-default          # 回到默认发行版
 make help       # 查看全部目标
 ```
@@ -190,9 +195,9 @@ make help       # 查看全部目标
 | 基础运维 | `audit` `monitor` `job` `file` `maintenance` `cacheadmin` `routemanage` |
 | 工作台 | `dashboard` |
 
-共 18 个模块、136 条路由（默认发行版 21 个模块、155 条路由）。不进二进制的模块：
+共 18 个模块、136 条路由（默认发行版 25 个模块、228 条路由）。不进 Base 二进制的模块：
 `news`（资讯）、`membership`（会员）、`recharge`（充值）、`cnauth`（自助注册与短信登录）、
-`apikey`（开放密钥）、`cluster`（集群协同）。
+`apikey`（开放密钥）、`cluster`（集群协同）、`flow`（工作流）、`registry`/`route`（服务治理）。
 
 前端同步裁剪：`make dist-base` 以 `VITE_EDITION=base` 构建前端，会员、充值、资讯、
 开放密钥、集群的页面不会生成 chunk，直接访问这些路径落到 404。构建结束后脚本会把
@@ -245,9 +250,119 @@ gov:
 
 治理面本身是控制面，`gov.enabled` 保持 `false`——它不需要订阅自己。
 
+### 内容资讯发行版
+
+`make dist-content` 产出 `bin/tenon-content`，是一台"上游只管推、下游只管查"的内容中台。
+后台管理能力与 Base 相同，业务侧只有资讯中心与开放密钥。
+
+| 范围 | 模块 |
+| --- | --- |
+| 后台基础 | 与 Base 相同（含 `routemanage`） |
+| 内容资讯 | `news`（数据源、分类、文章、推送、检索、上下架、滚动清理） |
+| 开放密钥 | `apikey`（给调用方发 `news:ingest` / `news:read`） |
+
+按**模块清单**裁剪，不按发行版名判断能力：会员、充值、自助注册、工作流、集群协同、
+服务治理一个都不进二进制，对应接口直接 404。
+
+```bash
+./bin/tenon-content -config configs/config.content.yaml   # 端口 9030，库 data/content.db
+./bin/tenon-content -version                              # Tenon Content 1.0.0 (dev ...)
+```
+
+两条对外通道，都走 API 密钥（`X-API-Key`）：
+
+```bash
+# 推送：幂等，可订正。同一个 externalId 的内容指纹变了就覆盖，没变算重复。
+curl -X POST http://127.0.0.1:9030/api/open/v1/news/batch \
+  -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"source":"wire","items":[{"externalId":"a-1","title":"标题","content":"## 小标题\n\n正文","format":"markdown","category":"tech"}]}'
+# → {"received":1,"accepted":1,"updated":0,"duplicate":0,...}
+
+# 查询：游标分页，只返回已上架，强制保留窗口。
+curl "http://127.0.0.1:9030/api/open/v1/news?limit=20&category=tech&keyword=芯片" \
+  -H "X-API-Key: $KEY"
+```
+
+正文格式由 `format` 标注，消费端据此渲染：
+
+| 取值 | 含义 | 客户端处理 |
+| --- | --- | --- |
+| `plain`（缺省） | 纯文本 | 原样显示，换行即分段 |
+| `markdown` | Markdown 源码 | 用 Markdown 渲染器输出 |
+| `html` | 富文本 HTML 片段 | 净化后按 HTML 渲染 |
+
+服务端不转换格式：转换有损（表格、脚注、代码语言标签都会丢），存原文 + 标记是唯一不丢信息的做法。
+字数与自动摘要一律按**剥离标记后的文字**计算，所以 markdown 稿的摘要不会以 `#` 开头、字数也不会虚高。
+老爬虫不传 `format` 时按 `plain` 收，升级不需要同步改上游。
+
+管理端编辑器按格式切换：纯文本文本域、Markdown 编辑器（md-editor-v3，实时预览）、
+富文本编辑器（tiptap，所见即所得）。切换格式**不自动转换正文**，只改解释方式。
+
+三条容易踩的语义：
+
+1. **下架不会被重推复活**。运营下架后上游再推同一 `externalId`，内容会更新、状态保持下架；
+   下架条目的开放详情返回 404，不是"列表里看不到但能按 ID 读到全文"。
+2. **订正单独计数**。`updated` 与 `accepted` 分开，上游能分辨自己推的是增量还是订正。
+3. **保留窗口双向生效**。早于 `news.retention_days` 的条目推送时直接计入 `expired`
+   不入库——补历史数据时会表现为"推了但没进去"，需要先调大窗口。
+
 ---
 
-## 7. 性能参考
+## 7. 蓝绿与灰度切换
+
+升级服务不必停机，也不必一次全切：把新版本注册进来，按比例给流量，观察没问题再
+把旧版本摘掉。整个过程只改一份规则、点一次发布，网关秒级生效，不用重启任何进程。
+
+以 `order-svc` 从 `v1` 升到 `v2` 为例：
+
+| 步骤 | 做什么 | 结果 |
+| --- | --- | --- |
+| ① 发实例 | 新进程注册时自报 `version: v2`，规则里给它 **0 权重** | v2 已在服务目录、可探活，但一个请求都不接 |
+| ② 小流量验证 | `v2` 权重改 10，重新发布 | 约每 10 个请求 1 个走 v2，错误率/耗时对比才有意义 |
+| ③ 逐级放量 | 10 → 50 → 100，每档重新发布 | 出问题就把权重改回 0，秒级回退，不用重新部署 |
+| ④ 摘掉旧版 | 旧实例收到 SIGTERM | 自动摘流 + 排空在途，见下 |
+
+规则里的 `splits` 按实例自报的版本分配流量：
+
+```json
+{
+  "name": "订单入口", "prefix": "/api/v1/order", "service": "order-svc",
+  "splits": [{ "version": "v1", "weight": 90 }, { "version": "v2", "weight": 10 }],
+  "retries": 2
+}
+```
+
+实例的版本标签就是 `app.version`，默认跟随构建注入（`make VERSION=v2 build`），
+所以打新包时带上版本号即可，不用改配置。权重只表达比例（`90:10` 与 `900:100` 等价），**允许为 0**（"已登记、暂不给流量"），
+但总和不能为 0（等于把流量丢进黑洞，保存时直接 400）。分流用平滑加权轮询而不是
+随机抽样：任意 100 个请求严格按比例走，放量曲线可预测；某个版本此轮没有在线实例时，
+它的份额退回其他版本，而不是给用户 503。分流表非空时 `version` 字段会被服务端清空，
+杜绝"页面写 v1、实际走 v2"。改完必须重新发布，回滚走发布记录，和普通规则一致。
+
+**旧进程下线是两阶段的，框架已经做掉**，运维只需要发信号：
+
+```
+SIGTERM
+  → /readyz 立刻 503（外部负载均衡据此摘机）
+  → 控制面置 draining（网关不再分配新请求）
+  → 等 gov.drain_delay（默认 5s，等快照推送到所有数据面）
+  → server.Shutdown（关闭监听，在途请求跑完，上限 server.shutdown_timeout）
+```
+
+顺序反过来（先关监听再摘流）就是每次发布都有几十秒零星 502：网关还在往没人接的
+端口上发请求。`/readyz` 在排空期返回 `503` 并带 `inflight` 在途计数，判断"活干完了
+没有"有据可依；`/healthz` 保持 200，因为它回答的是"进程活着吗"。
+
+一个边界值得记住：**重试只对不带请求体的方法生效**（GET / HEAD / OPTIONS）。
+`ReverseProxy` 第一次转发会把请求体读干，重试 POST 等于重发空载荷。写请求的可用性
+靠摘流与排空保证，不靠重试。
+
+细节见 [docs/governance.md](docs/governance.md) §6.3，接口见
+[docs/api.md](docs/api.md) 的服务治理一节。
+
+---
+
+## 8. 性能参考
 
 测试机：AMD EPYC 9K65（32 vCPU）、SQLite（WAL）、单进程。`go test -bench . -benchmem ./test/`
 
@@ -262,7 +377,7 @@ gov:
 
 ---
 
-## 8. 文档
+## 9. 文档
 
 | 文档 | 内容 |
 | --- | --- |
@@ -280,7 +395,7 @@ gov:
 
 ---
 
-## 9. 安全基线
+## 10. 安全基线
 
 - 密码 bcrypt（cost 10）存储，强度策略可配（长度 / 字母+数字 / 四类字符）
 - 登录失败计数 + 账号锁定，图形验证码可开启
@@ -294,6 +409,6 @@ gov:
 
 ---
 
-## 10. 许可
+## 11. 许可
 
 采用 [MIT License](LICENSE)，可自由用于商业项目与二次开发，保留版权声明即可。

@@ -31,7 +31,9 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/database"
+	"github.com/MITEZ360/tenon/internal/platform/lifecycle"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/storage"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/i18n"
@@ -57,6 +59,11 @@ type Deps struct {
 	GovReload func() error
 	// Modules 是模块装配上下文：路由闭包、会话校验器与审计器都由模块提供。
 	Modules *modulekit.Context
+	// Resolver 是路由鉴权策略解析器（代码默认 + 后台覆盖）；为 nil 时
+	// 本包自建一个空解析器（仅测试场景）。
+	Resolver *routekit.Resolver
+	// Life 是进程生命周期状态：在途计数与排空标记。为 nil 时相关能力自动关闭。
+	Life *lifecycle.State
 }
 
 // New 创建 HTTP 引擎。
@@ -75,6 +82,9 @@ func New(d Deps) *gin.Engine {
 	}
 
 	e.Use(
+		// 在途计数必须最外层：只有它能覆盖每一个进入引擎的请求，
+		// 停机时"还剩几个没干完"才准。
+		middleware.Inflight(d.Life),
 		middleware.Recovery(d.Log),
 		i18n.Middleware(d.Cfg.I18n.DefaultLocale),
 		middleware.Trace(),
@@ -142,9 +152,9 @@ func New(d Deps) *gin.Engine {
 		return e
 	}
 
-	authMW := middleware.Auth(middleware.AuthDeps{
+	authDeps := middleware.AuthDeps{
 		JWT: d.JWT, Authz: d.Authz, Sessions: d.Modules.Sessions,
-	})
+	}
 
 	// 限流实现由缓存决定：Redis 缓存对应跨实例共享配额，否则进程内令牌桶。
 	limiter := d.Limiter
@@ -152,31 +162,58 @@ func New(d Deps) *gin.Engine {
 		limiter = cache.NewLimiter(d.Cache, d.Cfg.RateLimit.RPS, d.Cfg.RateLimit.Burst)
 	}
 
+	// 路由鉴权声明在这里汇总：模块只写 routekit.Perm/Self/Anon/APIKey，
+	// 判定统一由 AuthGate 按「后台覆盖 ?? 代码默认」完成。
+	resolver := d.Resolver
+	if resolver == nil {
+		resolver = routekit.NewResolver(routekit.NewRegistry())
+	}
+	// 注册表与解析器必须共用同一个实例：前者记账，后者查默认值。
+	reg := resolver.Registry()
+
+	// 密钥能力来自 apikey 模块；该模块被裁掉时开放接口整组不存在。
+	keyAuth, _ := d.Modules.Lookup("apikey").(middleware.APIKeyAuthenticator)
+
+	// gate 是所有业务接口的唯一鉴权入口。它按路由查策略，因此后台改了档位
+	// 下一个请求就生效，不需要重建引擎。
+	gate := middleware.AuthGate(middleware.GateDeps{
+		Auth:       authDeps,
+		APIKey:     keyAuth,
+		Resolver:   resolver,
+		TrustProxy: d.Cfg.Server.TrustProxy,
+	})
+
 	// ---- 公开接口：按 IP 限流，避免登录爆破把服务打满 ----
 	// 使用动态版本：管理端调整限流阈值后无需重启即可生效。
 	v1 := e.Group("/api/v1")
-	public := v1.Group("", middleware.RateLimitDynamic(limiter, d.Cfg.Server.TrustProxy, false))
-	for _, fn := range d.Modules.PublicRoutes() {
-		fn(public)
+	public := v1.Group("", gate,
+		middleware.RateLimitDynamic(limiter, d.Cfg.Server.TrustProxy, false))
+	for _, rg := range d.Modules.PublicRoutes() {
+		rg.Fn(routekit.NewRouter(public, reg, routekit.GroupPublic, rg.Module))
 	}
 
 	// ---- 登录后接口：认证之后按用户维度限流 ----
-	authed := v1.Group("", authMW,
+	authed := v1.Group("", gate,
 		middleware.RateLimitDynamic(limiter, d.Cfg.Server.TrustProxy, true),
 		middleware.Audit(d.Modules.Auditor, d.Modules.Events))
-	for _, fn := range d.Modules.AuthedRoutes() {
-		fn(authed)
+	for _, rg := range d.Modules.AuthedRoutes() {
+		rg.Fn(routekit.NewRouter(authed, reg, routekit.GroupAuthed, rg.Module))
 	}
 
-	// ---- 开放接口：面向程序调用方，用 API 密钥认证，不经过用户会话 ----
-	// 密钥能力来自 apikey 模块；该模块被裁掉时整组接口不存在。
-	if auth, ok := d.Modules.Lookup("apikey").(middleware.APIKeyAuthenticator); ok {
-		open := e.Group("/api/open/v1",
-			middleware.APIKeyAuth(auth, d.Cfg.Server.TrustProxy))
-		for _, fn := range d.Modules.OpenRoutes() {
-			fn(open)
+	// ---- 开放接口：面向程序调用方，默认用 API 密钥；可后台改成公开 ----
+	if keyAuth != nil {
+		// 开放接口一并限流：内容接口默认公开，没有限流等于把整站内容
+		// 敞开给爬虫。带密钥的请求按密钥维度计（user_id 为 ak:<id>），
+		// 匿名请求回落到 IP 维度。
+		open := e.Group("/api/open/v1", gate,
+			middleware.RateLimitDynamic(limiter, d.Cfg.Server.TrustProxy, true))
+		for _, rg := range d.Modules.OpenRoutes() {
+			rg.Fn(routekit.NewRouter(open, reg, routekit.GroupOpen, rg.Module))
 		}
 	}
+
+	// 挂载结束才能确认全部声明，此时重建默认值索引，供 gate 逐请求解析。
+	resolver.Rebuild()
 
 	e.NoRoute(d.notFound)
 	return e
@@ -221,6 +258,19 @@ func (d Deps) healthRoutes(e *gin.Engine) {
 	})
 	e.GET("/readyz", func(c *gin.Context) {
 		ctx := c.Request.Context()
+		// 排空期间就绪探针必须失败：这是把本实例从负载均衡名单里摘掉的
+		// 标准信号（Kubernetes readinessProbe、Nginx upstream 健康检查都认）。
+		// 注意此时进程仍在正常服务，只是不再"准备好接新活"。
+		if d.Life != nil && d.Life.Draining() {
+			c.Header("Connection", "close")
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"ready":      false,
+				"draining":   true,
+				"inflight":   d.Life.Inflight(),
+				"drainSince": d.Life.DrainSince().Format(time.RFC3339),
+			})
+			return
+		}
 		if d.DB != nil {
 			if err := database.Health(ctx, d.DB); err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"ready": false, "error": "database: " + err.Error()})

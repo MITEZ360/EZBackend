@@ -1,11 +1,9 @@
 package membership
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -39,17 +37,17 @@ func setup(c *modulekit.Context) error {
 	c.Provide("membership", svc)
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/membership/me", h.Me)
-		g.GET("/membership/catalog", h.Catalog)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/membership/me", routekit.Self(), h.Me)
+		g.GET("/membership/catalog", routekit.Self(), h.Catalog)
 
-		g.GET("/membership/levels", middleware.RequirePerm("system:membership:list"), h.List)
-		g.POST("/membership/levels", middleware.RequirePerm("system:membership:create"), h.Create)
-		g.PUT("/membership/levels/:id", middleware.RequirePerm("system:membership:update"), h.Update)
-		g.DELETE("/membership/levels/:id", middleware.RequirePerm("system:membership:delete"), h.Delete)
+		g.GET("/membership/levels", routekit.Perm("system:membership:list"), h.List)
+		g.POST("/membership/levels", routekit.Perm("system:membership:create"), h.Create)
+		g.PUT("/membership/levels/:id", routekit.Perm("system:membership:update"), h.Update)
+		g.DELETE("/membership/levels/:id", routekit.Perm("system:membership:delete"), h.Delete)
 
-		g.PUT("/users/:id/membership", middleware.RequirePerm("system:user:grant-membership"), h.Grant)
-		g.DELETE("/users/:id/membership", middleware.RequirePerm("system:user:grant-membership"), h.Revoke)
+		g.PUT("/users/:id/membership", routekit.Perm("system:user:grant-membership"), h.Grant)
+		g.DELETE("/users/:id/membership", routekit.Perm("system:user:grant-membership"), h.Revoke)
 	})
 	return nil
 }

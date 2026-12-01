@@ -49,9 +49,49 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `app.name` | `Tenon 企业服务端框架` | 服务名，写入日志与网关调用方标识 |
-| `app.env` | `dev` | `dev` / `test` / `prod`；`prod` 会启用额外的安全校验 |
-| `app.version` | `1.0.0` | 版本号，健康检查返回 |
+| `app.env` | `dev` | `dev` / `test` / `prod`（也可自定义 `staging`）；`prod` 会启用额外的安全校验。**同时是环境清单里"我是谁"的判定依据**：指向 `app.environments` 里的某一条，控制台启动时按它找到对应记录并置为当前，页头显示该记录的名称与主题色 |
+| `app.version` | 构建注入版本 | 版本号，健康检查返回，同时是实例注册到服务目录时自报的 `version`——**灰度分流按它匹配**。默认取 `-X pkg/version.Version`（`make VERSION=1.1.0 build`），配置里写死则覆盖 |
 | `app.timezone` | `Asia/Shanghai` | IANA 时区名。启动时设为进程 `time.Local`，统一影响 GORM 时间戳、cron 调度、备份文件名、会员到期解析等；非法值启动失败 |
+| `app.environments` | 空 | 可跳转的环境清单，见下。框架级配置：**所有项目共用同一段声明**，写在各自部署的配置文件里即可 |
+
+### app.environments（环境清单）
+
+页头右上角的环境切换读这张清单。"有哪些环境、地址是什么"由配置声明，
+"叫什么、什么配色、排第几、启停"在「系统管理 → 环境设置」里改。
+
+```yaml
+app:
+  env: dev                 # 我是谁：指向下面某一条，决定 current
+  environments:
+    - env: dev
+      name: 开发环境
+      scheme: http         # http / https，缺省 http
+      host: 127.0.0.1      # 只填 IP 或域名
+      port: 9020           # 0 或协议默认端口时拼 URL 会省略
+      color: "#6366f1"     # #RRGGBB，缺省按标识取默认色
+      sort: 1
+```
+
+| 键 | 必填 | 说明 |
+| --- | --- | --- |
+| `env` | 是 | 环境标识，小写字母开头，可含小写字母/数字/下划线/短横线；全局唯一 |
+| `name` | 否 | 展示名，缺省按标识取（`dev` → 开发环境） |
+| `scheme` | 否 | `http` / `https`，缺省 `http` |
+| `host` | 否 | IP 或域名，**不带协议与路径**（带了启动失败） |
+| `port` | 否 | 0~65535，0 表示用协议默认端口 |
+| `color` | 否 | `#RRGGBB`，缺省按标识取（`prod` 红、`test` 橙、`dev` 靛） |
+| `sort` | 否 | 升序排列，本环境始终排第一 |
+
+同步规则（与内置菜单一致：结构跟着配置走，运营字段归管理员）：
+
+- 配置里新出现的环境 → 建记录，`source=config`；
+- 已存在的 → 只对齐 `scheme` / `host` / `port`，名称、主题色、排序、启停保持管理员改过的值；
+- 配置里去掉的 → 记录保留并降回 `source=ui`，页面可删（配置删了数据跟着删不可逆，
+  配置回滚时还得再录一遍）；
+- 配置条目的标识与地址在页面上只读（`PUT`/`DELETE` 返回 409），要改就改配置再重启。
+
+不写这一段也能用：`app.env` 指向的环境会自动补一条（名称与配色按标识取默认值），
+只是页头切换列表里只有自己。
 
 ## i18n（语言协商）
 
@@ -288,6 +328,15 @@ TENON_GATEWAY_ROUTES="/api/v1=tenon-core,/uploads=tenon-file"
 | `self_service` | `tenon-core` | 控制面自身登记用的服务名（标识符，≤64） |
 | `announce` | `true` | 是否把自己注册为实例 |
 | `advertise_addr` | 空 | 对外声明的主机名；留空取主机名 |
+| `drain_delay` | `5s` | 停机时摘流后等待实例表传播的时长，上限 `1m` |
+
+`drain_delay` 是**停机预算的第一段**：进程收到 SIGTERM 后先把自己标记为
+`draining`，再等这么久才关监听。SSE 通道通常毫秒级就把新实例表推下去，
+但轮询兜底最长要一个 `poll_interval`，所以这个值不应短于它。设成 0 只在
+单机调试时合理——生产上等于不留传播时间，请求会打到已经没人接的端口。
+
+总停机时间 ≈ `drain_delay` + `server.shutdown_timeout`（默认 15s）+ 2s 余量，
+容器编排的 `terminationGracePeriodSeconds` 要大于这个和，否则会在排空途中被强杀。
 
 启动期还会校验 `micro.mode`（mono/gateway/service）、`server.mode`
 （debug/release/test）、`log.level` 与 `app.timezone`：这些值写错的后果都是
@@ -390,8 +439,9 @@ Go 里裁剪有两条独立路径，别混在一起：
 make dist-list                                    # 看有哪些模块、谁依赖谁；+ 为默认不装
 make dist-base                                    # Base：只要后台管理基础功能
 make dist-gov                                     # 治理面：Base + 注册发现/动态路由/配置中心
+make dist-content                                 # 内容资讯：Base + 资讯推送/查询 + 开放密钥
 make dist MODULES="user configcenter cluster"     # 组装并编译
-make dist MODULES="user news"                     # 带资讯中心的系统
+make dist MODULES="user cnauth"                   # 带自助注册与短信登录的系统
 make dist MODULES=all                             # 全量（含默认不装的模块）
 make dist-default                                 # 删掉定制清单，回到默认发行版
 ```
@@ -406,6 +456,14 @@ make dist-default                                 # 删掉定制清单，回到�
 去掉 `routemanage`，共 19 个模块。它是一台可独立部署的治理控制台，配套配置
 `configs/config.gov.yaml`（端口 9020、库 `data/tenon-gov.db`、`gov.self_service: tenon-gov`），
 详见 [governance.md](governance.md) §12.1。
+
+`make dist-content` 是第三个预置组合（`CONTENT_MODULES` / `CONTENT_NAME`），产物
+`bin/tenon-content`，发行版名 `Content`：Base 的后台能力 + `news` `apikey`（175 条路由）。
+配套配置 `configs/config.content.yaml`（端口 9030、库 `data/content.db`）。
+它只做内容：上游用 `news:ingest` 密钥推送、下游用 `news:read` 密钥查询，
+会员、充值、工作流、集群、治理面一个都不进二进制。资讯的保留窗口由
+`news.retention_days` 控制，该值同时决定"多久以前的数据推送时会被直接拒收"——
+当长期档案用时记得调大。
 
 发行版名不只是一个标签：启动横幅、`-version` 输出都会带上它，便于在机器上
 区分同时部署的多个版本：

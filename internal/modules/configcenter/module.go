@@ -3,15 +3,14 @@ package configcenter
 import (
 	"context"
 
-	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/govserver"
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/pkg/gov"
 )
 
@@ -64,10 +63,10 @@ func setup(c *modulekit.Context) error {
 	c.Provide("configcenter", svc)
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/ops/config/items", middleware.RequirePerm("ops:config:view"), h.List)
-		g.PUT("/ops/config/items", middleware.RequirePerm("ops:config:update"), h.Save)
-		g.POST("/ops/config/reload", middleware.RequirePerm("ops:config:reload"), h.Reload)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/ops/config/items", routekit.Perm("ops:config:view"), h.List)
+		g.PUT("/ops/config/items", routekit.Perm("ops:config:update"), h.Save)
+		g.POST("/ops/config/reload", routekit.Perm("ops:config:reload"), h.Reload)
 	})
 
 	// 业务配置中心：与运行参数分开，走发布/回滚流程。
@@ -81,16 +80,16 @@ func setup(c *modulekit.Context) error {
 			zap.String("hint", "导出 TENON_MASTER_KEY=<随机长字符串> 后重启"))
 	}
 	sh := NewStoreHandler(store)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/gov/config/namespaces", middleware.RequirePerm("configcenter:config:list"), sh.Namespaces)
-		g.POST("/gov/config/namespaces", middleware.RequirePerm("configcenter:config:update"), sh.CreateNamespace)
-		g.DELETE("/gov/config/namespaces/:id", middleware.RequirePerm("configcenter:config:update"), sh.DeleteNamespace)
-		g.GET("/gov/config/items", middleware.RequirePerm("configcenter:config:list"), sh.Items)
-		g.POST("/gov/config/items", middleware.RequirePerm("configcenter:config:update"), sh.SaveItems)
-		g.DELETE("/gov/config/items/:id", middleware.RequirePerm("configcenter:config:update"), sh.DeleteItem)
-		g.POST("/gov/config/publish", middleware.RequirePerm("configcenter:config:publish"), sh.Publish)
-		g.GET("/gov/config/releases", middleware.RequirePerm("configcenter:config:list"), sh.Releases)
-		g.POST("/gov/config/releases/:id/rollback", middleware.RequirePerm("configcenter:config:rollback"), sh.Rollback)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/gov/config/namespaces", routekit.Perm("configcenter:config:list"), sh.Namespaces)
+		g.POST("/gov/config/namespaces", routekit.Perm("configcenter:config:update"), sh.CreateNamespace)
+		g.DELETE("/gov/config/namespaces/:id", routekit.Perm("configcenter:config:update"), sh.DeleteNamespace)
+		g.GET("/gov/config/items", routekit.Perm("configcenter:config:list"), sh.Items)
+		g.POST("/gov/config/items", routekit.Perm("configcenter:config:update"), sh.SaveItems)
+		g.DELETE("/gov/config/items/:id", routekit.Perm("configcenter:config:update"), sh.DeleteItem)
+		g.POST("/gov/config/publish", routekit.Perm("configcenter:config:publish"), sh.Publish)
+		g.GET("/gov/config/releases", routekit.Perm("configcenter:config:list"), sh.Releases)
+		g.POST("/gov/config/releases/:id/rollback", routekit.Perm("configcenter:config:rollback"), sh.Rollback)
 	})
 	return nil
 }

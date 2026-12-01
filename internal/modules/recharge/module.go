@@ -3,13 +3,12 @@ package recharge
 import (
 	"context"
 
-	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/modules/membership"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -44,21 +43,21 @@ func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Config, c.Cache, memSvc, c.Log)
 	h := NewHandler(svc, c.Config.Server.TrustProxy)
 
-	c.Public(func(g *gin.RouterGroup) {
-		g.POST("/pay/notify/wechat", h.WechatNotify)
-		g.POST("/pay/notify/alipay", h.AlipayNotify)
+	c.Public(func(g *routekit.Router) {
+		g.POST("/pay/notify/wechat", routekit.Anon("微信支付异步回调，以签名校验代替身份"), h.WechatNotify)
+		g.POST("/pay/notify/alipay", routekit.Anon("支付宝异步回调，以签名校验代替身份"), h.AlipayNotify)
 	})
 
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/recharge/channels", h.Available)
-		g.POST("/recharge/orders", h.Create)
-		g.GET("/recharge/orders", h.List)
-		g.GET("/recharge/orders/:orderNo", h.Query)
-		g.POST("/recharge/orders/:orderNo/close", h.Close)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/recharge/channels", routekit.Self(), h.Available)
+		g.POST("/recharge/orders", routekit.Self(), h.Create)
+		g.GET("/recharge/orders", routekit.Self(), h.List)
+		g.GET("/recharge/orders/:orderNo", routekit.Self(), h.Query)
+		g.POST("/recharge/orders/:orderNo/close", routekit.Self(), h.Close)
 
-		g.GET("/recharge/admin/orders", middleware.RequirePerm("system:recharge:list"), h.AdminList)
-		g.GET("/recharge/admin/payment-config", middleware.RequirePerm("system:recharge:config"), h.PaymentConfig)
-		g.PUT("/recharge/admin/payment-config", middleware.RequirePerm("system:recharge:config"), h.SavePaymentConfig)
+		g.GET("/recharge/admin/orders", routekit.Perm("system:recharge:list"), h.AdminList)
+		g.GET("/recharge/admin/payment-config", routekit.Perm("system:recharge:config"), h.PaymentConfig)
+		g.PUT("/recharge/admin/payment-config", routekit.Perm("system:recharge:config"), h.SavePaymentConfig)
 	})
 	return nil
 }

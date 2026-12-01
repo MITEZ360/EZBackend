@@ -1,11 +1,9 @@
 package dept
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -28,13 +26,13 @@ func init() {
 
 func setup(c *modulekit.Context) error {
 	h := NewHandler(NewService(c.DB))
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/depts/tree", middleware.RequirePerm("system:dept:list"), h.Tree)
-		g.POST("/depts", middleware.RequirePerm("system:dept:create"), h.Create)
-		g.PUT("/depts/:id", middleware.RequirePerm("system:dept:update"), h.Update)
-		g.DELETE("/depts/:id", middleware.RequirePerm("system:dept:delete"), h.Delete)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/depts/tree", routekit.Perm("system:dept:list"), h.Tree)
+		g.POST("/depts", routekit.Perm("system:dept:create"), h.Create)
+		g.PUT("/depts/:id", routekit.Perm("system:dept:update"), h.Update)
+		g.DELETE("/depts/:id", routekit.Perm("system:dept:delete"), h.Delete)
 		// 下拉选项不做权限点限制：用户表单需要它，但不应因此要求部门管理权限。
-		g.GET("/options/depts", h.Tree)
+		g.GET("/options/depts", routekit.Self(), h.Tree)
 	})
 	return nil
 }

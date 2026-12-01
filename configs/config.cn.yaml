@@ -9,6 +9,17 @@ app:
   # IANA 时区名，影响 GORM 时间戳、定时任务、备份文件名等所有时间语义
   timezone: Asia/Shanghai
 
+  # 可跳转的环境清单：框架级配置，所有项目共用同一段声明（写法见 config.base.yaml）。
+  # 地址由这里决定（页面不可改也不可删），名称与主题色在「环境设置」里改。
+  # 只列本机这一套；加上其他部署才能从页头跳过去。
+  environments:
+    - env: dev
+      name: 开发环境
+      scheme: http
+      host: 127.0.0.1
+      port: 9000
+      color: "#6366f1"
+
 # 语言协商：客户端可用 X-Locale 或 Accept-Language 指定，未指定时用 default_locale
 # 支持 zh-CN / en；未收录译文的文案自动降级为中文原文
 i18n:

@@ -21,6 +21,7 @@ type Balancer struct {
 	cooldown time.Duration
 	failures map[string]failureMark
 	weights  map[string]map[string]int // service -> instanceID -> 当前权重
+	splits   map[string]map[string]int // 分流键 -> version -> 当前权重
 }
 
 // NewBalancer 创建均衡器；cooldown 为首次失败的摘除时长。
@@ -32,7 +33,49 @@ func NewBalancer(cooldown time.Duration) *Balancer {
 		cooldown: cooldown,
 		failures: map[string]failureMark{},
 		weights:  map[string]map[string]int{},
+		splits:   map[string]map[string]int{},
 	}
+}
+
+// PickSplit 用平滑加权轮询在分流表里选一个版本。
+//
+// 不用随机数：10% 的灰度在随机抽样下会连续几次全落到 v2（小样本方差大），
+// 运维盯着的错误率曲线就会一顿一跳。平滑轮询保证任意 100 个请求里正好
+// 按权重分布，放量过程可预测。
+//
+// key 是分流状态的命名空间（按路由 ID 区分），不同路由的同名版本互不干扰。
+func (b *Balancer) PickSplit(key string, splits []Split) (Split, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	state := b.splits[key]
+	if state == nil {
+		state = map[string]int{}
+		b.splits[key] = state
+	}
+	live := make(map[string]bool, len(splits))
+	total := 0
+	best := -1
+	for i, s := range splits {
+		if s.Weight <= 0 {
+			continue
+		}
+		live[s.Version] = true
+		state[s.Version] += s.Weight
+		total += s.Weight
+		if best < 0 || state[s.Version] > state[splits[best].Version] {
+			best = i
+		}
+	}
+	for v := range state {
+		if !live[v] {
+			delete(state, v)
+		}
+	}
+	if best < 0 || total <= 0 {
+		return Split{}, false
+	}
+	state[splits[best].Version] -= total
+	return splits[best], true
 }
 
 // Pick 选择一个实例。

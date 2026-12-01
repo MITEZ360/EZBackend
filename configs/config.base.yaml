@@ -10,6 +10,37 @@ app:
   # IANA 时区名，影响 GORM 时间戳、定时任务、备份文件名等所有时间语义
   timezone: Asia/Shanghai
 
+  # 可跳转的环境清单：框架级配置，所有项目共用同一段声明。
+  #   - 「有哪些环境、地址是什么」写在这里，启动时同步进环境清单表；
+  #   - 「叫什么、什么配色、排第几、启停」在「系统管理 → 环境设置」里改，
+  #     以页面为准，重启不会被这里打回；
+  #   - 标识（env）与地址（scheme/host/port）由配置决定，页面上改不了，
+  #     也不能删——要改就改这里再重启。
+  # 地址只填 host + port，不要带协议与路径。app.env 指向的那条就是本环境，
+  # 没写也会自动补一条，所以本环境可以不列；列出来是为了把它的地址也固定住。
+  # 下面是示例地址，按实际部署改。整段不写则只显示自动补出的本环境。
+  environments:
+    - env: dev
+      name: 开发环境
+      scheme: http
+      host: 127.0.0.1
+      port: 9010
+      color: "#6366f1"
+    - env: test
+      name: 测试环境
+      scheme: http
+      host: 10.0.0.7
+      port: 9010
+      color: "#f79009"
+      sort: 2
+    - env: prod
+      name: 生产环境
+      scheme: https
+      host: ops.example.com
+      port: 443
+      color: "#f04438"
+      sort: 3
+
 # 语言协商：客户端可用 X-Locale 或 Accept-Language 指定，未指定时用 default_locale
 # 支持 zh-CN / en；未收录译文的文案自动降级为中文原文
 i18n:

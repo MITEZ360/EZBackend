@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Refresh, Search } from '@element-plus/icons-vue'
 import { routeApi } from '@/api/ops'
 import type { RouteEntry } from '@/api/types'
@@ -12,9 +12,26 @@ const rows = ref<RouteEntry[]>([])
 const total = ref(0)
 const loading = ref(false)
 const groups = ref<{ name: string; count: number }[]>([])
-const stats = reactive({ registered: 0, unregistered: 0 })
+const stats = reactive({ registered: 0, unregistered: 0, anon: 0, self: 0, perm: 0, ungrantable: 0 })
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']
+
+// 鉴权方式筛选用固定选项，取值与后端 routekit 的 Kind 常量一致。
+const KINDS = [
+  { value: 'perm', label: '权限点' },
+  { value: 'public', label: '公开' },
+  { value: 'self', label: '登录即可' },
+  { value: 'api_key', label: '仅密钥' },
+  { value: 'anon', label: '匿名' },
+]
+
+// 可改的档位：anon 表示"必须放开的匿名"，由代码锁定，不允许在后台互相转换。
+const EDIT_KINDS = [
+  { value: 'public', label: '公开（匿名可访问）' },
+  { value: 'self', label: '登录即可' },
+  { value: 'perm', label: '权限点' },
+  { value: 'api_key', label: '仅 API 密钥' },
+]
 
 const query = reactive({
   page: 1,
@@ -22,6 +39,7 @@ const query = reactive({
   keyword: '',
   method: '',
   group: '',
+  kind: '',
 })
 
 async function load() {
@@ -33,12 +51,17 @@ async function load() {
       keyword: query.keyword.trim() || undefined,
       method: query.method || undefined,
       group: query.group || undefined,
+      kind: query.kind || undefined,
     })
     rows.value = res.list ?? []
     total.value = res.total ?? 0
     groups.value = res.groups ?? []
     stats.registered = res.registered ?? 0
     stats.unregistered = res.unregistered ?? 0
+    stats.anon = res.anon ?? 0
+    stats.self = res.self ?? 0
+    stats.perm = res.perm ?? 0
+    stats.ungrantable = res.ungrantable ?? 0
   } finally {
     loading.value = false
   }
@@ -53,6 +76,7 @@ function resetQuery() {
   query.keyword = ''
   query.method = ''
   query.group = ''
+  query.kind = ''
   reload()
 }
 
@@ -76,10 +100,78 @@ async function copyExample() {
   }
 }
 
-function permText(row: RouteEntry) {
-  if (row.public) return t('公开')
-  if (row.auth === 'api_key') return t('API 密钥')
-  return row.perm || t('登录即可')
+/** kindText 给出鉴权方式的中文标签。 */
+function kindText(row: RouteEntry) {
+  if (row.kind === 'anon') return t('强制匿名')
+  if (row.kind === 'public') return t('公开')
+  if (row.kind === 'self') return t('登录即可')
+  if (row.kind === 'api_key') return t('仅密钥')
+  return t('权限点')
+}
+
+/* ---------------------------------------------------------- 鉴权方式调整 */
+const saving = ref(false)
+
+/** savePolicy 落库并刷新列表；失败时保持原值，不做乐观更新。 */
+async function savePolicy(row: RouteEntry, kind: string, perm: string, reason = '') {
+  saving.value = true
+  try {
+    await routeApi.setPolicy({
+      method: row.method,
+      path: row.path,
+      kind,
+      perm: perm || undefined,
+      reason: reason || undefined,
+    })
+    ElMessage.success(t('已生效'))
+    await load()
+  } catch (e: any) {
+    // 后端会把原因写进 message（例如"该接口的鉴权方式已固定"），直接展示。
+    ElMessage.error(e?.message || t('调整失败'))
+  } finally {
+    saving.value = false
+  }
+}
+
+/** onKindChange 选到需要附加参数的档位时先问一句，避免写进空权限点。 */
+async function onKindChange(row: RouteEntry, kind: string) {
+  try {
+    if (kind === 'perm' || kind === 'api_key') {
+      const { value } = await ElMessageBox.prompt(
+        t('该档位需要权限点，密钥身份调用时要求 scope 含此编码'),
+        t('权限点'),
+        {
+          inputValue: row.perm || row.defaultPerm || '',
+          inputPattern: /\S+/,
+          inputErrorMessage: t('权限点不能为空'),
+        },
+      )
+      await savePolicy(row, kind, value.trim())
+      return
+    }
+    if (kind === 'public') {
+      const { value } = await ElMessageBox.prompt(
+        t('公开接口匿名即可访问。请说明理由，它会记录在审计里'),
+        t('公开理由'),
+        { inputValue: row.reason || '' },
+      )
+      await savePolicy(row, kind, '', value.trim())
+      return
+    }
+    await savePolicy(row, kind, '')
+  } catch {
+    // 用户取消：不动数据，下拉保持原值（绑定的是 model-value 而非 v-model）。
+  }
+}
+
+async function resetPolicy(row: RouteEntry) {
+  try {
+    await routeApi.resetPolicy(row.method, row.path)
+    ElMessage.success(t('已恢复默认'))
+    await load()
+  } catch (e: any) {
+    ElMessage.error(e?.message || t('恢复失败'))
+  }
 }
 
 function rowKey(row: RouteEntry) {
@@ -105,9 +197,14 @@ onMounted(load)
       </div>
       <div class="page-actions">
         <span class="stat-pill">{{ $t('共 {n} 条', { n: total }) }}</span>
-        <span class="stat-pill ok">{{ $t('已登记 {n}', { n: stats.registered }) }}</span>
+        <span class="stat-pill ok">{{ $t('权限点 {n}', { n: stats.perm }) }}</span>
+        <span class="stat-pill">{{ $t('登录即可 {n}', { n: stats.self }) }}</span>
+        <span class="stat-pill warn">{{ $t('匿名 {n}', { n: stats.anon }) }}</span>
         <span v-if="stats.unregistered" class="stat-pill warn">
           {{ $t('未登记 {n}', { n: stats.unregistered }) }}
+        </span>
+        <span v-if="stats.ungrantable" class="stat-pill danger">
+          {{ $t('无授权入口 {n}', { n: stats.ungrantable }) }}
         </span>
       </div>
     </div>
@@ -148,6 +245,20 @@ onMounted(load)
               :value="g.name"
             />
           </el-select>
+          <el-select
+            v-model="query.kind"
+            :placeholder="$t('全部鉴权')"
+            clearable
+            style="width: 140px"
+            @change="reload"
+          >
+            <el-option
+              v-for="k in KINDS"
+              :key="k.value"
+              :label="$t(k.label)"
+              :value="k.value"
+            />
+          </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
           <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
         </div>
@@ -181,10 +292,51 @@ onMounted(load)
             <span class="group-tag">{{ row.group }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('权限')" min-width="186">
+        <el-table-column :label="$t('鉴权')" min-width="300">
           <template #default="{ row }">
-            <code v-if="row.perm" class="perm">{{ row.perm }}</code>
-            <span v-else class="perm-free">{{ permText(row) }}</span>
+            <div class="auth-cell">
+              <el-tooltip
+                v-if="row.fixed"
+                :content="$t('该接口的鉴权方式已固定：改了会把人锁在门外或放开提权入口')"
+                placement="top"
+              >
+                <span class="auth-tag is-locked">{{ kindText(row) }} · {{ $t('锁定') }}</span>
+              </el-tooltip>
+              <el-select
+                v-else
+                :model-value="row.kind"
+                size="small"
+                class="kind-select"
+                :disabled="saving"
+                @change="(v: string) => onKindChange(row, v)"
+              >
+                <el-option
+                  v-for="k in EDIT_KINDS"
+                  :key="k.value"
+                  :value="k.value"
+                  :label="$t(k.label)"
+                />
+              </el-select>
+
+              <code v-if="row.perm" class="perm">{{ row.perm }}</code>
+              <span v-if="row.source === 'override'" class="src-tag">{{ $t('已覆盖') }}</span>
+              <el-button
+                v-if="row.source === 'override'"
+                link
+                type="primary"
+                size="small"
+                @click="resetPolicy(row)"
+              >
+                {{ $t('恢复默认') }}
+              </el-button>
+              <span
+                v-if="!row.grantable"
+                class="link-break"
+                :title="$t('该权限点没有对应菜单项，角色授权树里勾不到，除超级管理员外无人可用')"
+              >
+                {{ $t('无授权入口') }}
+              </span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column :label="$t('示例')" width="88" align="center" fixed="right">
@@ -213,9 +365,20 @@ onMounted(load)
         <dl class="kv">
           <div><dt>{{ $t('作用') }}</dt><dd>{{ current.title }}</dd></div>
           <div><dt>{{ $t('分组') }}</dt><dd>{{ current.group }}</dd></div>
-          <div><dt>{{ $t('权限') }}</dt><dd>{{ permText(current) }}</dd></div>
+          <div><dt>{{ $t('鉴权') }}</dt><dd>{{ kindText(current) }}</dd></div>
+          <div><dt>{{ $t('权限点') }}</dt><dd class="mono">{{ current.perm || '—' }}</dd></div>
+          <div><dt>{{ $t('来源模块') }}</dt><dd class="mono">{{ current.module || '—' }}</dd></div>
+          <div v-if="!current.grantable">
+            <dt>{{ $t('授权链路') }}</dt>
+            <dd class="danger-text">{{ $t('权限点无菜单项，角色勾不到') }}</dd>
+          </div>
           <div><dt>{{ $t('处理器') }}</dt><dd class="mono">{{ current.name || '—' }}</dd></div>
         </dl>
+
+        <div v-if="current.reason" class="block">
+          <div class="block-head">{{ $t('匿名理由') }}</div>
+          <p class="block-text">{{ current.reason }}</p>
+        </div>
 
         <div class="block">
           <div class="block-head">{{ $t('备注') }}</div>
@@ -253,6 +416,12 @@ onMounted(load)
     color: #0f766e;
     background: #e6f6f4;
     border-color: #cbece7;
+  }
+
+  &.danger {
+    color: #b42318;
+    background: #fef3f2;
+    border-color: #fecdc9;
   }
 
   &.warn {
@@ -335,6 +504,89 @@ onMounted(load)
 .group-tag {
   font-size: 11.5px;
   color: var(--ink-600);
+}
+
+.auth-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.auth-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+
+  &.is-perm {
+    color: #0f766e;
+    background: #e6f6f4;
+    border-color: #cbece7;
+  }
+
+  &.is-self {
+    color: var(--ink-600);
+    background: var(--ink-50);
+    border-color: var(--line-soft);
+  }
+
+  &.is-locked {
+    color: var(--ink-500);
+    background: var(--ink-50);
+    border-color: var(--line-soft);
+  }
+
+  &.is-public {
+    color: #0f766e;
+    background: #e6f6f4;
+    border-color: #cbece7;
+  }
+
+  &.is-api_key {
+    color: #7c3aed;
+    background: #f4f0ff;
+    border-color: #e2d8fd;
+  }
+
+  &.is-anon {
+    color: #b45309;
+    background: #fef7e6;
+    border-color: #f6e3bb;
+  }
+}
+
+.kind-select {
+  width: 132px;
+  flex-shrink: 0;
+}
+
+.src-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: #b45309;
+  background: #fef7e6;
+  border: 1px solid #f6e3bb;
+}
+
+.link-break {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: #b42318;
+  background: #fef3f2;
+  border: 1px solid #fecdc9;
+}
+
+.danger-text {
+  color: #b42318;
 }
 
 .perm {

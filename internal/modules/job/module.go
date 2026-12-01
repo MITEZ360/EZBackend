@@ -1,11 +1,9 @@
 package job
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -36,15 +34,15 @@ func setup(c *modulekit.Context) error {
 	})
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/jobs", middleware.RequirePerm("ops:job:list"), h.List)
-		g.GET("/jobs/handlers", middleware.RequirePerm("ops:job:list"), h.Handlers)
-		g.POST("/jobs", middleware.RequirePerm("ops:job:create"), h.Create)
-		g.PUT("/jobs/:id", middleware.RequirePerm("ops:job:update"), h.Update)
-		g.DELETE("/jobs/:id", middleware.RequirePerm("ops:job:delete"), h.Delete)
-		g.PUT("/jobs/:id/status", middleware.RequirePerm("ops:job:update"), h.SetStatus)
-		g.POST("/jobs/:id/run", middleware.RequirePerm("ops:job:run"), h.Run)
-		g.GET("/jobs/logs", middleware.RequirePerm("ops:job:list"), h.Logs)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/jobs", routekit.Perm("ops:job:list"), h.List)
+		g.GET("/jobs/handlers", routekit.Perm("ops:job:list"), h.Handlers)
+		g.POST("/jobs", routekit.Perm("ops:job:create"), h.Create)
+		g.PUT("/jobs/:id", routekit.Perm("ops:job:update"), h.Update)
+		g.DELETE("/jobs/:id", routekit.Perm("ops:job:delete"), h.Delete)
+		g.PUT("/jobs/:id/status", routekit.Perm("ops:job:update"), h.SetStatus)
+		g.POST("/jobs/:id/run", routekit.Perm("ops:job:run"), h.Run)
+		g.GET("/jobs/logs", routekit.Perm("ops:job:list"), h.Logs)
 	})
 
 	// 调度器随模块启停：模块被裁掉时不会有这个回调，也就不会起 cron。

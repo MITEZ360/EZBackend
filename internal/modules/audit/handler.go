@@ -1,8 +1,8 @@
 package audit
 
 import (
-	"github.com/gin-gonic/gin"
 	"github.com/MITEZ360/tenon/internal/platform/httpx"
+	"github.com/gin-gonic/gin"
 
 	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/pkg/query"

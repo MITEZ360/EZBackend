@@ -42,6 +42,7 @@ type RouteInput struct {
 	Query     map[string]string `json:"query"`
 	Service   string            `json:"service"`
 	Version   string            `json:"version"`
+	Splits    []gov.Split       `json:"splits"`
 	Weight    int               `json:"weight"`
 	Strip     bool              `json:"strip"`
 	TimeoutMs int               `json:"timeoutMs"`
@@ -99,8 +100,9 @@ func (s *Service) Update(ctx context.Context, id string, in RouteInput) (*model.
 	err = s.db.WithContext(ctx).Model(&existing).Updates(map[string]any{
 		"name": next.Name, "priority": next.Priority, "prefix": next.Prefix,
 		"methods": next.Methods, "headers": next.Headers, "query": next.Query,
-		"service": next.Service, "version": next.Version, "weight": next.Weight,
-		"strip": next.Strip, "timeout_ms": next.TimeoutMs, "retries": next.Retries,
+		"service": next.Service, "version": next.Version, "splits": next.Splits,
+		"weight": next.Weight,
+		"strip":  next.Strip, "timeout_ms": next.TimeoutMs, "retries": next.Retries,
 		"status": next.Status,
 	}).Error
 	if err != nil {
@@ -195,12 +197,82 @@ func (s *Service) build(in RouteInput) (*model.GovRoute, error) {
 	default:
 		return nil, errs.Validation("状态只能是 draft / published / archived")
 	}
+	splits, err := normalizeSplits(in.Splits)
+	if err != nil {
+		return nil, err
+	}
+	// 分流表与单值版本互斥：两者同时存在时数据面必须挑一个，
+	// 而运维在页面上看到的是两个控件，谁生效取决于实现细节——这种事不该存在。
+	version := strings.TrimSpace(in.Version)
+	if len(splits) > 0 {
+		version = ""
+	}
 	return &model.GovRoute{
 		Name: orDefault(in.Name, prefix), Priority: priority, Prefix: prefix,
 		Methods: methods, Headers: headers, Query: query,
-		Service: service, Version: in.Version, Weight: orDefaultInt(in.Weight, 100),
-		Strip: in.Strip, TimeoutMs: in.TimeoutMs, Retries: in.Retries, Status: status,
+		Service: service, Version: version, Splits: marshalSplits(splits),
+		Weight: orDefaultInt(in.Weight, 100),
+		Strip:  in.Strip, TimeoutMs: in.TimeoutMs, Retries: in.Retries, Status: status,
 	}, nil
+}
+
+// normalizeSplits 校验分流表并返回序列化后的 JSON。
+//
+// 与 gov.NormalizeSplits 的分工：这边负责拒绝坏输入（空版本、重复版本、
+// 权重越界、总权重为 0），那边的职责是对已通过校验的数据做幂等收拾，
+// 数据面不重复做业务校验。
+func normalizeSplits(in []gov.Split) ([]gov.Split, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]gov.Split, 0, len(in))
+	total := 0
+	for i, s := range in {
+		version := strings.TrimSpace(s.Version)
+		if version == "" {
+			return nil, errs.Validation(fmt.Sprintf("第 %d 条分流的版本不能为空", i+1))
+		}
+		if len(version) > 32 {
+			return nil, errs.Validation("分流版本名过长（上限 32 字符）")
+		}
+		if seen[version] {
+			return nil, errs.Validation("分流版本重复: " + version)
+		}
+		seen[version] = true
+		if s.Weight < 0 || s.Weight > 10000 {
+			return nil, errs.Validation("分流权重必须在 0~10000 之间")
+		}
+		total += s.Weight
+		out = append(out, gov.Split{Version: version, Weight: s.Weight})
+	}
+	if total <= 0 {
+		return nil, errs.Validation("分流权重之和不能为 0：至少给一个版本分配流量")
+	}
+	return out, nil
+}
+
+func marshalSplits(splits []gov.Split) string {
+	if len(splits) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(splits)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func parseSplits(raw string) []gov.Split {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "[]" || raw == "null" {
+		return nil
+	}
+	var out []gov.Split
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return gov.NormalizeSplits(out)
 }
 
 // maxPrefixLen 前缀长度上限。超过这个长度的路径在实际请求里几乎不会出现，
@@ -287,7 +359,8 @@ func (s *Service) compileRows(rows []model.GovRoute) ([]gov.Route, error) {
 		out = append(out, gov.Route{
 			ID: r.ID, Name: r.Name, Priority: r.Priority, Prefix: r.Prefix,
 			Methods: splitMethods(r.Methods), Headers: parseMap(r.Headers), Query: parseMap(r.Query),
-			Service: r.Service, Version: r.Version, Weight: r.Weight, Strip: r.Strip,
+			Service: r.Service, Version: r.Version, Splits: parseSplits(r.Splits), Weight: r.Weight,
+			Strip:     r.Strip,
 			TimeoutMs: r.TimeoutMs, Retries: r.Retries,
 		})
 	}

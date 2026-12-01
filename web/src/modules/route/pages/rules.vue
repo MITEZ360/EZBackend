@@ -9,6 +9,7 @@ import {
   type GovCompiledRoute,
   type GovRoutePayload,
   type GovRouteView,
+  type GovSplit,
   type GovServiceView,
 } from '@/api/gov'
 import { fmtTime } from '@/utils/format'
@@ -31,6 +32,26 @@ function splitList(raw?: string): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
+}
+
+/** 把规则里的分流表解析成可编辑行；旧数据的单值 version 折算成一条 100%。 */
+function splitRows(row: GovRouteView): GovSplit[] {
+  if (row.splits) {
+    try {
+      const arr = JSON.parse(row.splits) as GovSplit[]
+      if (Array.isArray(arr) && arr.length) {
+        return arr.map((it) => ({ version: it.version, weight: it.weight }))
+      }
+    } catch {
+      // 解析失败按未配置处理，交给后端兜底
+    }
+  }
+  return row.version ? [{ version: row.version, weight: 100 }] : []
+}
+
+/** 分流总权重，用于把权重换算成百分比展示。 */
+function splitTotal(rows: GovSplit[]): number {
+  return rows.reduce((n, r) => n + (r.weight > 0 ? r.weight : 0), 0)
 }
 
 function parseMap(raw?: string): Record<string, string> {
@@ -93,8 +114,9 @@ const form = reactive({
   prefix: '',
   methods: [] as string[],
   service: '',
-  version: '',
-  weight: 100,
+  // 分流表：空表示不按版本分流，全部在线实例按权重轮询。
+  // weight 仍然是必填字段，但它只在“没有分流”时有意义，页面不再暴露。
+  splits: [] as GovSplit[],
   priority: 100,
   strip: false,
   timeoutMs: 0,
@@ -117,8 +139,7 @@ function resetForm() {
     prefix: '',
     methods: [],
     service: '',
-    version: '',
-    weight: 100,
+    splits: [],
     priority: 100,
     strip: false,
     timeoutMs: 0,
@@ -142,8 +163,7 @@ function openEdit(row: GovRouteView) {
     prefix: row.prefix,
     methods: splitList(row.methods),
     service: row.service,
-    version: row.version ?? '',
-    weight: row.weight || 100,
+    splits: splitRows(row),
     priority: row.priority || 100,
     strip: row.strip,
     timeoutMs: row.timeoutMs || 0,
@@ -164,8 +184,11 @@ function payloadOf(overrides: Partial<GovRoutePayload> = {}): GovRoutePayload {
     headers: toMap(form.headers),
     query: toMap(form.query),
     service: form.service,
-    version: form.version,
-    weight: form.weight,
+    version: '',
+    splits: form.splits
+      .filter((r) => r.version.trim() !== '')
+      .map((r) => ({ version: r.version.trim(), weight: r.weight })),
+    weight: 100,
     strip: form.strip,
     timeoutMs: form.timeoutMs,
     retries: form.retries,
@@ -225,6 +248,7 @@ async function doCompile() {
       query: parseMap(r.query),
       service: r.service,
       version: r.version ?? '',
+      splits: splitRows(r),
       weight: r.weight,
       strip: r.strip,
       timeoutMs: r.timeoutMs,
@@ -365,16 +389,28 @@ onMounted(load)
         <el-table-column :label="$t('目标服务')" min-width="170">
           <template #default="{ row }">
             <span class="mono">{{ row.service }}</span>
-            <el-tag v-if="row.version" size="small" type="warning" effect="plain" class="m-tag">
-              v{{ row.version }}
-            </el-tag>
+            <template v-if="splitRows(row).length">
+              <el-tag
+                v-for="sp in splitRows(row)"
+                :key="sp.version"
+                size="small"
+                type="warning"
+                effect="plain"
+                class="m-tag"
+              >
+                {{ sp.version }} {{ splitTotal(splitRows(row)) > 0 ? Math.round((sp.weight / splitTotal(splitRows(row))) * 100) : 0 }}%
+              </el-tag>
+            </template>
           </template>
         </el-table-column>
 
         <el-table-column :label="$t('策略')" min-width="215">
           <template #default="{ row }">
             <span class="dim fs-12">
-              {{ $t('权重 {w}', { w: row.weight }) }}
+              <template v-if="splitRows(row).length">
+                {{ $t('分流 {n} 个版本', { n: splitRows(row).length }) }}
+              </template>
+              <template v-else>{{ $t('全部实例') }}</template>
               <template v-if="row.strip"> · {{ $t('剥离前缀') }}</template>
               <template v-if="row.timeoutMs"> · {{ $t('超时 {ms}ms', { ms: row.timeoutMs }) }}</template>
               <template v-if="row.retries"> · {{ $t('重试 {n}', { n: row.retries }) }}</template>
@@ -439,19 +475,37 @@ onMounted(load)
           </el-form-item>
         </div>
 
-        <div class="form-grid">
-          <el-form-item :label="$t('目标服务')" prop="service">
-            <el-select v-model="form.service" filterable :placeholder="$t('选择服务目录中的服务')" style="width: 100%">
-              <el-option v-for="s in services" :key="s.id" :label="s.name" :value="s.name">
-                <span class="mono">{{ s.name }}</span>
-                <span class="opt-sub">{{ $t('{n} 个在线实例', { n: s.online }) }}</span>
-              </el-option>
-            </el-select>
-          </el-form-item>
-          <el-form-item :label="$t('限定版本')">
-            <el-input v-model="form.version" :placeholder="$t('选填，如 v2；只转发到该版本的实例')" />
-          </el-form-item>
-        </div>
+        <el-form-item :label="$t('目标服务')" prop="service">
+          <el-select v-model="form.service" filterable :placeholder="$t('选择服务目录中的服务')" style="width: 100%">
+            <el-option v-for="s in services" :key="s.id" :label="s.name" :value="s.name">
+              <span class="mono">{{ s.name }}</span>
+              <span class="opt-sub">{{ $t('{n} 个在线实例', { n: s.online }) }}</span>
+            </el-option>
+          </el-select>
+        </el-form-item>
+
+        <el-form-item :label="$t('按版本分流')">
+          <div class="split-editor">
+            <div v-for="(row, i) in form.splits" :key="`s${i}`" class="split-row">
+              <el-input v-model="row.version" size="small" :placeholder="$t('版本，如 v2')" />
+              <el-input-number v-model="row.weight" size="small" :min="0" :max="10000" controls-position="right" />
+              <span class="split-pct">
+                {{ splitTotal(form.splits) > 0 ? Math.round((row.weight / splitTotal(form.splits)) * 100) : 0 }}%
+              </span>
+              <el-button link type="danger" size="small" @click="form.splits.splice(i, 1)">
+                {{ $t('移除') }}
+              </el-button>
+            </div>
+            <div class="split-foot">
+              <el-button link type="primary" size="small" @click="form.splits.push({ version: '', weight: 100 })">
+                + {{ $t('添加版本') }}
+              </el-button>
+              <span class="field-hint inline">
+                {{ $t('留空表示不分流；灰度和蓝绿切换靠这里的比例，改完发布才生效') }}
+              </span>
+            </div>
+          </div>
+        </el-form-item>
 
         <el-form-item :label="$t('请求方法')">
           <el-select v-model="form.methods" multiple collapse-tags :placeholder="$t('留空表示不限方法')" style="width: 100%">
@@ -462,9 +516,6 @@ onMounted(load)
         <div class="form-grid-4">
           <el-form-item :label="$t('优先级')">
             <el-input-number v-model="form.priority" :min="-10000" :max="10000" controls-position="right" style="width: 100%" />
-          </el-form-item>
-          <el-form-item :label="$t('权重')">
-            <el-input-number v-model="form.weight" :min="1" :max="1000" controls-position="right" style="width: 100%" />
           </el-form-item>
           <el-form-item :label="$t('超时（ms）')">
             <el-input-number v-model="form.timeoutMs" :min="0" :max="60000" :step="500" controls-position="right" style="width: 100%" />
@@ -542,6 +593,9 @@ onMounted(load)
           <template #default="{ row }">
             <span class="mono">{{ row.service }}</span>
             <span v-if="row.version" class="dim">@{{ row.version }}</span>
+            <span v-else-if="row.splits?.length" class="dim">
+              @{{ row.splits.map((sp: GovSplit) => `${sp.version} ${sp.weight}`).join(' / ') }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column :label="$t('优先级')" width="90" align="right">
@@ -703,6 +757,33 @@ onMounted(load)
   display: grid;
   grid-template-columns: 1fr 1fr auto;
   gap: 6px;
+  align-items: center;
+}
+
+.split-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.split-row {
+  display: grid;
+  grid-template-columns: 1fr 140px 48px auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.split-pct {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--ink-500);
+  text-align: right;
+}
+
+.split-foot {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
 }
 

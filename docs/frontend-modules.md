@@ -22,8 +22,9 @@ web/src/modules/<name>/
 不一致的后果：`make dist MODULES="..."` 时前端裁错页面，菜单点进去 404。
 
 后端模块名以 `go run ./cmd/distgen -list` 为准，不要凭目录名猜。
-例如 `internal/modules/system/` 里注册的是 `dict` 与 `config` 两个模块，
-前端对应 `modules/dict/` 与 `modules/config/`，没有 `modules/system/`。
+例如 `internal/modules/system/` 里注册的是 `dict`、`config`、`notice` 与 `environment`
+四个模块，前端对应 `modules/dict/`、`modules/config/`、`modules/notice/`、
+`modules/environment/`，没有 `modules/system/`。
 
 ## 2. 模块入口
 
@@ -77,7 +78,7 @@ make dist MODULES="user news"
 ```
 
 `distgen -print` 输出的是**最终装配集合**，含依赖补齐与常驻模块
-（`auth`、`config`、`dict`、`notice`、`menu`）。因此前端拿到的清单与后端
+（`auth`、`config`、`dict`、`notice`、`environment`、`menu`）。因此前端拿到的清单与后端
 实际装进二进制的模块完全相同，不会出现"后端有菜单、前端没页面"。
 
 裁剪在后端不可见的地方发生：`web/plugins/module-filter.ts` 在 `load` 阶段

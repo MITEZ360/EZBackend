@@ -165,6 +165,28 @@ func (h *Handler) Deregister(c *gin.Context) {
 	response.OK(c, gin.H{"ok": true})
 }
 
+// Drain 让实例自我摘流（内部令牌鉴权）。
+//
+// 进程停机前自己调用：把 status 改成 draining，数据面下一次拉快照就不再
+// 往这台发新请求，而在途请求照常跑完。用 POST 而不是 PUT status：
+// 这条路径不经过用户会话，只能按实例自报的身份操作，不能按主键改别人。
+func (h *Handler) Drain(c *gin.Context) {
+	var body struct {
+		Service    string `json:"service"`
+		InstanceID string `json:"instanceId" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		response.Fail(c, errs.BindError(err))
+		return
+	}
+	if err := h.svc.MarkDraining(c.Request.Context(), body.Service, body.InstanceID); err != nil {
+		c.Error(err)
+		response.Fail(c, wrapErr(err, "实例摘流失败"))
+		return
+	}
+	response.OK(c, gin.H{"status": "draining", "instanceId": body.InstanceID})
+}
+
 // internalOnly 校验内部令牌。注册与心跳是给业务进程调的，不能走用户会话。
 func (h *Handler) internalOnly() gin.HandlerFunc {
 	return func(c *gin.Context) {

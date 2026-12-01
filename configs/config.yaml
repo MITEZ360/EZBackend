@@ -5,9 +5,29 @@
 app:
   name: Tenon 企业管理平台
   env: dev                 # dev / test / prod
+  # 版本号：健康检查返回，也是服务目录里实例自报的 version——灰度/蓝绿分流按它匹配。
+  # 切换时新旧批次要自报不同的值：删掉本行跟随 make VERSION=v2 build 注入，或这里直接写 v2。
   version: 1.0.0
   # IANA 时区名，影响 GORM 时间戳、定时任务、备份文件名等所有时间语义
   timezone: Asia/Shanghai
+
+  # 可跳转的环境清单：框架级配置，所有项目共用同一段声明（写法见 config.base.yaml）。
+  # 「有哪些环境、地址是什么」由这里决定，同步进环境清单表；
+  # 「叫什么、什么配色、排第几」在「系统管理 → 环境设置」里改，重启不被打回。
+  # 只列本机这一套；加上其他部署才能从页头跳过去，例如：
+  #   - env: test
+  #     name: 测试环境
+  #     scheme: http
+  #     host: 10.0.0.7
+  #     port: 9000
+  #     color: "#f79009"
+  environments:
+    - env: dev
+      name: 开发环境
+      scheme: http
+      host: 127.0.0.1
+      port: 9000
+      color: "#6366f1"
 
 # 语言协商：客户端可用 X-Locale 或 Accept-Language 指定，未指定时用 default_locale
 # 支持 zh-CN / en；未收录译文的文案自动降级为中文原文

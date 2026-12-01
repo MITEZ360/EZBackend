@@ -1,11 +1,9 @@
 package menu
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -32,12 +30,12 @@ func setup(c *modulekit.Context) error {
 	c.Provide("menu", svc)
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/menus", middleware.RequirePerm("system:menu:list"), h.List)
-		g.GET("/menus/tree", middleware.RequirePerm("system:menu:list"), h.Tree)
-		g.POST("/menus", middleware.RequirePerm("system:menu:create"), h.Create)
-		g.PUT("/menus/:id", middleware.RequirePerm("system:menu:update"), h.Update)
-		g.DELETE("/menus/:id", middleware.RequirePerm("system:menu:delete"), h.Delete)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/menus", routekit.PermLocked("system:menu:list"), h.List)
+		g.GET("/menus/tree", routekit.PermLocked("system:menu:list"), h.Tree)
+		g.POST("/menus", routekit.PermLocked("system:menu:create"), h.Create)
+		g.PUT("/menus/:id", routekit.PermLocked("system:menu:update"), h.Update)
+		g.DELETE("/menus/:id", routekit.PermLocked("system:menu:delete"), h.Delete)
 	})
 	return nil
 }

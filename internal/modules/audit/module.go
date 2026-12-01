@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -45,14 +43,14 @@ func setup(c *modulekit.Context) error {
 	c.Auditor = svc
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/logs/login", middleware.RequirePerm("ops:loginlog:list"), h.LoginLogs)
-		g.DELETE("/logs/login", middleware.RequirePerm("ops:loginlog:list"), h.ClearLoginLogs)
-		g.GET("/logs/operation", middleware.RequirePerm("ops:oplog:list"), h.OperationLogs)
-		g.GET("/logs/operation/:id", middleware.RequirePerm("ops:oplog:list"), h.OperationLogDetail)
-		g.DELETE("/logs/operation", middleware.RequirePerm("ops:oplog:list"), h.ClearOperationLogs)
-		g.GET("/online/sessions", middleware.RequirePerm("ops:online:list"), h.Online)
-		g.DELETE("/online/sessions/:id", middleware.RequirePerm("ops:online:list"), h.Kick)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/logs/login", routekit.Perm("ops:loginlog:list"), h.LoginLogs)
+		g.DELETE("/logs/login", routekit.Perm("ops:loginlog:list"), h.ClearLoginLogs)
+		g.GET("/logs/operation", routekit.Perm("ops:oplog:list"), h.OperationLogs)
+		g.GET("/logs/operation/:id", routekit.Perm("ops:oplog:list"), h.OperationLogDetail)
+		g.DELETE("/logs/operation", routekit.Perm("ops:oplog:list"), h.ClearOperationLogs)
+		g.GET("/online/sessions", routekit.Perm("ops:online:list"), h.Online)
+		g.DELETE("/online/sessions/:id", routekit.Perm("ops:online:list"), h.Kick)
 	})
 
 	// 清理任务的实际实现；声明在 Spec.Jobs，两边按 handler 名对应。

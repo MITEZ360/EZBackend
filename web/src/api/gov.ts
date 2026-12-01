@@ -70,6 +70,12 @@ export interface GovVersionStat {
   count: number
 }
 
+/** 一条按版本分流的分配项，权重只表达比例 */
+export interface GovSplit {
+  version: string
+  weight: number
+}
+
 export interface GovRouteView {
   id: string
   name: string
@@ -82,6 +88,8 @@ export interface GovRouteView {
   query?: string
   service: string
   version?: string
+  /** 分流表（JSON 字符串），优先级高于 version */
+  splits?: string
   weight: number
   strip: boolean
   timeoutMs: number
@@ -100,6 +108,7 @@ export interface GovRoutePayload {
   query: Record<string, string>
   service: string
   version: string
+  splits?: GovSplit[]
   weight: number
   strip: boolean
   timeoutMs: number
@@ -163,6 +172,7 @@ export interface GovCompiledRoute {
   query?: Record<string, string>
   service: string
   version?: string
+  splits?: GovSplit[]
   weight: number
   strip: boolean
   timeoutMs: number

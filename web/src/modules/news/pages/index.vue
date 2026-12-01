@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Link, Refresh, Search } from '@element-plus/icons-vue'
 import { newsApi, newsCategoryApi, newsSourceApi } from '@/api/news'
 import type { NewsArticle, NewsCategory, NewsSource, NewsStats } from '@/api/types'
+import ContentEditor from '@/components/ContentEditor.vue'
+import { formatLabel, renderContent, type ContentFormat } from '@/utils/content'
 import { fmtTime } from '@/utils/format'
 
 const { t } = useI18n()
@@ -96,6 +98,14 @@ const drawer = ref(false)
 const detail = ref<NewsArticle | null>(null)
 const detailLoading = ref(false)
 
+/**
+ * 详情按格式渲染：markdown 交给 markdown-it，html 过 DOMPurify 再 v-html。
+ * 纯文本不进 html 分支——原文里的 <b> 就是四个字符，不该被解释成标签。
+ */
+const detailRendered = computed(() =>
+  renderContent(detail.value?.content ?? '', detail.value?.contentFormat),
+)
+
 async function openDetail(row: NewsArticle) {
   drawer.value = true
   detailLoading.value = true
@@ -105,6 +115,91 @@ async function openDetail(row: NewsArticle) {
   } finally {
     detailLoading.value = false
   }
+}
+
+/* ------------------------------------------------------------ 编辑 */
+const editDrawer = ref(false)
+const editId = ref('')
+const saving = ref(false)
+const editForm = reactive({
+  title: '',
+  summary: '',
+  content: '',
+  contentFormat: 'plain' as ContentFormat,
+  category: '',
+  tags: '',
+  coverUrl: '',
+  url: '',
+  author: '',
+})
+
+/**
+ * 列表接口不返回正文，编辑前必须再取一次详情。
+ * 直接拿列表行填表会把正文写成空串，保存一次就毁掉一条内容。
+ */
+async function openEdit(row: NewsArticle) {
+  const full = await newsApi.detail(row.id)
+  editId.value = full.id
+  Object.assign(editForm, {
+    title: full.title,
+    summary: full.summary ?? '',
+    content: full.content ?? '',
+    contentFormat: full.contentFormat ?? 'plain',
+    category: full.category,
+    tags: (full.tags ?? []).join(', '),
+    coverUrl: full.coverUrl ?? '',
+    url: full.url ?? '',
+    author: full.author ?? '',
+  })
+  editDrawer.value = true
+}
+
+async function saveEdit() {
+  if (!editForm.title.trim()) {
+    ElMessage.warning(t('标题不能为空'))
+    return
+  }
+  saving.value = true
+  try {
+    await newsApi.update(editId.value, {
+      title: editForm.title.trim(),
+      summary: editForm.summary,
+      content: editForm.content,
+      contentFormat: editForm.contentFormat,
+      category: editForm.category,
+      tags: editForm.tags
+        .split(/[,，\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      coverUrl: editForm.coverUrl,
+      url: editForm.url,
+      author: editForm.author,
+    })
+    ElMessage.success(t('已保存'))
+    editDrawer.value = false
+    await Promise.all([load(), loadStats()])
+  } finally {
+    saving.value = false
+  }
+}
+
+/** 下架影响线上展示，需要确认；上架无副作用，直接生效。 */
+async function toggleStatus(row: NewsArticle) {
+  const next = row.status === 1 ? 0 : 1
+  if (next === 0) {
+    try {
+      await ElMessageBox.confirm(
+        t('下架后客户端立刻查不到「{title}」，重新上架不受影响。', { title: row.title }),
+        t('下架资讯'),
+        { type: 'warning', confirmButtonText: t('下架'), cancelButtonText: t('取消') },
+      )
+    } catch {
+      return
+    }
+  }
+  await newsApi.setStatus(row.id, next)
+  ElMessage.success(next === 1 ? t('已上架') : t('已下架'))
+  await Promise.all([load(), loadStats()])
 }
 
 /* ------------------------------------------------------------ 操作 */
@@ -267,6 +362,9 @@ function sourceOf(code: string) {
                   {{ categoryName(row.category) }}
                 </span>
                 <span v-for="t in (row.tags ?? []).slice(0, 3)" :key="t" class="tag-chip">#{{ t }}</span>
+                <span v-if="row.contentFormat && row.contentFormat !== 'plain'" class="fmt-chip">
+                  {{ formatLabel(row.contentFormat) }}
+                </span>
               </div>
             </div>
           </template>
@@ -302,9 +400,27 @@ function sourceOf(code: string) {
           </template>
         </el-table-column>
 
-        <el-table-column :label="$t('操作')" width="120" fixed="right">
+        <el-table-column :label="$t('状态')" width="92">
+          <template #default="{ row }">
+            <el-tag v-if="row.status === 1" type="success" size="small" effect="plain">{{ $t('已上架') }}</el-tag>
+            <el-tag v-else type="info" size="small" effect="plain">{{ $t('已下架') }}</el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column :label="$t('操作')" width="220" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">{{ $t('查看') }}</el-button>
+            <el-button v-perm="'content:news:edit'" link type="primary" @click="openEdit(row)">
+              {{ $t('编辑') }}
+            </el-button>
+            <el-button
+              v-perm="'content:news:edit'"
+              link
+              :type="row.status === 1 ? 'warning' : 'success'"
+              @click="toggleStatus(row)"
+            >
+              {{ row.status === 1 ? $t('下架') : $t('上架') }}
+            </el-button>
             <el-button v-perm="'content:news:delete'" link type="danger" @click="remove(row)">
               {{ $t('删除') }}
             </el-button>
@@ -348,11 +464,19 @@ function sourceOf(code: string) {
               {{ categoryName(detail.category) }}
             </span>
             <span v-for="t in detail.tags ?? []" :key="t" class="tag-chip">#{{ t }}</span>
+            <span class="fmt-chip">{{ formatLabel(detail.contentFormat) }}</span>
           </div>
 
           <blockquote v-if="detail.summary" class="detail-summary">{{ detail.summary }}</blockquote>
 
-          <article class="detail-content">{{ detail.content || $t('（该条资讯没有正文，仅有标题与摘要）') }}</article>
+          <article
+            v-if="detailRendered.html"
+            class="detail-content is-html"
+            v-html="detailRendered.html"
+          />
+          <article v-else class="detail-content">
+            {{ detailRendered.text || $t('（该条资讯没有正文，仅有标题与摘要）') }}
+          </article>
 
           <div class="detail-foot">
             <span class="dim mono">{{ $t('{words} 字 · {views} 次阅读', { words: detail.wordCount, views: detail.viewCount }) }}</span>
@@ -368,6 +492,59 @@ function sourceOf(code: string) {
           </div>
         </template>
       </div>
+    </el-drawer>
+
+    <el-drawer v-model="editDrawer" size="760px" :title="$t('编辑资讯')" destroy-on-close>
+      <el-form label-position="top" class="edit-form">
+        <el-form-item :label="$t('标题')">
+          <el-input v-model="editForm.title" maxlength="300" show-word-limit />
+        </el-form-item>
+        <el-form-item :label="$t('摘要')">
+          <el-input
+            v-model="editForm.summary"
+            type="textarea"
+            :rows="2"
+            maxlength="600"
+            show-word-limit
+            :placeholder="$t('留空则自动截取正文前 120 字')"
+          />
+        </el-form-item>
+        <el-form-item :label="$t('正文')">
+          <ContentEditor v-model="editForm.content" v-model:format="editForm.contentFormat" />
+        </el-form-item>
+
+        <div class="form-grid">
+          <el-form-item :label="$t('分类')">
+            <el-select v-model="editForm.category" style="width: 100%">
+              <el-option
+                v-for="c in categories.filter((x) => x.status === 1)"
+                :key="c.code"
+                :label="c.name"
+                :value="c.code"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$t('作者')">
+            <el-input v-model="editForm.author" maxlength="64" />
+          </el-form-item>
+        </div>
+
+        <el-form-item :label="$t('标签')">
+          <el-input v-model="editForm.tags" :placeholder="$t('逗号或空格分隔，最多 12 个')" />
+        </el-form-item>
+        <div class="form-grid">
+          <el-form-item :label="$t('封面地址')">
+            <el-input v-model="editForm.coverUrl" maxlength="512" />
+          </el-form-item>
+          <el-form-item :label="$t('原文链接')">
+            <el-input v-model="editForm.url" maxlength="512" />
+          </el-form-item>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDrawer = false">{{ $t('取消') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="saveEdit">{{ $t('保存') }}</el-button>
+      </template>
     </el-drawer>
   </div>
 </template>
@@ -529,6 +706,17 @@ function sourceOf(code: string) {
   color: var(--ink-400);
 }
 
+/* 只有非纯文本才显示格式徽标：纯文本是默认值，标出来只会增加噪音 */
+.fmt-chip {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ink-500);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
 .source-name {
   color: var(--ink-700);
   font-size: 13px;
@@ -606,6 +794,80 @@ function sourceOf(code: string) {
   word-break: break-word;
 }
 
+/*
+ * html / markdown 渲染出来的正文不能 pre-wrap：标签之间的换行与缩进
+ * 会变成真实空白，整篇文章被撑出一堆空行。排版交给元素自身。
+ */
+.detail-content.is-html {
+  white-space: normal;
+
+  :deep(p) {
+    margin: 0 0 12px;
+  }
+
+  :deep(h1),
+  :deep(h2),
+  :deep(h3),
+  :deep(h4) {
+    margin: 20px 0 10px;
+    line-height: 1.5;
+  }
+
+  :deep(h1) { font-size: 20px; }
+  :deep(h2) { font-size: 18px; }
+  :deep(h3) { font-size: 16px; }
+
+  :deep(ul),
+  :deep(ol) {
+    padding-left: 22px;
+    margin: 0 0 12px;
+  }
+
+  :deep(blockquote) {
+    margin: 0 0 12px;
+    padding: 4px 0 4px 12px;
+    color: var(--ink-600);
+    border-left: 3px solid var(--line);
+  }
+
+  :deep(pre) {
+    padding: 10px 12px;
+    overflow-x: auto;
+    background: var(--bg-subtle);
+    border-radius: var(--r-md);
+    white-space: pre;
+  }
+
+  :deep(code) {
+    font-family: var(--font-mono, monospace);
+    font-size: 13px;
+  }
+
+  :deep(img) {
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--r-md);
+  }
+
+  :deep(a) {
+    color: var(--brand-600);
+    text-decoration: underline;
+  }
+
+  :deep(table) {
+    width: 100%;
+    margin: 0 0 12px;
+    border-collapse: collapse;
+    font-size: 13px;
+
+    th,
+    td {
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+    }
+  }
+}
+
 .detail-foot {
   display: flex;
   align-items: center;
@@ -614,5 +876,18 @@ function sourceOf(code: string) {
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
   font-size: 12px;
+}
+
+/* 编辑表单：两列并排，窄屏下退回单列。 */
+.edit-form .form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+}
+
+@media (max-width: 720px) {
+  .edit-form .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

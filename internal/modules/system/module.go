@@ -1,16 +1,17 @@
-// Package system 提供字典、参数与公告三块基础能力。
+// Package system 提供字典、参数、公告与环境标识四块基础能力。
 //
-// 这三块都声明为独立模块：字典与参数被登录页、表单等公开页面依赖，公告被
-// 消息模块依赖，但它们各自有独立的管理页面，可以按需裁剪（三者均为常驻，
-// 因此实际不会被裁掉，声明成独立模块是为了让依赖关系与开关规则保持完整）。
+// 这四块都声明为独立模块：字典与参数被登录页、表单等公开页面依赖，公告被
+// 消息模块依赖，环境标识被控制台页头依赖，但它们各自有独立的管理页面，可以
+// 按需裁剪（四者均为常驻，因此实际不会被裁掉，声明成独立模块是为了让依赖
+// 关系与开关规则保持完整）。
 package system
 
 import (
-	"github.com/gin-gonic/gin"
+	"context"
 
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -56,36 +57,54 @@ func init() {
 		},
 		Setup: setupNotice,
 	})
+
+	modulekit.Register(modulekit.Spec{
+		Pkg:  "github.com/MITEZ360/tenon/internal/modules/system",
+		Name: "environment", Label: "环境设置", AlwaysOn: true,
+		Desc: "多环境跳转清单与本环境标识（名称/地址/主题色），页头切换依赖，不可关闭",
+		Models: []any{
+			&model.SysEnvironment{},
+		},
+		Menus: []modulekit.Menu{
+			modulekit.DirSystem,
+			{ID: "m_env", Parent: "m_system", Name: "环境设置", Type: model.MenuPage, Path: "/system/environment",
+				Icon: "wifi", Perm: "system:env:list", Sort: 8},
+			{ID: "m_env_add", Parent: "m_env", Name: "新增环境", Type: model.MenuButton, Perm: "system:env:create"},
+			{ID: "m_env_edit", Parent: "m_env", Name: "编辑环境", Type: model.MenuButton, Perm: "system:env:update"},
+			{ID: "m_env_del", Parent: "m_env", Name: "删除环境", Type: model.MenuButton, Perm: "system:env:delete"},
+		},
+		Setup: setupEnvironment,
+	})
 }
 
 func setupDict(c *modulekit.Context) error {
 	h := NewDictHandler(NewDictService(c.DB, c.Cache))
-	c.Public(func(g *gin.RouterGroup) {
-		g.GET("/public/dicts/:code", h.Data)
+	c.Public(func(g *routekit.Router) {
+		g.GET("/public/dicts/:code", routekit.Anon("前端启动即需渲染状态、性别等枚举"), h.Data)
 	})
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/dicts/types", middleware.RequirePerm("system:dict:list"), h.ListTypes)
-		g.POST("/dicts/types", middleware.RequirePerm("system:dict:create"), h.CreateType)
-		g.PUT("/dicts/types/:id", middleware.RequirePerm("system:dict:update"), h.UpdateType)
-		g.DELETE("/dicts/types/:id", middleware.RequirePerm("system:dict:delete"), h.DeleteType)
-		g.GET("/dicts/types/:code/items", middleware.RequirePerm("system:dict:list"), h.Items)
-		g.POST("/dicts/items", middleware.RequirePerm("system:dict:create"), h.CreateItem)
-		g.PUT("/dicts/items/:id", middleware.RequirePerm("system:dict:update"), h.UpdateItem)
-		g.DELETE("/dicts/items/:id", middleware.RequirePerm("system:dict:delete"), h.DeleteItem)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/dicts/types", routekit.Perm("system:dict:list"), h.ListTypes)
+		g.POST("/dicts/types", routekit.Perm("system:dict:create"), h.CreateType)
+		g.PUT("/dicts/types/:id", routekit.Perm("system:dict:update"), h.UpdateType)
+		g.DELETE("/dicts/types/:id", routekit.Perm("system:dict:delete"), h.DeleteType)
+		g.GET("/dicts/types/:code/items", routekit.Perm("system:dict:list"), h.Items)
+		g.POST("/dicts/items", routekit.Perm("system:dict:create"), h.CreateItem)
+		g.PUT("/dicts/items/:id", routekit.Perm("system:dict:update"), h.UpdateItem)
+		g.DELETE("/dicts/items/:id", routekit.Perm("system:dict:delete"), h.DeleteItem)
 	})
 	return nil
 }
 
 func setupConfig(c *modulekit.Context) error {
 	h := NewConfigHandler(NewConfigService(c.DB, c.Cache, c.Config))
-	c.Public(func(g *gin.RouterGroup) {
-		g.GET("/public/configs", h.Public)
+	c.Public(func(g *routekit.Router) {
+		g.GET("/public/configs", routekit.Anon("登录页与全局静态配置"), h.Public)
 	})
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/configs", middleware.RequirePerm("system:config:list"), h.List)
-		g.POST("/configs", middleware.RequirePerm("system:config:update"), h.Create)
-		g.PUT("/configs/:id", middleware.RequirePerm("system:config:update"), h.Update)
-		g.DELETE("/configs/:id", middleware.RequirePerm("system:config:update"), h.Delete)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/configs", routekit.Perm("system:config:list"), h.List)
+		g.POST("/configs", routekit.Perm("system:config:update"), h.Create)
+		g.PUT("/configs/:id", routekit.Perm("system:config:update"), h.Update)
+		g.DELETE("/configs/:id", routekit.Perm("system:config:update"), h.Delete)
 	})
 	return nil
 }
@@ -101,15 +120,41 @@ func setupNotice(c *modulekit.Context) error {
 	})
 
 	h := NewNoticeHandler(svc)
-	c.Public(func(g *gin.RouterGroup) {
-		g.GET("/public/notices", h.Latest)
+	c.Public(func(g *routekit.Router) {
+		g.GET("/public/notices", routekit.Anon("登录页公告栏"), h.Latest)
 	})
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/notices", middleware.RequirePerm("system:notice:list"), h.List)
-		g.GET("/notices/:id", middleware.RequirePerm("system:notice:list"), h.Get)
-		g.POST("/notices", middleware.RequirePerm("system:notice:create"), h.Create)
-		g.PUT("/notices/:id", middleware.RequirePerm("system:notice:update"), h.Update)
-		g.DELETE("/notices/:id", middleware.RequirePerm("system:notice:delete"), h.Delete)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/notices", routekit.Perm("system:notice:list"), h.List)
+		g.GET("/notices/:id", routekit.Perm("system:notice:list"), h.Get)
+		g.POST("/notices", routekit.Perm("system:notice:create"), h.Create)
+		g.PUT("/notices/:id", routekit.Perm("system:notice:update"), h.Update)
+		g.DELETE("/notices/:id", routekit.Perm("system:notice:delete"), h.Delete)
+	})
+	return nil
+}
+
+func setupEnvironment(c *modulekit.Context) error {
+	svc := NewEnvironmentService(c.DB, c.Config)
+	// 先按 app.environments 对齐清单（配置声明地址与成员），再确认"我是谁"
+	// （app.env 指向的那条标 current）。顺序不能反：本环境可能就在配置里，
+	// 先建默认记录会让配置里的地址在首次启动时被忽略。失败直接让装配失败
+	// ——页头显示不出环境名，比启动失败更难排查。
+	if err := svc.SyncDeclared(context.Background()); err != nil {
+		return err
+	}
+	if err := svc.EnsureCurrent(context.Background()); err != nil {
+		return err
+	}
+	h := NewEnvironmentHandler(svc)
+	c.Public(func(g *routekit.Router) {
+		g.GET("/public/environment", routekit.Anon("登录页需要显示当前环境标识与配色"), h.Public)
+	})
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/environments", routekit.Perm("system:env:list"), h.List)
+		g.GET("/environments/switchable", routekit.Self(), h.Switchable)
+		g.POST("/environments", routekit.Perm("system:env:create"), h.Create)
+		g.PUT("/environments/:id", routekit.Perm("system:env:update"), h.Update)
+		g.DELETE("/environments/:id", routekit.Perm("system:env:delete"), h.Delete)
 	})
 	return nil
 }

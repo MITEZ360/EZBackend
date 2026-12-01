@@ -62,7 +62,7 @@ cmd/tenon                进程入口：解析参数 → bootstrap.New → Run
 ⑦ RateLimit       按用户（登录后）或 IP 的令牌桶，5 分钟清理一次空闲桶
 ⑧ Metrics         http_requests_total / duration / inflight
 ⑨ Auth            解析令牌 → 校验会话（缓存优先，回落 DB）→ 加载权限点（5 分钟缓存）
-⑩ RequirePerm     权限点匹配，`*` 或 super 直接放行
+⑩ RequirePerm     路由声明要求权限点时自动挂载；`*` 或 super 直接放行
 ⑪ Audit           非 GET 请求记录操作日志：模块/动作/请求体/响应体/耗时/IP，异步批量落库
 ⑫ Handler         业务处理
 ```
@@ -89,6 +89,14 @@ cmd/tenon                进程入口：解析参数 → bootstrap.New → Run
 ```
 
 - 权限点命名：`模块:资源:动作`，如 `system:user:list`、`ops:job:run`。
+- **接口与权限点的绑定在注册期声明**（`internal/platform/routekit`）：`Perm(code)` / `Self()` /
+  `Anon(reason)` / `Public(reason)` / `APIKey(scope)` 是每条路由的必填参数。
+  装配末尾会把 gin 实际挂载的路由与声明做差集，`/api/` 下未声明的路由直接阻断启动。
+- **鉴权判定在单一入口**（`middleware.AuthGate`）：逐请求按 `覆盖 ?? 代码默认` 解析档位，
+  再决定要不要身份、身份来自用户令牌还是 API 密钥、要哪个权限点；两者都查不到则 403。
+  档位可以由后台热改（`sys_route_policy`），写死的三类接口（匿名白名单、凭据维护、
+  授权管理自身）在写入与读取两侧都会被过滤。
+  分档与取舍见 [decisions.md #34](decisions.md)、[#35](decisions.md)。
 - 超级管理员（`role.code = super` 或 `user.is_super`）拥有 `*`，跳过所有权限点校验。
 - 权限点在登录后随 `GET /auth/profile` 一次性下发给前端，前端用 `can('system:user:create')` 控制按钮显隐；
   **后端仍然逐接口校验**，前端隐藏只是体验优化。

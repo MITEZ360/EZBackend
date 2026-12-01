@@ -37,6 +37,14 @@ func SortRoutes(routes []Route) []Route {
 		if r.Weight <= 0 {
 			r.Weight = 100
 		}
+		// 分流表是权威：只要它有内容，单值 Version 就失去意义，
+		// 两者同时存在时数据面必须有一个确定的行为，不能各读各的。
+		if s := NormalizeSplits(r.Splits); len(s) > 0 {
+			r.Splits = s
+			r.Version = ""
+		} else {
+			r.Splits = nil
+		}
 		items = append(items, r)
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -127,6 +135,55 @@ func (r *Route) match(method string, header http.Header, query url.Values) bool 
 		}
 	}
 	return true
+}
+
+// NormalizeSplits 规范化分流表：去空白、丢弃非法项、按版本合并重复项。
+//
+// 不把权重换算成百分比。1:99 与 10:990 的比例相同，换算成整数百分比会把
+// 1% 的灰度变成 1:99 再四舍五入，多轮放量后误差会累积到肉眼可见。
+//
+// 权重为 0 的项**保留**：它表达"这个版本已登记、但一点流量都不给"，
+// 是灰度里最常见的起始状态（先发 0% 验证实例起来，再放量）。只有权重
+// 全为 0 时才返回空表——那种表没有可执行语义，让调用方回落到不分流。
+func NormalizeSplits(in []Split) []Split {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Split, 0, len(in))
+	index := make(map[string]int, len(in))
+	for _, s := range in {
+		version := strings.TrimSpace(s.Version)
+		if version == "" || s.Weight < 0 {
+			continue
+		}
+		if s.Weight > maxSplitWeight {
+			s.Weight = maxSplitWeight
+		}
+		if i, ok := index[version]; ok {
+			out[i].Weight += s.Weight
+			continue
+		}
+		index[version] = len(out)
+		out = append(out, Split{Version: version, Weight: s.Weight})
+	}
+	if SplitTotal(out) <= 0 {
+		return nil
+	}
+	return out
+}
+
+// maxSplitWeight 是单条分流的权重上限，与实例权重保持同一量级。
+const maxSplitWeight = 10000
+
+// SplitTotal 返回有效权重的总和。
+func SplitTotal(splits []Split) int {
+	total := 0
+	for _, s := range splits {
+		if s.Weight > 0 {
+			total += s.Weight
+		}
+	}
+	return total
 }
 
 func specificity(r *Route) int {

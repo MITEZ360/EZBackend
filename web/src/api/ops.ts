@@ -16,6 +16,7 @@ import type {
   OperationLogRow,
   PageResult,
   RouteInfo,
+  PolicyPage,
   RoutePage,
   SystemInfo,
 } from './types'
@@ -68,8 +69,20 @@ export const logApi = {
 
 /* -------------------------------------------------------------- 路由目录 */
 export const routeApi = {
-  list: (query: ListQuery & { method?: string; group?: string }) =>
+  list: (query: ListQuery & { method?: string; group?: string; kind?: string }) =>
     api.get<RoutePage>('/routes', query),
+  /** 接口鉴权配置：当前值、代码默认值与可改性 */
+  policies: () => api.get<PolicyPage>('/routes/policies'),
+  setPolicy: (body: {
+    method: string
+    path: string
+    kind: string
+    perm?: string
+    reason?: string
+    remark?: string
+  }) => api.put<{ message: string }>('/routes/policies', body),
+  resetPolicy: (method: string, path: string) =>
+    api.del<{ message: string }>('/routes/policies', { method, path }),
 }
 
 /* -------------------------------------------------------------- 缓存管理 */

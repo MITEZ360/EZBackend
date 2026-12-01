@@ -10,12 +10,15 @@ import { cnApi } from '@/api/cn'
 import { ApiError } from '@/api/client'
 import { IS_BASE } from '@/utils/edition'
 import { useAuthStore } from '@/stores/auth'
+import { useEnvironmentStore } from '@/stores/environment'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const isDev = import.meta.env.DEV
 const auth = useAuthStore()
+// 登录页也要能看出登录的是哪套环境：误登生产是所有多环境平台的头号事故。
+const env = useEnvironmentStore()
 
 const formRef = ref<FormInstance>()
 const form = reactive({ username: '', password: '', captchaCode: '' })
@@ -199,6 +202,12 @@ onMounted(() => {
 
 <template>
   <div class="login">
+    <!-- 环境标识：顶部色带 + 角标。跨环境跳转后第一眼要能确认自己站在哪 -->
+    <span v-if="env.color" class="env-stripe" aria-hidden="true" />
+    <div v-if="env.label" class="env-flag">
+      <span class="env-dot" />
+      {{ env.label }}
+    </div>
     <!-- 左：品牌叙事区 -->
     <section class="brand-side">
       <div class="brand-inner">
@@ -844,6 +853,40 @@ onMounted(() => {
     font-size: 11.5px;
     color: var(--ink-600);
   }
+}
+
+/* ---------------------------------------------------------- 环境标识 */
+.env-stripe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 20;
+  background: var(--env-color, var(--brand-500));
+}
+
+.env-flag {
+  position: fixed;
+  top: 16px;
+  right: 18px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: var(--r-full);
+  background: var(--env-color-soft, var(--ink-100));
+  color: var(--env-color, var(--ink-600));
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.env-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--env-color, var(--brand-500));
 }
 
 /* ---------------------------------------------------------- 响应式 */

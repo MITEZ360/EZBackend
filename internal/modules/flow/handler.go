@@ -426,7 +426,8 @@ func (h *Handler) handle(c *gin.Context, action string) {
 // @Security BearerAuth
 // @Router /api/v1/flow-tasks/{id}/approve [post]
 // KE:SWAGGER-END
-func (h *Handler) Approve(c *gin.Context)      { h.handle(c, model.TaskActApprove) }
+func (h *Handler) Approve(c *gin.Context) { h.handle(c, model.TaskActApprove) }
+
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Reject
 // @Tags 流程
@@ -445,7 +446,8 @@ func (h *Handler) Approve(c *gin.Context)      { h.handle(c, model.TaskActApprov
 // @Security BearerAuth
 // @Router /api/v1/flow-tasks/{id}/reject [post]
 // KE:SWAGGER-END
-func (h *Handler) Reject(c *gin.Context)       { h.handle(c, model.TaskActReject) }
+func (h *Handler) Reject(c *gin.Context) { h.handle(c, model.TaskActReject) }
+
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Transfer
 // @Tags 流程
@@ -464,7 +466,8 @@ func (h *Handler) Reject(c *gin.Context)       { h.handle(c, model.TaskActReject
 // @Security BearerAuth
 // @Router /api/v1/flow-tasks/{id}/transfer [post]
 // KE:SWAGGER-END
-func (h *Handler) Transfer(c *gin.Context)     { h.handle(c, model.TaskActTransfer) }
+func (h *Handler) Transfer(c *gin.Context) { h.handle(c, model.TaskActTransfer) }
+
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary AddSign
 // @Tags 流程
@@ -483,7 +486,8 @@ func (h *Handler) Transfer(c *gin.Context)     { h.handle(c, model.TaskActTransf
 // @Security BearerAuth
 // @Router /api/v1/flow-tasks/{id}/addsign [post]
 // KE:SWAGGER-END
-func (h *Handler) AddSign(c *gin.Context)      { h.handle(c, model.TaskActAddSign) }
+func (h *Handler) AddSign(c *gin.Context) { h.handle(c, model.TaskActAddSign) }
+
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary RemoveSign
 // @Tags 流程
@@ -502,7 +506,7 @@ func (h *Handler) AddSign(c *gin.Context)      { h.handle(c, model.TaskActAddSig
 // @Security BearerAuth
 // @Router /api/v1/flow-tasks/{id}/removesign [post]
 // KE:SWAGGER-END
-func (h *Handler) RemoveSign(c *gin.Context)   { h.handle(c, model.TaskActRemove) }
+func (h *Handler) RemoveSign(c *gin.Context) { h.handle(c, model.TaskActRemove) }
 
 // ---- 委托 ----
 

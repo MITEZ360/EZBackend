@@ -111,6 +111,78 @@ func (h *Handler) Delete(c *gin.Context) {
 	response.OK(c, gin.H{"message": "已删除"})
 }
 
+// Update 编辑资讯。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary Update
+// @Tags 内容
+// @Accept json
+// @Produce json
+// @Param id path string true "id"
+// @Param body body map[string]interface{} false "请求参数"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
+// @Router /api/v1/news/{id} [put]
+// KE:SWAGGER-END
+func (h *Handler) Update(c *gin.Context) {
+	var in UpdateInput
+	if !httpx.BindJSON(c, &in) {
+		return
+	}
+	a, err := h.svc.Update(c.Request.Context(), c.Param("id"), in)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	middleware.AuditInfo(c, "资讯中心", "编辑资讯")
+	response.OK(c, a)
+}
+
+// SetStatus 上架或下架。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary SetStatus
+// @Tags 内容
+// @Accept json
+// @Produce json
+// @Param id path string true "id"
+// @Param body body map[string]interface{} false "请求参数"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
+// @Router /api/v1/news/{id}/status [put]
+// KE:SWAGGER-END
+func (h *Handler) SetStatus(c *gin.Context) {
+	var in struct {
+		Status *int8 `json:"status" binding:"required" label:"状态"`
+	}
+	if !httpx.BindJSON(c, &in) {
+		return
+	}
+	a, err := h.svc.SetStatus(c.Request.Context(), c.Param("id"), *in.Status)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	action := "下架资讯"
+	if a.Status == 1 {
+		action = "上架资讯"
+	}
+	middleware.AuditInfo(c, "资讯中心", action)
+	response.OK(c, a)
+}
+
 // Stats 概览统计。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Stats

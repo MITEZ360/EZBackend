@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
+
+	"github.com/MITEZ360/tenon/pkg/version"
 )
 
 // Config 是应用全量配置。
@@ -256,6 +259,26 @@ type App struct {
 	Version     string `mapstructure:"version"`
 	Description string `mapstructure:"description"`
 	Timezone    string `mapstructure:"timezone"`
+	// Environments 声明这套部署可以跳转到的环境（含自己），启动时同步进
+	// 环境清单表。放在配置而不是只放数据库，是为了让「有哪些环境」跟着
+	// 部署走：同一份框架产出的每个项目、每套部署拷同一段声明，就有一致的
+	// 切换列表，不必在每套环境里手工录一遍。
+	Environments []AppEnvironment `mapstructure:"environments"`
+}
+
+// AppEnvironment 是配置里声明的一个环境。
+//
+// 声明的是结构性信息——有哪些环境、地址是什么；名称、主题色、排序、启停
+// 属于运营字段，首次建记录时用作初值，之后以管理端改的为准，重启不会被打回。
+// 这与内置菜单的同步规则一致（结构跟着代码走，运营字段归管理员）。
+type AppEnvironment struct {
+	Env    string `mapstructure:"env"`
+	Name   string `mapstructure:"name"`
+	Scheme string `mapstructure:"scheme"`
+	Host   string `mapstructure:"host"`
+	Port   int    `mapstructure:"port"`
+	Color  string `mapstructure:"color"`
+	Sort   int    `mapstructure:"sort"`
 }
 
 // Server HTTP 服务参数。
@@ -544,6 +567,12 @@ type Gov struct {
 	// SelfService 是控制面进程自己出现在服务目录里的身份。独立部署治理面时
 	// 它应设成该发行版的服务名，否则所有形态都会显示成同一个 tenon-core。
 	SelfService string `mapstructure:"self_service"`
+	// DrainDelay 停机时先把自己标记为 draining，再等这么久才关监听。
+	//
+	// 这段时间是留给"新实例表传播到各数据面"的：SSE 通道通常毫秒级，
+	// 但轮询兜底最长要一个 poll_interval。设成 0 等于不等待，只在单机
+	// 调试时合理；生产上短于 poll_interval 就会留下一段打到死实例的窗口。
+	DrainDelay time.Duration `mapstructure:"drain_delay"`
 }
 
 // Registry 服务发现参数。
@@ -888,6 +917,11 @@ func (c *Config) Validate() error {
 	if err := validateLogLevel(c.Log.Level); err != nil {
 		return err
 	}
+	// 环境清单写错不会报错，只会让页头多出一个打不开的入口，或者悄悄少一个
+	// 环境——等切换时才发现跳不过去。启动即拦下。
+	if err := validateAppEnvironments(c.App.Environments); err != nil {
+		return err
+	}
 	// 时区错会让日志、cron、备份全部偏掉，启动时就该拒绝。
 	if tz := strings.TrimSpace(c.App.Timezone); tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {
@@ -1025,6 +1059,44 @@ func validateLogLevel(level string) error {
 	}
 }
 
+// 环境标识与配色的形态规则。设置页（system 模块）用的是同一对正则，
+// 配置层不能反向依赖业务模块，因此各留一份——两边都改才是改对了。
+var (
+	envCodePattern  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	envColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+)
+
+// validateAppEnvironments 校验 app.environments。
+//
+// 这里的规则与环境设置页的入参校验同源（标识、配色、地址形态），区别只是
+// 报错要带上下标：配置文件里一行写错，只有下标能指出是哪一行。
+func validateAppEnvironments(list []AppEnvironment) error {
+	seen := make(map[string]struct{}, len(list))
+	for i, e := range list {
+		id := strings.TrimSpace(e.Env)
+		if !envCodePattern.MatchString(id) {
+			return fmt.Errorf("app.environments[%d].env 非法: %q（小写字母开头，可含小写字母、数字、下划线、短横线）", i, e.Env)
+		}
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("app.environments 中环境标识重复: %s", id)
+		}
+		seen[id] = struct{}{}
+		if s := strings.ToLower(strings.TrimSpace(e.Scheme)); s != "" && s != "http" && s != "https" {
+			return fmt.Errorf("app.environments[%d].scheme 非法: %s（可选 http / https）", i, e.Scheme)
+		}
+		if e.Port < 0 || e.Port > 65535 {
+			return fmt.Errorf("app.environments[%d].port 非法: %d", i, e.Port)
+		}
+		if c := strings.TrimSpace(e.Color); c != "" && !envColorPattern.MatchString(c) {
+			return fmt.Errorf("app.environments[%d].color 需为 #RRGGBB: %s", i, e.Color)
+		}
+		if h := strings.TrimSpace(e.Host); strings.Contains(h, "://") || strings.Contains(h, "/") {
+			return fmt.Errorf("app.environments[%d].host 只填 IP 或域名，不要带协议与路径: %s", i, e.Host)
+		}
+	}
+	return nil
+}
+
 // validateGov 校验治理面订阅参数。
 //
 // 这些值错了不会崩，只会让数据面永远连不上控制面、每 5 秒打一条 debug 日志，
@@ -1043,6 +1115,14 @@ func validateGov(g Gov) error {
 	case g.PollInterval > 0 && g.PollInterval < 100*time.Millisecond:
 		// 顺带挡住"写成裸数字"的配置：poll_interval: 5 会被解析成 5ns。
 		return fmt.Errorf("gov.poll_interval 过小: %v（最小 100ms，写裸数字会被当成纳秒）", g.PollInterval)
+	}
+	switch {
+	case g.DrainDelay < 0:
+		return fmt.Errorf("gov.drain_delay 不能为负数")
+	case g.DrainDelay > time.Minute:
+		// 摘流等待超过一分钟没有意义：那时实例早该被失联回收了，
+		// 继续等只会让每次重启都白白多花一分钟。
+		return fmt.Errorf("gov.drain_delay 过大: %v（上限 1m）", g.DrainDelay)
 	}
 	for label, name := range map[string]string{
 		"gov.service_name": g.ServiceName,
@@ -1083,7 +1163,9 @@ func (c *Config) IsProd() bool { return c.App.Env == "prod" }
 func setDefaults(v *viper.Viper) {
 	v.SetDefault("app.name", "Tenon 企业服务端框架")
 	v.SetDefault("app.env", "dev")
-	v.SetDefault("app.version", "1.0.0")
+	// 默认跟随构建注入的版本（-X pkg/version.Version），避免「构建 1.1.0 但服务目录
+	// 里实例自报 1.0.0」的不一致——灰度分流正是按这个字段匹配版本的。
+	v.SetDefault("app.version", version.Version)
 	v.SetDefault("app.timezone", "Asia/Shanghai")
 	v.SetDefault("i18n.default_locale", "zh-CN")
 
@@ -1206,6 +1288,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("gov.service_name", "tenon-gateway")
 	v.SetDefault("gov.self_service", "tenon-core")
 	v.SetDefault("gov.announce", true)
+	v.SetDefault("gov.drain_delay", 5*time.Second)
 	v.SetDefault("cluster.heartbeat", "15s")
 	v.SetDefault("cluster.offline_after", "45s")
 

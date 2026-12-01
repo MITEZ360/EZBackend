@@ -1,12 +1,10 @@
 package route
 
 import (
-	"github.com/gin-gonic/gin"
-
 	"github.com/MITEZ360/tenon/internal/govserver"
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -39,16 +37,16 @@ func setup(c *modulekit.Context) error {
 	h := NewHandler(svc)
 	c.Provide("route", svc)
 
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/gov/routes", middleware.RequirePerm("route:rule:list"), h.List)
-		g.POST("/gov/routes", middleware.RequirePerm("route:rule:create"), h.Create)
-		g.PUT("/gov/routes/:id", middleware.RequirePerm("route:rule:update"), h.Update)
-		g.DELETE("/gov/routes/:id", middleware.RequirePerm("route:rule:delete"), h.Delete)
-		g.POST("/gov/routes/compile", middleware.RequirePerm("route:rule:list"), h.Compile)
-		g.POST("/gov/routes/publish", middleware.RequirePerm("route:rule:publish"), h.Publish)
-		g.GET("/gov/releases", middleware.RequirePerm("route:release:list"), h.Releases)
-		g.POST("/gov/releases/:id/promote", middleware.RequirePerm("route:rule:publish"), h.Promote)
-		g.POST("/gov/releases/:id/rollback", middleware.RequirePerm("route:release:rollback"), h.Rollback)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/gov/routes", routekit.Perm("route:rule:list"), h.List)
+		g.POST("/gov/routes", routekit.Perm("route:rule:create"), h.Create)
+		g.PUT("/gov/routes/:id", routekit.Perm("route:rule:update"), h.Update)
+		g.DELETE("/gov/routes/:id", routekit.Perm("route:rule:delete"), h.Delete)
+		g.POST("/gov/routes/compile", routekit.Perm("route:rule:list"), h.Compile)
+		g.POST("/gov/routes/publish", routekit.Perm("route:rule:publish"), h.Publish)
+		g.GET("/gov/releases", routekit.Perm("route:release:list"), h.Releases)
+		g.POST("/gov/releases/:id/promote", routekit.Perm("route:rule:publish"), h.Promote)
+		g.POST("/gov/releases/:id/rollback", routekit.Perm("route:release:rollback"), h.Rollback)
 	})
 	return nil
 }

@@ -7,6 +7,7 @@ import { ArrowDown, Expand, Fold, SwitchButton, User } from '@element-plus/icons
 import SideMenuItem from '@/components/SideMenuItem.vue'
 import MessageBell from '@/components/MessageBell.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useEnvironmentStore } from '@/stores/environment'
 import { membershipApi } from '@/api/membership'
 import { IS_BASE } from '@/utils/edition'
 import { currentLocale, normalizeLocale, setLocale, SUPPORTED_LOCALES, type AppLocale } from '@/i18n'
@@ -27,6 +28,20 @@ async function onLocaleChange(value: AppLocale) {
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const env = useEnvironmentStore()
+
+// 环境清单要登录后才能拉（含内网地址）；本环境标识在 App 里已经拉过，这里兜底再确认一次。
+onMounted(() => {
+  env.loadCurrent()
+  env.loadList()
+})
+
+/** 环境下拉：切换是整站跳转，不是路由切换——跨源无法共享登录态 */
+function onSwitchEnv(id: string) {
+  const target = env.list.find((e) => e.id === id)
+  if (!target?.url) return
+  env.jumpTo(target)
+}
 
 const mini = ref(localStorage.getItem('tenon.side.mini') === '1')
 
@@ -89,8 +104,6 @@ async function onCommand(cmd: string) {
   }
 }
 
-const envLabel = computed(() => t(import.meta.env.DEV ? '开发环境' : '生产环境'))
-
 /**
  * 滚动只发生在内容区：切页后回到顶部。
  * 不依赖 transition 卸载时高度塌缩的副作用 —— 长页面之间跳转时，
@@ -140,6 +153,7 @@ watch(
 
     <div class="main">
       <header class="top">
+        <span v-if="env.color" class="env-stripe" aria-hidden="true" />
         <button class="icon-btn" :title="mini ? t('展开菜单') : t('收起菜单')" :aria-label="mini ? t('展开菜单') : t('收起菜单')" @click="toggleMini">
           <el-icon :size="17"><Expand v-if="mini" /><Fold v-else /></el-icon>
         </button>
@@ -152,7 +166,34 @@ watch(
         </div>
 
         <div class="top-right">
-          <span class="env">{{ envLabel }}</span>
+          <el-dropdown trigger="click" placement="bottom-end" @command="onSwitchEnv">
+            <button class="env-chip" :title="t('切换环境')" :aria-label="t('切换环境')">
+              <span class="env-dot" />
+              <span class="env-name">{{ env.label || t('未知环境') }}</span>
+              <el-icon v-if="env.switchable.length" class="env-caret" :size="11"><ArrowDown /></el-icon>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="row in env.list"
+                  :key="row.id"
+                  :command="row.id"
+                  :disabled="row.current || !row.url"
+                >
+                  <span class="env-item-dot" :style="{ background: row.color || 'var(--ink-300)' }" />
+                  <span class="env-item-name">{{ row.name }}</span>
+                  <em v-if="row.current" class="env-item-tag">{{ t('本环境') }}</em>
+                  <em v-else-if="!row.url" class="env-item-tag">{{ t('未配地址') }}</em>
+                </el-dropdown-item>
+                <el-dropdown-item v-if="!env.list.length" disabled>
+                  {{ t('尚未配置其他环境') }}
+                </el-dropdown-item>
+                <el-dropdown-item v-if="env.switchable.length" divided disabled class="env-hint">
+                  {{ t('跨环境跳转会新开标签，需要在目标环境单独登录') }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-dropdown trigger="click" @command="onLocaleChange">
             <button class="icon-btn" :title="t('切换语言')" :aria-label="t('切换语言')">
               <span class="locale-tag">{{ locale === 'en' ? 'EN' : '中' }}</span>
@@ -330,6 +371,7 @@ watch(
 }
 
 .top {
+  position: relative;
   height: var(--top-h);
   flex-shrink: 0;
   display: flex;
@@ -388,13 +430,73 @@ watch(
   letter-spacing: 0.02em;
 }
 
-.env {
-  padding: 3px 9px;
+/* 顶部色带：环境色的最小面积提示。切窗口时先看到这一条，
+   比整屏换肤克制，也不会让截图与文档对不上 */
+.env-stripe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--env-color, var(--brand-500));
+}
+
+.env-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
   border-radius: var(--r-full);
-  background: var(--ink-100);
+  background: var(--env-color-soft, var(--ink-100));
+  color: var(--env-color, var(--ink-600));
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s;
+
+  &:hover {
+    filter: brightness(0.97);
+  }
+}
+
+.env-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--env-color, var(--brand-500));
+}
+
+.env-name {
+  max-width: 128px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.env-item-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  margin-right: 8px;
+  border-radius: 50%;
+}
+
+.env-item-name {
+  margin-right: 10px;
+}
+
+.env-item-tag {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--ink-400);
+}
+
+.env-hint {
   font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ink-500);
+  color: var(--ink-400);
 }
 
 .divider {

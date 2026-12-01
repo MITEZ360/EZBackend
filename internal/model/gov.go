@@ -76,8 +76,11 @@ type GovRoute struct {
 	Headers  string `gorm:"type:text" json:"headers,omitempty"` // {"X-Canary":"1"}
 	Query    string `gorm:"type:text" json:"query,omitempty"`   // {"beta":"true"}
 
-	Service   string `gorm:"size:96;index;not null" json:"service"`
-	Version   string `gorm:"size:32" json:"version,omitempty"`
+	Service string `gorm:"size:96;index;not null" json:"service"`
+	Version string `gorm:"size:32" json:"version,omitempty"`
+	// Splits 是按版本分流的权重表，JSON 数组：[{"version":"v2","weight":10}]。
+	// 与 Version 互斥：非空时 Version 被清空，数据面以它为准。
+	Splits    string `gorm:"type:text" json:"splits,omitempty"`
 	Weight    int    `gorm:"default:100" json:"weight"`
 	Strip     bool   `gorm:"default:false" json:"strip"`
 	TimeoutMs int    `gorm:"default:0" json:"timeoutMs"`

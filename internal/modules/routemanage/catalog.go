@@ -1,8 +1,8 @@
-// Package routemanage 提供路由目录：把进程实际注册的路由与人工维护的
-// 元数据（作用、备注、权限、请求示例）合并成分页可查的管理端列表。
+// Package routemanage 提供路由目录：把进程实际注册的路由、代码里声明的
+// 鉴权策略，与人工维护的说明（作用、备注、请求示例）合并成分页列表。
 //
-// 元数据放在 catalog.yaml，按 method + path 与运行时路由对应；运行时存在
-// 但目录未登记的路由仍会列出，只是标记为「未登记」，避免清单失真。
+// catalog.yaml 只承担说明性内容：鉴权方式与权限点以 routekit 注册表为准，
+// 目录里即使写错也不会影响运行时判定，最多在页面上显示"未登记"。
 package routemanage
 
 import (
@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 //go:embed catalog.yaml
@@ -24,12 +26,13 @@ type Meta struct {
 	Group  string `yaml:"group" json:"group"`
 	Title  string `yaml:"title" json:"title"`
 	Desc   string `yaml:"desc" json:"desc"`
+	// Perm/Public/Auth 仅为兼容旧目录保留：页面展示的鉴权信息已改由运行时
+	// 声明提供，这些字段不再参与任何判断。
 	Perm   string `yaml:"perm" json:"perm"`
 	Public bool   `yaml:"public" json:"public"`
-	// Auth 认证方式：空表示用户令牌，api_key 表示开放接口。
-	Auth  string `yaml:"auth" json:"auth"`
-	Query string `yaml:"query" json:"-"`
-	Body  string `yaml:"body" json:"-"`
+	Auth   string `yaml:"auth" json:"auth"`
+	Query  string `yaml:"query" json:"-"`
+	Body   string `yaml:"body" json:"-"`
 }
 
 // key 用于把运行时路由与元数据对齐。
@@ -63,10 +66,14 @@ func loadCatalog() map[string]Meta {
 
 // buildExample 生成可直接复制执行的 curl 示例。
 //
-// 路径参数按语义替换为样例值，查询串与请求体取自目录；认证方式决定请求头，
-// 用占位符而不是真实凭据，避免示例过期或泄露。
-func buildExample(m Meta, baseURL string) string {
-	path := fillPathParams(m.Path)
+// 请求头由路由的真实挂载分组决定，而不是目录里的声明——示例写错认证方式
+// 比没有示例更浪费排查时间。凭据一律用占位符，避免过期或泄露。
+func buildExample(m Meta, r routekit.Route, baseURL string) string {
+	src := m.Path
+	if src == "" {
+		src = r.Path
+	}
+	path := fillPathParams(src)
 	url := strings.TrimRight(baseURL, "/") + path
 	if m.Query != "" {
 		url += "?" + m.Query
@@ -79,9 +86,12 @@ func buildExample(m Meta, baseURL string) string {
 	b.WriteString(url)
 	b.WriteString("'")
 
-	if m.Auth == "api_key" {
+	switch {
+	case r.Group == routekit.GroupOpen:
 		b.WriteString(" \\\n  -H 'X-API-Key: <api_key>'")
-	} else if !m.Public {
+	case r.Kind == routekit.KindAnon:
+		// 匿名接口不带认证头，示例才和实际情况一致。
+	default:
 		b.WriteString(" \\\n  -H 'Authorization: Bearer <access_token>'")
 	}
 	if m.Body != "" {

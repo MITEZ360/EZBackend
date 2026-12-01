@@ -1,11 +1,9 @@
 package apikey
 
 import (
-	"github.com/gin-gonic/gin"
-
-	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
 
 func init() {
@@ -38,17 +36,17 @@ func setup(c *modulekit.Context) error {
 	c.Provide("apikey", svc)
 
 	h := NewHandler(svc)
-	c.Authed(func(g *gin.RouterGroup) {
-		g.GET("/api-keys", middleware.RequirePerm("system:apikey:list"), h.List)
-		g.GET("/api-keys/scopes", middleware.RequirePerm("system:apikey:list"), h.Scopes)
-		g.POST("/api-keys", middleware.RequirePerm("system:apikey:create"), h.Create)
-		g.PUT("/api-keys/:id", middleware.RequirePerm("system:apikey:update"), h.Update)
-		g.POST("/api-keys/:id/rotate", middleware.RequirePerm("system:apikey:rotate"), h.Rotate)
-		g.PATCH("/api-keys/:id/status", middleware.RequirePerm("system:apikey:update"), h.SetStatus)
-		g.DELETE("/api-keys/:id", middleware.RequirePerm("system:apikey:delete"), h.Delete)
+	c.Authed(func(g *routekit.Router) {
+		g.GET("/api-keys", routekit.PermLocked("system:apikey:list"), h.List)
+		g.GET("/api-keys/scopes", routekit.PermLocked("system:apikey:list"), h.Scopes)
+		g.POST("/api-keys", routekit.PermLocked("system:apikey:create"), h.Create)
+		g.PUT("/api-keys/:id", routekit.PermLocked("system:apikey:update"), h.Update)
+		g.POST("/api-keys/:id/rotate", routekit.PermLocked("system:apikey:rotate"), h.Rotate)
+		g.PATCH("/api-keys/:id/status", routekit.PermLocked("system:apikey:update"), h.SetStatus)
+		g.DELETE("/api-keys/:id", routekit.PermLocked("system:apikey:delete"), h.Delete)
 	})
-	c.Open(func(g *gin.RouterGroup) {
-		g.GET("/whoami", h.Whoami)
+	c.Open(func(g *routekit.Router) {
+		g.GET("/whoami", routekit.SelfLocked(), h.Whoami)
 	})
 	return nil
 }

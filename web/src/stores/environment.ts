@@ -1,0 +1,72 @@
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import { environmentApi } from '@/api/system'
+import { applyEnvTheme } from '@/utils/envTheme'
+import type { EnvPublic, EnvRow } from '@/api/types'
+
+/**
+ * 环境标识与切换清单。
+ *
+ * 两段数据来源不同，加载时机也不同：
+ *
+ *   - `current` 是公开接口，登录页就要用（页头徽标、登录卡片配色），
+ *     App 挂载即拉一次；
+ *   - `list` 要登录后才可见（里面是内网地址），进入布局后再拉，
+ *     没有 `system:env:list` 权限的用户也能拿到——切换环境是通用能力。
+ */
+export const useEnvironmentStore = defineStore('environment', () => {
+  const current = ref<EnvPublic | null>(null)
+  const list = ref<EnvRow[]>([])
+  const currentLoaded = ref(false)
+  const listLoaded = ref(false)
+  const loading = ref(false)
+
+  /** 页头徽标文案：拿不到时退回环境标识本身 */
+  const label = computed(() => current.value?.name || current.value?.env || '')
+  const color = computed(() => current.value?.color || '')
+
+  /** 除本环境外还有几个可跳转目标，决定页头是否显示下拉箭头 */
+  const switchable = computed(() => list.value.filter((e) => !e.current && e.url))
+
+  async function loadCurrent(force = false) {
+    if (currentLoaded.value && !force) return
+    try {
+      current.value = await environmentApi.current()
+      currentLoaded.value = true
+      // 主题色只在拿到本环境配色后应用一次，之后切环境要整页跳转，不会热更新。
+      applyEnvTheme(current.value.color)
+    } catch {
+      // 公开接口失败不影响使用：徽标留空，配色用默认品牌色。
+      applyEnvTheme('')
+    }
+  }
+
+  async function loadList(force = false) {
+    if (listLoaded.value && !force) return
+    loading.value = true
+    try {
+      list.value = await environmentApi.switchable()
+      listLoaded.value = true
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /** 设置页增删改后同步页头下拉，不必刷新页面 */
+  function invalidate() {
+    listLoaded.value = false
+    currentLoaded.value = false
+  }
+
+  /** 跨环境跳转：不同源，登录态不共享，只能整站打开 */
+  function jumpTo(row: EnvRow) {
+    if (!row.url) return
+    window.open(row.url, '_blank', 'noopener')
+  }
+
+  return {
+    current, list, currentLoaded, listLoaded, loading,
+    label, color, switchable,
+    loadCurrent, loadList, invalidate, jumpTo,
+  }
+})
