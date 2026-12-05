@@ -32,10 +32,10 @@ func init() {
 }
 
 func setup(c *modulekit.Context) error {
-	govSrv, _ := modulekit.Need[*govserver.Server](c, "govserver")
+	govSrv, _ := modulekit.Need[*govserver.Server](c, modulekit.TokenGovServer)
 	svc := NewService(c.DB, c.Log, govSrv)
 	h := NewHandler(svc)
-	c.Provide("route", svc)
+	c.Provide(modulekit.TokenRoute, svc)
 
 	c.Authed(func(g *routekit.Router) {
 		g.GET("/gov/routes", routekit.Perm("route:rule:list"), h.List)

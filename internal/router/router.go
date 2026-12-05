@@ -172,7 +172,7 @@ func New(d Deps) *gin.Engine {
 	reg := resolver.Registry()
 
 	// 密钥能力来自 apikey 模块；该模块被裁掉时开放接口整组不存在。
-	keyAuth, _ := d.Modules.Lookup("apikey").(middleware.APIKeyAuthenticator)
+	keyAuth, _ := d.Modules.Lookup(modulekit.TokenAPIKey).(middleware.APIKeyAuthenticator)
 
 	// gate 是所有业务接口的唯一鉴权入口。它按路由查策略，因此后台改了档位
 	// 下一个请求就生效，不需要重建引擎。

@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/auth"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/sms"
@@ -25,7 +24,7 @@ func init() {
 // setup 挂公开入口：注册、验证码、短信登录、重置密码。
 // 都挂在 /api/v1 的公开分组下，走 IP 限流，不需要登录。
 func setup(c *modulekit.Context) error {
-	authSvc, err := modulekit.Need[*auth.Service](c, "auth")
+	authSvc, err := modulekit.Need[modulekit.Signer](c, modulekit.TokenAuth)
 	if err != nil {
 		return err
 	}

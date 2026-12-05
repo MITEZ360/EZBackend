@@ -27,7 +27,7 @@ func init() {
 func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Authz)
 	// 认证模块需要菜单服务来渲染身份对应的侧边栏与权限点。
-	c.Provide("menu", svc)
+	c.Provide(modulekit.TokenMenu, svc)
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {

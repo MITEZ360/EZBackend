@@ -91,11 +91,11 @@ type Context struct {
 	// module 当前正在装配的模块名，由框架在 Setup 前置位，用于给路由打来源标记。
 	module string
 	jobs   map[string]JobFunc
-	svcs   map[string]any
+	svcs   map[Token]any
 	// providers 记录每个服务由哪个模块提供，needs 记录谁在装配期要了它。
 	// 两者成对出现，装配末尾由 AuditDeps 交叉验证：要的一方必须在自己的
 	// 依赖闭包里包含给的一方。数据的提供方为空时（平台提供）跳过校验。
-	providers map[string]string
+	providers map[Token]string
 	needs     []need
 	after     []func(*Context) error
 	sink      func(handler string, fn JobFunc)
@@ -106,15 +106,18 @@ type Context struct {
 // need 是一次装配期的服务索取。
 type need struct {
 	Consumer string
-	Token    string
+	Token    Token
+	// Optional 为真表示「有就用、没有也能跑」。此时只在提供方存在但不在
+	// 消费方依赖闭包里时报错；没人提供不算错误。
+	Optional bool
 }
 
 // NewContext 创建装配上下文。由框架调用，模块只读不建。
 func NewContext(base Context) *Context {
 	c := base
 	c.jobs = map[string]JobFunc{}
-	c.svcs = map[string]any{}
-	c.providers = map[string]string{}
+	c.svcs = map[Token]any{}
+	c.providers = map[Token]string{}
 	return &c
 }
 
@@ -169,52 +172,72 @@ func (c *Context) OnStart(fn func(context.Context) error) { c.starts = append(c.
 // OnStop 注册停机回调，按注册的逆序执行（后启动的先停）。
 func (c *Context) OnStop(fn func()) { c.stops = append(c.stops, fn) }
 
-// Provide 向其它模块供给一个服务实例。name 建议用 "包名" 或 "包名.服务名"。
+// Provide 向其它模块供给一个服务实例。令牌用 contracts.go 导出的常量。
 //
 // 提供方模块会被记下来，供 AuditDeps 校验消费方是否声明了依赖。
 // 框架自身也可以 Provide（此时 module 为空，表示平台提供，不参与依赖校验）。
-func (c *Context) Provide(name string, svc any) {
+func (c *Context) Provide(t Token, svc any) {
 	if c.svcs == nil {
-		c.svcs = map[string]any{}
+		c.svcs = make(map[Token]any, 8)
 	}
-	c.svcs[name] = svc
+	c.svcs[t] = svc
 	if c.providers == nil {
-		c.providers = map[string]string{}
+		c.providers = make(map[Token]string, 8)
 	}
-	c.providers[name] = c.module
+	c.providers[t] = c.module
 }
 
 // Lookup 取出由其它模块供给的服务；不存在返回 nil。
 // 消费方应做类型断言并在失败时给出明确错误，而不是直接 panic。
-func (c *Context) Lookup(name string) any { return c.svcs[name] }
+// 只有「可选依赖」才用 Lookup，硬依赖一律用 Need。
+func (c *Context) Lookup(t Token) any { return c.svcs[t] }
 
 // Need 取出服务并断言为 T；缺失或类型不符时返回错误，附上模块名便于定位。
 //
 // 每次索取都会被记录下来：装配末尾 AuditDeps 会核对"给的一方"是否在
 // "要的一方"的依赖闭包里。漏写 DependsOn 这类错误因此变成启动失败，
 // 而不是在某个切换发行版的场景下悄悄拿到 nil。
-func Need[T any](c *Context, name string) (T, error) {
+func Need[T any](c *Context, t Token) (T, error) {
 	var zero T
+	c.record(t, false)
+	v := c.Lookup(t)
+	if v == nil {
+		return zero, fmt.Errorf("依赖的服务 %q 未提供（检查依赖模块是否已导入并启用）", t)
+	}
+	val, ok := v.(T)
+	if !ok {
+		return zero, fmt.Errorf("服务 %q 类型不符: %T", t, v)
+	}
+	return val, nil
+}
+
+// Optional 取出可选依赖：存在则返回实例与 true，缺失返回 false 而不报错。
+//
+// 用法固定为一个分支：
+//
+//	if n, ok := modulekit.Optional[modulekit.Notifier](c, modulekit.TokenNotify); ok { ... }
+//
+// 与 Need 的区别只在「没人提供」是否算错。提供方存在但消费方没声明依赖，
+// 仍然会被 AuditDeps 拦下——可选不等于可以绕过依赖声明。
+func Optional[T any](c *Context, t Token) (T, bool) {
+	c.record(t, true)
+	val, ok := c.Lookup(t).(T)
+	return val, ok
+}
+
+// record 登记一次索取。needs 为 nil 说明不是装配期（或 Context 未初始化），跳过。
+func (c *Context) record(t Token, optional bool) {
 	if c.needs == nil {
 		c.needs = make([]need, 0, 8)
 	}
-	c.needs = append(c.needs, need{Consumer: c.module, Token: name})
-	v := c.Lookup(name)
-	if v == nil {
-		return zero, fmt.Errorf("依赖的服务 %q 未提供（检查依赖模块是否已导入并启用）", name)
-	}
-	t, ok := v.(T)
-	if !ok {
-		return zero, fmt.Errorf("服务 %q 类型不符: %T", name, v)
-	}
-	return t, nil
+	c.needs = append(c.needs, need{Consumer: c.module, Token: t, Optional: optional})
 }
 
 // AuditDeps 校验装配期的服务索取与模块依赖声明是否一致，返回所有问题。
 //
 // 三件事：索取的服务没人提供、提供方模块不在本产品内、提供方不在消费方的
 // 依赖闭包里。三者任一成立，这个组合在产品裁剪后就会运行期炸，因此必须
-// 在启动时阻断。
+// 在启动时阻断。可选索取（Optional）在「没人提供」时不算问题。
 func (c *Context) AuditDeps() []string {
 	var problems []string
 	for _, n := range c.needs {
@@ -223,6 +246,9 @@ func (c *Context) AuditDeps() []string {
 		}
 		provider, ok := c.providers[n.Token]
 		if !ok {
+			if n.Optional {
+				continue
+			}
 			problems = append(problems, fmt.Sprintf(
 				"模块 %s 索取了服务 %q，但没有任何模块提供它", n.Consumer, n.Token))
 			continue

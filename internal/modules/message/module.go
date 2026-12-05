@@ -42,7 +42,9 @@ func init() {
 func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Log)
 	// 公告发布后通过它投递站内信；未启用本模块时公告只做管理，不推送。
-	c.Provide("message", svc)
+	c.Provide(modulekit.TokenMessage, svc)
+	// 跨模块发通知的窄契约：其它模块只需要"给谁发一条消息"，不需要发送记录与撤回。
+	c.Provide(modulekit.TokenNotify, noticeAdapter{svc})
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {
@@ -74,4 +76,24 @@ func setup(c *modulekit.Context) error {
 		return fmt.Sprintf("清理历史收件记录 %d 条", n), nil
 	})
 	return nil
+}
+
+// noticeAdapter 把站内信服务收窄成模块间通知契约。发送人固定为 system：
+// 跨模块通知都是系统行为，不该由调用方伪造身份。
+type noticeAdapter struct{ svc *Service }
+
+func (a noticeAdapter) Notify(ctx context.Context, in modulekit.Notice) error {
+	audience := "user"
+	if len(in.UserIDs) == 0 {
+		audience = "all"
+	}
+	_, err := a.svc.Send(ctx, &SendInput{
+		Title:    in.Title,
+		Content:  in.Content,
+		Type:     in.Type,
+		Link:     in.Link,
+		Audience: audience,
+		UserIDs:  in.UserIDs,
+	}, "system", "系统")
+	return err
 }

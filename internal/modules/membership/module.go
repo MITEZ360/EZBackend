@@ -34,7 +34,9 @@ func init() {
 func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Log)
 	// 用户管理用它补齐列表里的等级列；未启用本模块时该能力缺失，用户管理照常工作。
-	c.Provide("membership", svc)
+	c.Provide(modulekit.TokenMembership, svc)
+	// 发放契约：订单类模块在同一事务里开通会员，不需要 import 本包。
+	c.Provide(modulekit.TokenMemberGrant, Grantor{svc})
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {

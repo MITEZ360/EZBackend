@@ -34,7 +34,7 @@ func setup(c *modulekit.Context) error {
 	// 会员模块的装配顺序不在本模块的控制范围内，等全部模块就绪后再接进来。
 	// 未启用会员模块时保持 nil，用户列表不展示等级，其余功能不受影响。
 	c.After(func(c *modulekit.Context) error {
-		if mem, ok := c.Lookup("membership").(MembershipFiller); ok {
+		if mem, ok := c.Lookup(modulekit.TokenMembership).(MembershipFiller); ok {
 			svc.SetMembershipFiller(mem)
 		}
 		return nil

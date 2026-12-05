@@ -113,7 +113,7 @@ func setupNotice(c *modulekit.Context) error {
 	svc := NewNoticeService(c.DB, nil, c.Log)
 	// 站内信的投递能力来自消息模块；未启用时公告只做管理、不推送。
 	c.After(func(c *modulekit.Context) error {
-		if n, ok := c.Lookup("message").(NoticeNotifier); ok {
+		if n, ok := c.Lookup(modulekit.TokenMessage).(NoticeNotifier); ok {
 			svc.SetNotifier(n)
 		}
 		return nil

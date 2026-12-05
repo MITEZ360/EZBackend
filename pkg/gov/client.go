@@ -68,8 +68,8 @@ type Client struct {
 	applied int64      // 已应用的 revision，仅用于日志与心跳回报，不再作为去重依据
 	fp      string     // 已应用快照的内容指纹，是"变了没有"的唯一判据
 
-	annMu    sync.Mutex // 串行化版本回报，避免逐条快照都发一次心跳
-	reported int64      // 已回报给控制面的 revision
+	annMu sync.Mutex // 串行化心跳发出，保证上报顺序与 revision 单调
+	sent  int64      // 已发出的最高 revision；低版本的迟到上报直接丢弃
 }
 
 // NewClient 创建客户端。
@@ -195,9 +195,7 @@ func (c *Client) announceLoop(ctx context.Context) {
 			c.mu.Lock()
 			rev := c.applied
 			c.mu.Unlock()
-			if err := c.post(announcePrefix+"/heartbeat", c.announceBody(rev)); err != nil {
-				c.log.Debug("实例心跳失败", zap.Error(err))
-			}
+			c.sendHeartbeat(rev)
 		}
 	}
 }
@@ -271,19 +269,24 @@ func (c *Client) reportApplied(rev int64) {
 	if c.cfg.Announce == nil || rev <= 0 {
 		return
 	}
+	go c.sendHeartbeat(rev)
+}
+
+// sendHeartbeat 发一次心跳，并保证"后发的高版本"不会被"先发但迟到的低版本"覆盖。
+//
+// 连续应用多条快照时会并发发出多次回报，HTTP 完成顺序不受控；若不加约束，
+// 控制面最终留下的可能是旧版本，页面显示的配置版本会倒退。这里用一把锁把
+// 上报串起来，并丢弃低于已发出最高版本的回报：宁可少发一次，不发旧数据。
+func (c *Client) sendHeartbeat(rev int64) {
 	c.annMu.Lock()
-	if rev <= c.reported {
-		c.annMu.Unlock()
+	defer c.annMu.Unlock()
+	if rev <= c.sent {
 		return
 	}
-	c.reported = rev
-	c.annMu.Unlock()
-
-	go func() {
-		if err := c.post(announcePrefix+"/heartbeat", c.announceBody(rev)); err != nil {
-			c.log.Debug("回报已应用版本失败", zap.Error(err))
-		}
-	}()
+	c.sent = rev
+	if err := c.post(announcePrefix+"/heartbeat", c.announceBody(rev)); err != nil {
+		c.log.Debug("实例心跳失败", zap.Error(err))
+	}
 }
 
 func (c *Client) post(path string, body any) error {

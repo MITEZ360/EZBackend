@@ -475,7 +475,7 @@ func main() { bootstrap.Main(acme.Name) }
 
 | 闸门 | 检查什么 | 何时 | 违反后果 |
 | --- | --- | --- | --- |
-| 静态 | 业务模块之间不得实体导入 | `make check-arch` | 构建失败 |
+| 静态 | 业务模块之间不得实体导入（白名单为空，零例外） | `make check-arch` | 构建失败 |
 | 装配 | 模块依赖闭包完整、`Need` 的提供方在消费方依赖闭包里 | `make check-dist` / 进程启动 | 闭包不完整直接报错；服务索取不一致阻断启动 |
 | 前端 | 页面 import 的接口 ↔ 模块名 ↔ 产品清单 三方一致 | `make web`、`make verify` | 构建失败 |
 
@@ -603,14 +603,26 @@ func init() {
 Storage、JWT、Authz、事件总线、路由快照、重启入口）与服务查找：
 
 - `c.Authed/Public/Open(fn)` 声明路由，中间件由框架按组挂好；
-- `c.Provide(name, svc)` 供其它模块取用，`modulekit.Need[T](c, name)` 取；
+- `c.Provide(modulekit.TokenX, svc)` 供其它模块取用，`modulekit.Need[T](c, modulekit.TokenX)` 取；
 - `c.Job(handler, fn)` 注册任务实现；
 - `c.OnStart/OnStop` 声明后台循环的生命周期；
 - `c.After(fn)` 在全部模块装配完成后做跨模块注入。
 
-模块之间**不允许互相 import**。需要别的模块的能力时，在自己的包里定义
-一个小接口（如 `user.MembershipFiller`、`system.NoticeNotifier`），对方结构
-匹配即可，框架在装配末尾注入。这样任一模块都能被单独裁掉。
+模块之间**不允许互相 import**。需要别的模块的能力时，契约写在
+`internal/platform/modulekit/contracts.go`：令牌用 `Token` 常量（不写字符串），
+接口只描述消费方用到的方法，传输结构放同一个文件。
+
+```go
+// 1. 契约（contracts.go 里已有 TokenNotify / Notifier / Notice）
+// 2. 提供方：Provide 一个收窄的适配器，不暴露完整 Service
+c.Provide(modulekit.TokenNotify, noticeAdapter{svc})
+// 3. 消费方：硬依赖用 Need，可选能力用 Optional（含 hasModule 语义的降级）
+n, ok := modulekit.Optional[modulekit.Notifier](c, modulekit.TokenNotify)
+// 4. 消费方 DependsOn 必须包含提供方，否则 AuditDeps 阻断启动
+```
+
+可选依赖只放宽"没人提供"，不放宽依赖声明：提供方一旦装进某个产品，消费方
+没写 `DependsOn` 依然会在启动时被拦下。这样任一模块都能被单独裁掉。
 
 ### 新增一个模块
 

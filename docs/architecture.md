@@ -30,13 +30,17 @@ cmd/tenon                进程入口：解析参数 → bootstrap.New → Run
 ```
 
 依赖方向严格单向：`modules → platform → pkg`，`pkg` 不反向依赖任何内部包。
-业务模块之间**不互相 import**（唯一例外是 `auth` 复用 `menu` 的导航树、`job` 依赖 `audit` 的清理接口，
-均以接口或服务注入方式解耦）。
+业务模块之间**不互相 import，零例外**。跨模块能力一律走契约层
+`internal/platform/modulekit/contracts.go`：类型化令牌（`TokenXxx` 常量）+ 消费方接口
+（`MenuProvider`/`Signer`/`ConfigRuntime`/`Notifier`/`Grantor`）+ 传输结构。提供方
+`Provide` 一个收窄的适配器，消费方 `Need`（硬）或 `Optional`（可选）取用，并在自己的
+`DependsOn` 里声明提供方——装配末尾 `AuditDeps` 交叉校验，漏写即拒绝启动。
 
 > **机器把关**：`make check-arch` 已把上述边界固化为自动检查（P1-1 已落地）：
 > ① `internal/platform/**` 与 `pkg/**` 不得 import `internal/modules/**`；
 > ② 方言/驱动字面量判断只允许出现在白名单文件（驱动选择层与备份模块）；
-> ③ `pkg/**` 公开导出签名变更必须先更新快照 `pkg/.api-snapshot.json`（`python3 scripts/check_architecture.py --update`）。
+> ③ `pkg/**` 公开导出签名变更必须先更新快照 `pkg/.api-snapshot.json`（`python3 scripts/check_architecture.py --update`）；
+> ④ 业务模块之间不得实体导入（`MODULE_EDGE_EXEMPT` 当前为空，必须保持为空）。
 > `make verify` 已包含该检查。方案来源见 [工程实践借鉴与改进路线](engineering-practices.md) P1-1。
 
 ### 各层职责

@@ -33,7 +33,7 @@ func init() {
 func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Cache, c.Log)
 	// 开放接口的鉴权中间件由框架按此实例构造。
-	c.Provide("apikey", svc)
+	c.Provide(modulekit.TokenAPIKey, svc)
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {

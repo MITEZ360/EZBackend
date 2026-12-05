@@ -282,7 +282,7 @@ func New(cfgPath string) (*App, error) {
 	// 治理面控制服务先于模块创建：模块在 Setup 里通过 Lookup("govserver")
 	// 取到它，数据变更后调用 Bump 广播新版本。
 	govSrv := govserver.New(db, cfg.Security.InternalToken, lg)
-	mods.Provide("govserver", govSrv)
+	mods.Provide(modulekit.TokenGovServer, govSrv)
 
 	// 依次装配模块。顺序由依赖图决定：被依赖的模块先 Setup 并 Provide 服务。
 	for _, spec := range registry.specs {
@@ -332,7 +332,7 @@ func New(cfgPath string) (*App, error) {
 		zap.Int("后台覆盖", policyRes.Count()))
 	// 覆盖表在模块启动时载入，这里再同步一次：模块 Setup 可能早于引擎装配，
 	// 那时路由还没注册，Fixed 校验拿不到声明。
-	if applier, ok := mods.Lookup("routepolicy").(interface{ Resync() error }); ok {
+	if applier, ok := mods.Lookup(modulekit.TokenRoutePolicy).(interface{ Resync() error }); ok {
 		if err := applier.Resync(); err != nil {
 			lg.Warn("策略覆盖重新载入失败", zap.Error(err))
 		}
@@ -345,7 +345,7 @@ func New(cfgPath string) (*App, error) {
 
 	// 配置中心需要知道实际启用的集合（含依赖补齐），供管理端区分
 	// 「配置值」与「当前运行」。
-	if r, ok := mods.Lookup("configcenter").(interface {
+	if r, ok := mods.Lookup(modulekit.TokenConfigCenter).(interface {
 		SetActiveModules([]string, string)
 	}); ok {
 		r.SetActiveModules(registry.Ordered, registry.Source)

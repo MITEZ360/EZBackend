@@ -6,7 +6,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/membership"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
@@ -36,7 +35,7 @@ func init() {
 // 支付回调必须公开（网关直接 POST），验签在 handler 内部完成；
 // 查询与下单只需登录，订单管理与支付配置走独立权限点。
 func setup(c *modulekit.Context) error {
-	memSvc, err := modulekit.Need[*membership.Service](c, "membership")
+	memSvc, err := modulekit.Need[modulekit.Grantor](c, modulekit.TokenMemberGrant)
 	if err != nil {
 		return err
 	}

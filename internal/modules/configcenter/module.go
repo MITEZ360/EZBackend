@@ -50,7 +50,8 @@ func init() {
 func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Config, c.Log)
 	// 集群的配置下发指令直接调用它的热加载能力。
-	c.Provide("configcenter", svc)
+	c.Provide(modulekit.TokenConfigCenter, svc)
+	c.Provide(modulekit.TokenConfigRuntime, configRuntime{svc})
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {
@@ -59,4 +60,16 @@ func setup(c *modulekit.Context) error {
 		g.POST("/ops/config/reload", routekit.Perm("ops:config:reload"), h.Reload)
 	})
 	return nil
+}
+
+// configRuntime 把 *Service 的 Reload 收窄成契约签名：模块外只关心"生效了几项"，
+// 不该拿到含明细的 Result。嵌入让 Version 等方法自动满足接口，这里只覆盖 Reload。
+type configRuntime struct{ *Service }
+
+func (a configRuntime) Reload(ctx context.Context) (int, error) {
+	res, err := a.Service.Reload(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return len(res.Applied), nil
 }

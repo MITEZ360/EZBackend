@@ -45,9 +45,9 @@ func init() {
 
 func setup(c *modulekit.Context) error {
 	// govserver 由 bootstrap 装配，不是业务模块，取不到时降级为"不广播版本"。
-	govSrv, _ := modulekit.Need[*govserver.Server](c, "govserver")
+	govSrv, _ := modulekit.Need[*govserver.Server](c, modulekit.TokenGovServer)
 	store := NewConfigStore(c.DB, c.Log, govSrv)
-	c.Provide("configstore", store)
+	c.Provide(modulekit.TokenGovConfigStore, store)
 
 	if gov.MasterKey() == "" {
 		// 没有主密钥不影响明文配置，但加密项会在保存时失败；提前说清楚，

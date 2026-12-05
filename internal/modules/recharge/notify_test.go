@@ -64,7 +64,7 @@ func TestNotifyIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(db, &config.Config{}, c, membership.NewService(db, zap.NewNop()), zap.NewNop())
+	svc := NewService(db, &config.Config{}, c, membership.Grantor{Service: membership.NewService(db, zap.NewNop())}, zap.NewNop())
 	svc.newGateway = func(string) (pay.Gateway, error) {
 		return &mockGateway{n: &pay.Notify{
 			OrderNo: order.OrderNo, TradeNo: "TRX-1", Amount: 9900, PaidAt: time.Now(),

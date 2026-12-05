@@ -2,7 +2,6 @@ package auth
 
 import (
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/menu"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
@@ -23,7 +22,7 @@ func init() {
 }
 
 func setup(c *modulekit.Context) error {
-	menuSvc, err := modulekit.Need[*menu.Service](c, "menu")
+	menuSvc, err := modulekit.Need[modulekit.MenuProvider](c, modulekit.TokenMenu)
 	if err != nil {
 		return err
 	}
@@ -33,7 +32,7 @@ func setup(c *modulekit.Context) error {
 	c.Sessions = h
 	// 自助注册/短信登录（cnauth）要在凭据校验后签发同一套会话与登录日志，
 	// 供给服务实例而不是复制一份令牌逻辑。
-	c.Provide("auth", svc)
+	c.Provide(modulekit.TokenAuth, svc)
 
 	c.Public(func(g *routekit.Router) {
 		g.GET("/auth/captcha", routekit.Anon("登录前需要图形验证码"), h.Captcha)

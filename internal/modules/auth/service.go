@@ -14,9 +14,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/menu"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/authz"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
@@ -35,25 +35,26 @@ type Service struct {
 	cfg     *config.Config
 	log     *zap.Logger
 	authz   *authz.Loader
-	menuSvc *menu.Service
+	menuSvc modulekit.MenuProvider
 	oauth   *oauthFlow
 }
 
 // NewService 创建认证服务。
 func NewService(db *gorm.DB, c cache.Cache, jwtMgr *authn.Manager, captcha *authn.Captcha,
-	cfg *config.Config, log *zap.Logger, al *authz.Loader, ms *menu.Service) *Service {
+	cfg *config.Config, log *zap.Logger, al *authz.Loader, ms modulekit.MenuProvider) *Service {
 	s := &Service{db: db, cache: c, jwt: jwtMgr, captcha: captcha, cfg: cfg, log: log, authz: al, menuSvc: ms}
 	s.oauth = newOAuthFlow(s)
 	return s
 }
 
-// ClientMeta 客户端环境信息。
-type ClientMeta struct {
-	IP      string
-	UA      string
-	Browser string
-	OS      string
-}
+// 客户端环境、登录用户视图与令牌对是跨模块契约，实体定义在 platform/authn。
+// 这里保留别名：模块内与接口文档继续写 auth.ClientMeta，但不产生第二套类型，
+// 第三方登录模块引用 authn 即可，无需 import 本包。
+type (
+	ClientMeta = authn.ClientMeta
+	UserInfo   = authn.UserInfo
+	TokenPair  = authn.TokenPair
+)
 
 // LoginInput 登录入参。
 type LoginInput struct {
@@ -72,38 +73,6 @@ const (
 	CodeTOTPInvalid     = 40105 // 动态码错误
 	CodeRecoveryInvalid = 40106 // 恢复码错误或已使用
 )
-
-// UserInfo 登录用户信息。
-type UserInfo struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	Nickname    string `json:"nickname"`
-	RealName    string `json:"realName,omitempty"`
-	Avatar      string `json:"avatar,omitempty"`
-	Email       string `json:"email,omitempty"`
-	Phone       string `json:"phone,omitempty"`
-	DeptID      string `json:"deptId,omitempty"`
-	DeptName    string `json:"deptName,omitempty"`
-	IsSuper     bool   `json:"isSuper"`
-	Locale      string `json:"locale,omitempty"`
-	Timezone    string `json:"timezone,omitempty"`
-	TOTPEnabled bool   `json:"totpEnabled"`
-	// RecoveryCodesLeft 剩余可用恢复码数量，仅在个人中心返回
-	RecoveryCodesLeft int      `json:"recoveryCodesLeft,omitempty"`
-	Roles             []string `json:"roles"`
-	Perms             []string `json:"perms"`
-	LastLoginAt       string   `json:"lastLoginAt,omitempty"`
-	// SessionID 当前请求所属会话，前端据此标记"当前会话"
-	SessionID string `json:"sessionId,omitempty"`
-}
-
-// TokenPair 令牌对。
-type TokenPair struct {
-	AccessToken  string `json:"accessToken"`
-	RefreshToken string `json:"refreshToken"`
-	TokenType    string `json:"tokenType"`
-	ExpiresIn    int64  `json:"expiresIn"`
-}
 
 // Profile 个人中心数据。
 type Profile struct {

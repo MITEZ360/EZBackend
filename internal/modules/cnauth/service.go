@@ -1,5 +1,5 @@
 // Package cnauth 提供中国大陆环境特有的认证入口：手机号注册与短信验证码登录。
-// 会话签发复用 auth.Service.SignIn，避免令牌与登录日志逻辑分叉。
+// 会话签发复用认证模块的 SignIn（经 modulekit.Signer 契约），避免令牌与登录日志逻辑分叉。
 package cnauth
 
 import (
@@ -15,9 +15,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/auth"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/authz"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
@@ -35,14 +35,14 @@ var (
 type Service struct {
 	db      *gorm.DB
 	cfg     *config.Config
-	authSvc *auth.Service
+	authSvc modulekit.Signer
 	authz   *authz.Loader
 	sender  sms.Sender
 	log     *zap.Logger
 }
 
 // NewService 构造服务。sender 可为 nil（未配置短信网关）。
-func NewService(db *gorm.DB, cfg *config.Config, authSvc *auth.Service, authzLoader *authz.Loader, sender sms.Sender, log *zap.Logger) *Service {
+func NewService(db *gorm.DB, cfg *config.Config, authSvc modulekit.Signer, authzLoader *authz.Loader, sender sms.Sender, log *zap.Logger) *Service {
 	return &Service{db: db, cfg: cfg, authSvc: authSvc, authz: authzLoader, sender: sender, log: log}
 }
 
@@ -142,7 +142,7 @@ func (s *Service) SendCode(ctx context.Context, in *SMSCodeInput, ip string) err
 }
 
 // Register 创建用户并直接返回登录态。
-func (s *Service) Register(ctx context.Context, in *RegisterInput, meta auth.ClientMeta) (*auth.TokenPair, *auth.UserInfo, error) {
+func (s *Service) Register(ctx context.Context, in *RegisterInput, meta authn.ClientMeta) (*authn.TokenPair, *authn.UserInfo, error) {
 	if !s.cfg.CN.RegisterEnabled {
 		return nil, nil, errs.Forbidden(i18n.Tf(ctx, "注册未开放"))
 	}
@@ -182,7 +182,7 @@ func (s *Service) Register(ctx context.Context, in *RegisterInput, meta auth.Cli
 }
 
 // LoginByPhone 短信验证码登录；手机号未注册且开放注册时自动创建账号。
-func (s *Service) LoginByPhone(ctx context.Context, in *PhoneLoginInput, meta auth.ClientMeta) (*auth.TokenPair, *auth.UserInfo, error) {
+func (s *Service) LoginByPhone(ctx context.Context, in *PhoneLoginInput, meta authn.ClientMeta) (*authn.TokenPair, *authn.UserInfo, error) {
 	if !s.cfg.CN.SMSLoginEnabled {
 		return nil, nil, errs.Forbidden(i18n.Tf(ctx, "短信登录未开放"))
 	}

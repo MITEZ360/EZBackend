@@ -10,9 +10,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/membership"
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
 	"github.com/MITEZ360/tenon/internal/platform/pay"
 	"github.com/MITEZ360/tenon/pkg/errs"
@@ -27,13 +27,13 @@ type Service struct {
 	payCfg     *PaymentConfigStore
 	cache      cache.Cache
 	log        *zap.Logger
-	membership *membership.Service
+	membership modulekit.Grantor
 	// newGateway 可替换，便于单测注入 mock 网关；生产走 pay.New。
 	newGateway func(payType string) (pay.Gateway, error)
 }
 
 // NewService 构造服务。
-func NewService(db *gorm.DB, cfg *config.Config, c cache.Cache, memSvc *membership.Service, log *zap.Logger) *Service {
+func NewService(db *gorm.DB, cfg *config.Config, c cache.Cache, memSvc modulekit.Grantor, log *zap.Logger) *Service {
 	payCfg := newPaymentConfigStore(db, cfg)
 	return &Service{
 		db: db, cfg: cfg, payCfg: payCfg, cache: c, log: log, membership: memSvc,
@@ -230,7 +230,7 @@ func (s *Service) Notify(ctx context.Context, payType string, body []byte, form 
 		if res.RowsAffected == 0 {
 			return nil // 并发下已被另一请求落地
 		}
-		_, e := s.membership.GrantTx(ctx, tx, order.UserID, &membership.GrantInput{
+		_, e := s.membership.GrantTx(ctx, tx, order.UserID, modulekit.GrantInput{
 			LevelID: order.LevelID, Days: order.Days,
 		})
 		return e

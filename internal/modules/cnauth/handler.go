@@ -4,7 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/MITEZ360/tenon/internal/middleware"
-	"github.com/MITEZ360/tenon/internal/modules/auth"
+	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/httpx"
 	"github.com/MITEZ360/tenon/pkg/response"
 	"github.com/MITEZ360/tenon/pkg/utils"
@@ -21,10 +21,10 @@ func NewHandler(svc *Service, trustProxy bool) *Handler {
 	return &Handler{svc: svc, trustProxy: trustProxy}
 }
 
-func (h *Handler) meta(c *gin.Context) auth.ClientMeta {
+func (h *Handler) meta(c *gin.Context) authn.ClientMeta {
 	ua := c.Request.UserAgent()
 	browser, os := utils.ParseUA(ua)
-	return auth.ClientMeta{IP: utils.ClientIP(c, h.trustProxy), UA: ua, Browser: browser, OS: os}
+	return authn.ClientMeta{IP: utils.ClientIP(c, h.trustProxy), UA: ua, Browser: browser, OS: os}
 }
 
 func (h *Handler) setRefreshCookie(c *gin.Context, token string) {

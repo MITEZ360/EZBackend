@@ -62,11 +62,9 @@ MODULES_PKG_PREFIX = "github.com/MITEZ360/tenon/internal/modules/"
 # 它是一条白名单，不是豁免开关：只能删条目，不能新增。删掉一条就永久少一处
 # 漂移点；新增一条意味着模块边界又漏了。真正要新增，先想清楚代价再改这里。
 MODULE_EDGE_EXEMPT: dict[tuple[str, str], str] = {
-    ("auth", "menu"): "取当前用户菜单树；应改为 modulekit 的菜单服务接口",
-    ("cluster", "configcenter"): "读运行配置版本、触发重载；应改为 modulekit 的配置运行时接口",
-    ("cnauth", "auth"): "复用 SignIn 与令牌类型；令牌与用户视图类型应先下沉到 platform/authn",
-    ("flow", "message"): "发送站内信通知；应改为 modulekit 的通知接口（可选依赖）",
-    ("recharge", "membership"): "订单成功后发放会员权益；应改为 modulekit 的会员发放接口",
+    # 当前为空：全部跨模块调用已改走 modulekit 契约（contracts.go 的令牌 + 接口）。
+    # 这里必须保持为空。真需要临时放行时，条目要写清原因与消除路径，并当次
+    # 提交里就有对应的消除计划；白名单只减不增。
 }
 
 

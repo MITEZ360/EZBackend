@@ -7,7 +7,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/message"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
@@ -68,13 +67,15 @@ func setup(c *modulekit.Context) error {
 			zap.String("assignee", assigneeID),
 			zap.String("node", nodeName))
 		// 超时提醒走站内信：未启用 message 模块时只留日志。
-		if m, ok := c.Lookup("message").(*message.Service); ok {
-			_, _ = m.Send(ctx, &message.SendInput{
+		// 走 Notifier 契约而不是 message.Service：通知能力可选，模块边界不破。
+		if n, ok := modulekit.Optional[modulekit.Notifier](c, modulekit.TokenNotify); ok {
+			_ = n.Notify(ctx, modulekit.Notice{
 				Title:   "审批超时提醒",
 				Content: fmt.Sprintf("节点「%s」的审批已超时（实例 %s），请及时处理。", nodeName, instanceID),
-				Type:    "warning", Audience: "user", UserIDs: []string{assigneeID},
-				Link: "/workflow/tasks",
-			}, "system", "系统")
+				Type:    "warning",
+				Link:    "/workflow/tasks",
+				UserIDs: []string{assigneeID},
+			})
 		}
 	}
 

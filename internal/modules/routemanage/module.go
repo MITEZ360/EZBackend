@@ -70,7 +70,7 @@ func setup(c *modulekit.Context) error {
 	if err := pol.Resync(); err != nil {
 		return err
 	}
-	c.Provide("routepolicy", pol)
+	c.Provide(modulekit.TokenRoutePolicy, pol)
 	// 多实例收敛：15 秒重载一次覆盖表，代价是一次几百行的全表读。
 	go pol.Watch(context.Background(), 15*time.Second)
 

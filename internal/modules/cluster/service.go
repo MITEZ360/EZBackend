@@ -19,8 +19,8 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/configcenter"
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/pkg/errs"
 )
 
@@ -46,7 +46,7 @@ type Service struct {
 	db     *gorm.DB
 	cfg    *config.Config
 	log    *zap.Logger
-	cfgSvc *configcenter.Service
+	cfgSvc modulekit.ConfigRuntime
 	// restart 触发本进程原地重启；单测中可为空。
 	restart func()
 
@@ -64,7 +64,7 @@ type Service struct {
 }
 
 // NewService 创建集群服务。
-func NewService(db *gorm.DB, cfg *config.Config, log *zap.Logger, cfgSvc *configcenter.Service, restart func()) *Service {
+func NewService(db *gorm.DB, cfg *config.Config, log *zap.Logger, cfgSvc modulekit.ConfigRuntime, restart func()) *Service {
 	host, err := os.Hostname()
 	if err != nil || host == "" {
 		host = "tenon"
@@ -368,11 +368,11 @@ func (s *Service) execute(ctx context.Context, cmd model.ClusterCommand) (string
 	case ActionRestart:
 		return "节点已接受重启指令", nil
 	case ActionReload:
-		res, err := s.cfgSvc.Reload(ctx)
+		applied, err := s.cfgSvc.Reload(ctx)
 		if err != nil {
 			return "配置加载失败", err
 		}
-		return fmt.Sprintf("已重新加载配置，热生效 %d 项", len(res.Applied)), nil
+		return fmt.Sprintf("已重新加载配置，热生效 %d 项", applied), nil
 	default:
 		return "", fmt.Errorf("未知指令: %s", cmd.Action)
 	}

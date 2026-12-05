@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/internal/modules/configcenter"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 )
@@ -34,7 +33,7 @@ func init() {
 }
 
 func setup(c *modulekit.Context) error {
-	cfgSvc, err := modulekit.Need[*configcenter.Service](c, "configcenter")
+	cfgSvc, err := modulekit.Need[modulekit.ConfigRuntime](c, modulekit.TokenConfigRuntime)
 	if err != nil {
 		return err
 	}

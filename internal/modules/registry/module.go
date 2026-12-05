@@ -30,12 +30,12 @@ func init() {
 }
 
 func setup(c *modulekit.Context) error {
-	govSrv, _ := modulekit.Need[*govserver.Server](c, "govserver")
+	govSrv, _ := modulekit.Need[*govserver.Server](c, modulekit.TokenGovServer)
 	svc := NewService(c.DB, c.Log, c.Config, govSrv)
 	h := NewHandler(svc, c.Config.Security.InternalToken)
 
 	// 供 route / configcenter 复用：路由校验要确认目标服务存在。
-	c.Provide("registry", svc)
+	c.Provide(modulekit.TokenRegistry, svc)
 
 	c.Authed(func(g *routekit.Router) {
 		g.GET("/gov/services", routekit.Perm("registry:service:list"), h.Services)
