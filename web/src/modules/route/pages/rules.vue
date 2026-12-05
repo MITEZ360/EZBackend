@@ -3,15 +3,14 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Upload } from '@element-plus/icons-vue'
+import { registryApi, type GovServiceView } from '@/api/registry'
 import {
-  registryApi,
-  routeApi,
+  govRouteApi,
   type GovCompiledRoute,
   type GovRoutePayload,
   type GovRouteView,
   type GovSplit,
-  type GovServiceView,
-} from '@/api/gov'
+} from '@/api/route'
 import { fmtTime } from '@/utils/format'
 
 const { t } = useI18n()
@@ -89,9 +88,9 @@ async function load() {
   loading.value = true
   try {
     const [list, svc, rel] = await Promise.all([
-      routeApi.list(),
+      govRouteApi.list(),
       registryApi.services(),
-      routeApi.releases(),
+      govRouteApi.releases(),
     ])
     rules.value = list
     services.value = svc
@@ -203,10 +202,10 @@ async function submitForm() {
   submitting.value = true
   try {
     if (isEdit.value) {
-      await routeApi.update(editingId.value, payloadOf())
+      await govRouteApi.update(editingId.value, payloadOf())
       ElMessage.success(t('已保存，需重新发布才会生效'))
     } else {
-      await routeApi.create(payloadOf())
+      await govRouteApi.create(payloadOf())
       ElMessage.success(t('规则已创建，需发布后生效'))
     }
     formVisible.value = false
@@ -226,7 +225,7 @@ async function removeRule(row: GovRouteView) {
   } catch {
     return
   }
-  await routeApi.remove(row.id)
+  await govRouteApi.remove(row.id)
   ElMessage.success(t('已删除，记得重新发布'))
   await load()
 }
@@ -261,7 +260,7 @@ async function doCompile() {
   }
   compiling.value = true
   try {
-    const out = await routeApi.compile(payload)
+    const out = await govRouteApi.compile(payload)
     compiled.value = out.routes ?? []
     compileVisible.value = true
   } catch {
@@ -287,7 +286,7 @@ function openPublish() {
 async function doPublish() {
   publishing.value = true
   try {
-    const rel = await routeApi.publish({
+    const rel = await govRouteApi.publish({
       targets: publishForm.targets,
       note: publishForm.note,
     })

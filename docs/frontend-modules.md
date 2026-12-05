@@ -51,11 +51,41 @@ export default defineWebModule({
 | 字段 | 必填 | 用途 |
 | --- | --- | --- |
 | `name` | 是 | 与后端模块名一致，裁剪依据 |
+| `backendDeps` | 否 | 页面会调用**其它**模块的接口，缺了就不完整。构建期强校验 |
+| `optionalBackendDeps` | 否 | 同上，但缺了能降级。页面必须用 `hasModule()` 守卫 |
 | `routes` | 否 | 挂在 `BasicLayout` 下的页面，`path` 不带前导斜杠 |
 | `publicRoutes` | 否 | 布局之外的页面（免登录），`path` 带前导斜杠，`meta.public = true` |
 | `i18n` | 否 | 该模块的英文词条，中文包以原文为 key，不必登记中文侧 |
 
 `meta.title` 必须是**中文原文**：它同时是页面标题的翻译 key，英文由 `i18n` 提供。
+
+### backendDeps 与 optionalBackendDeps 的区别
+
+模块能被裁掉，页面却能调用任意后端接口——这是"页面在、接口 404"的唯一来源。
+
+- **`backendDeps`**：页面缺了它就有功能不可用（选不了部门、打不开角色树）。
+  装配时若清单里没有这个模块，`make web` 直接失败。
+- **`optionalBackendDeps`**：页面只是"有则增强"。必须配 `hasModule('xxx')`
+  守卫，缺失时隐藏入口或不发请求。
+
+两者都不写，而页面又 import 了别的模块接口，校验同样失败——宁可逼着做一次
+判断，也不要让残缺的组合悄悄出厂。
+
+```ts
+// 硬依赖：消息发送要选接收人与角色
+export default defineWebModule({
+  name: 'message',
+  backendDeps: ['role', 'user'],
+  // ...
+})
+
+// 软依赖：配置中心能给集群下发重启，没有集群模块就只提示不询问
+export default defineWebModule({
+  name: 'configcenter',
+  optionalBackendDeps: ['cluster'],
+  // ...
+})
+```
 
 ## 3. 装配与裁剪
 
@@ -132,8 +162,12 @@ rm -rf internal/modules/<name> web/src/modules/<name>
 即使 Base 版不含 membership 模块，这个文件仍会打进产物。
 
 处理原则：接口封装本身不含页面与业务逻辑，体积可忽略，调用点由
-`IS_BASE` 关闭。若某天需要彻底消除，得先把这些横切引用改成
-按模块提供的可选能力，成本远高于收益。
+`hasModule('membership')` 关闭——按模块在不在判断，而不是按"是不是 Base"判断，
+后者在 Gov、Content 这类同样是精简版的发行版上会判错。
+
+`hasModule()` 的依据是构建注入的 `VITE_MODULES`，与后端装配同一份清单。
+若某天需要彻底消除共享接口文件，得先把这些横切引用改成按模块提供的可选能力，
+成本远高于收益。
 
 **模块间 i18n 冲突**。同一句中文只能对应一个英文翻译。若两个模块都要用
 「共 {n} 条」，写在全局；若某个模块对同一句话有不同译法，那是文案问题，
@@ -159,10 +193,21 @@ swagger 与真实路由就重新对齐，不需要手写注解。同名方法命
 ## 9. 改完必须跑的校验
 
 ```bash
-cd web && pnpm typecheck      # 路由与模块契约的类型错误
-make build                    # 全量：前端 + 二进制
-make dist MODULES="<清单>"   # 裁剪：确认未选模块的页面 chunk 不存在
+cd web && pnpm typecheck           # 路由与模块契约的类型错误
+make check-web-deps                # 跨模块接口依赖：声明 ↔ 实际 import ↔ 装配清单
+make build                         # 全量：前端 + 二进制
+make dist MODULES="<清单>"         # 裁剪：确认未选模块的页面 chunk 不存在
 ```
+
+`make check-web-deps` 跑的是 `web/scripts/check-module-deps.mjs`，三道检查：
+
+1. 页面 import 的接口对象必须能在 `API_MODULES` 里查到归属模块（新增接口要登记，
+   漏登记即失败，防止悄悄绕过）；
+2. 模块 `index.ts` 声明的 `backendDeps` 必须与页面实际用到的完全一致——少了是
+   漏声明，多了是过期声明，两者都报错；
+3. 设置了 `MODULES` 环境变量时，清单里每个模块的硬依赖必须也在清单内。
+
+`make web` 会把这三道检查串在 `vite build` 之前，`make verify` 也包含它。
 
 裁剪是否真的生效，看产物而不是看页面：
 

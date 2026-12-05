@@ -3,7 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { routeApi, type GovReleaseView } from '@/api/gov'
+import { type GovReleaseView } from '@/api/govconfig'
+import { govRouteApi } from '@/api/route'
 import { fmtTime } from '@/utils/format'
 
 const { t } = useI18n()
@@ -18,7 +19,7 @@ const canary = computed(() => current.value?.stage === 'canary')
 async function load() {
   loading.value = true
   try {
-    releases.value = await routeApi.releases()
+    releases.value = await govRouteApi.releases()
   } finally {
     loading.value = false
   }
@@ -55,7 +56,7 @@ async function promote(row: GovReleaseView) {
   }
   acting.value = row.id
   try {
-    await routeApi.promote(row.id)
+    await govRouteApi.promote(row.id)
     ElMessage.success(t('已转为全量'))
     await load()
   } finally {
@@ -77,7 +78,7 @@ async function rollback(row: GovReleaseView) {
   }
   acting.value = row.id
   try {
-    const rel = await routeApi.rollback(row.id)
+    const rel = await govRouteApi.rollback(row.id)
     ElMessage.success(t('已生成 r{rev} 并生效', { rev: rel.revision }))
     await load()
   } finally {

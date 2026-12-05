@@ -19,21 +19,24 @@ PNPM       ?= pnpm
 
 # Base 发行版：只含后台管理的基础能力——人员、权限、菜单、字典、参数、消息、运维。
 # 不含资讯中心、会员、充值、自助注册、开放密钥、集群协同，这些模块连代码都不进二进制。
+# 也不含服务治理（registry / route / govconfig）：那三件套是 Gov 的差异项。
+# configcenter 保留——它是本进程的运行参数（/ops/config），属于运维控制台。
 BASE_NAME    := Base
 BASE_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin routemanage configcenter
 
-# 治理面发行版：Base 的后台管理能力 + 服务治理三个模块（注册发现 / 动态路由 / 配置中心）。
+# 治理面发行版：Base 的后台管理能力 + 服务治理三件套（注册发现 / 动态路由 / 配置中心）。
 # 它是可独立运营的一台服务：Web 控制台、登录鉴权、审计、任务、备份全都在，
 # 但没有任何业务模块（资讯、会员、充值、工作流）。routemanage 不装——
 # 那是静态路由清单，与动态路由的 route 模块重复且语义更弱。
+# govconfig 是治理面的配置中心，与 configcenter（本进程运行参数）是两个模块。
 GOV_NAME    := Gov
-GOV_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin configcenter registry route
+GOV_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin configcenter registry route govconfig
 
 # 内容资讯发行版：Base 的后台管理能力 + 资讯中心 + 开放密钥。
 # 定位是"上游只管推、下游只管查"的内容中台：写入口是开放接口的批量推送
 # （幂等、去重、可订正），读出口是游标分页的查询（只返回已上架内容）。
 # apikey 必须装——推送与查询都靠它发 scope，没有密钥这套接口根本不会挂载；
-# routemanage 装上，运维仍需要看静态路由清单。
+# routemanage 装上，运维仍需要看静态路由清单。不含服务治理三件套。
 CONTENT_NAME    := Content
 CONTENT_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin routemanage configcenter apikey news
 
@@ -131,7 +134,13 @@ web: ## 构建前端产物到 web/dist（MODULES 非空时按后端装配结果�
 	@command -v $(PNPM) >/dev/null 2>&1 || { echo "缺少 pnpm：npm i -g pnpm"; exit 1; }
 	cd $(WEB_DIR) && $(PNPM) install --frozen-lockfile
 	@test -n "$(FRONT_MODULES)" && echo "前端按模块裁剪：$(FRONT_MODULES)" || echo "前端按全量构建"
+	@# 页面调用的接口，其模块必须在装配清单里。装配清单为空表示全量构建，只校验声明本身。
+	cd $(WEB_DIR) && MODULES="$(FRONT_MODULES)" node scripts/check-module-deps.mjs
 	cd $(WEB_DIR) && VITE_EDITION="$(VITE_EDITION)" VITE_MODULES="$(FRONT_MODULES)" $(PNPM) build
+
+.PHONY: check-web-deps
+check-web-deps: ## 校验前端模块的跨模块接口依赖与实际 import 一致
+	cd $(WEB_DIR) && node scripts/check-module-deps.mjs
 
 .PHONY: web-dev
 web-dev: ## 启动前端开发服务器（另开终端 make run）
@@ -256,10 +265,10 @@ compose-logs: ## 查看编排日志
 	docker compose -f deploy/docker-compose.yml logs -f tenon
 
 .PHONY: verify
-verify: vet check-arch test-unit ## 快速校验：静态检查 + 架构约束 + 单元测试
+verify: vet check-arch check-web-deps test-unit ## 快速校验：静态检查 + 架构约束 + 前端依赖 + 单元测试
 
 .PHONY: verify-full
-verify-full: vet check-arch test ## 完整校验：静态检查 + 架构约束 + 全量测试（含 race + 集成）
+verify-full: vet check-arch check-web-deps test ## 完整校验：静态检查 + 架构约束 + 前端依赖 + 全量测试（含 race + 集成）
 
 .PHONY: clean
 clean: ## 清理构建产物

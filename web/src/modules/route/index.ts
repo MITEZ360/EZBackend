@@ -2,6 +2,7 @@ import { defineWebModule } from '../types'
 
 export default defineWebModule({
   name: 'route',
+  backendDeps: ['registry'],
   routes: [
     {
       path: 'gov/routes',

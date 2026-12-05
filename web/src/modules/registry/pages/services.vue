@@ -9,7 +9,7 @@ import {
   type GovServicePayload,
   type GovServiceView,
   type GovVersionStat,
-} from '@/api/gov'
+} from '@/api/registry'
 import { fmtTime, fromNow } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 

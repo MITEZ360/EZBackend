@@ -2,6 +2,7 @@ import { defineWebModule } from '../types'
 
 export default defineWebModule({
   name: 'recharge',
+  backendDeps: ['cnauth', 'membership'],
   routes: [
     {
       path: 'recharge',

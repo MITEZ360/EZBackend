@@ -452,8 +452,8 @@ make dist-default                                 # 删掉定制清单，回到�
 前端也以 `VITE_EDITION=base` 构建，可选模块页面不生成 chunk。
 
 `make dist-gov` 是另一个预置组合（`GOV_MODULES` / `GOV_NAME`），产物
-`bin/tenon-gov`，发行版名 `Gov`：Base 的后台能力 + `registry` `route` `configcenter`，
-去掉 `routemanage`，共 19 个模块。它是一台可独立部署的治理控制台，配套配置
+`bin/tenon-gov`，发行版名 `Gov`：Base 的后台能力 + `registry` `route` `govconfig`（配置中心），
+去掉 `routemanage`，共 21 个模块。它是一台可独立部署的治理控制台，配套配置
 `configs/config.gov.yaml`（端口 9020、库 `data/tenon-gov.db`、`gov.self_service: tenon-gov`），
 详见 [governance.md](governance.md) §12.1。
 

@@ -2,6 +2,7 @@ import { defineWebModule } from '../types'
 
 export default defineWebModule({
   name: 'role',
+  backendDeps: ['menu'],
   routes: [
     {
       path: 'system/role',

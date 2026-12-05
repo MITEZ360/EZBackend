@@ -2,6 +2,7 @@ import { defineWebModule } from '../types'
 
 export default defineWebModule({
   name: 'message',
+  backendDeps: ['role', 'user'],
   routes: [
     {
       path: 'system/message',

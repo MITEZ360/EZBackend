@@ -8,8 +8,12 @@ import { membershipApi, type GrantMembershipPayload } from '@/api/membership'
 import { deptApi, roleApi } from '@/api/system'
 import type { DeptNode, MembershipLevel, RoleBrief, UserRow } from '@/api/types'
 import { fmtDate, fmtTime, fromNow, saveBlob } from '@/utils/format'
-import { IS_BASE } from '@/utils/edition'
+import { hasModule } from '@/utils/modules'
 import { useAuthStore } from '@/stores/auth'
+
+// 会员是可选能力（模块 membership）。按模块在不在判断，而不是按"是不是精简版"
+// 判断：同一份清单既决定后端装不装，也决定前端显示不显示，不会出现两种口径。
+const hasMembership = hasModule('membership')
 
 const auth = useAuthStore()
 const { t } = useI18n()
@@ -482,10 +486,10 @@ onMounted(async () => {
     load(),
     deptApi.options().then((d) => (deptTree.value = d ?? [])).catch(() => undefined),
     roleApi.options().then((r) => (roles.value = r ?? [])).catch(() => undefined),
-    // Base 发行版不含会员模块，不必发这个必然 404 的请求
-    IS_BASE
-      ? Promise.resolve()
-      : membershipApi.catalog().then((l) => (memberLevels.value = l ?? [])).catch(() => undefined),
+    // 会员是可选模块，发行版里没有就不发这个必然 404 的请求
+    hasMembership
+      ? membershipApi.catalog().then((l) => (memberLevels.value = l ?? [])).catch(() => undefined)
+      : Promise.resolve(),
   ])
 })
 </script>
@@ -557,7 +561,7 @@ onMounted(async () => {
             <el-option :label="$t('停用')" :value="0" />
           </el-select>
           <el-select
-            v-if="!IS_BASE"
+            v-if="hasMembership"
             v-model="query.membershipState"
             :placeholder="$t('会员状态')"
             clearable
@@ -626,7 +630,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
 
-        <el-table-column v-if="!IS_BASE" :label="$t('会员')" width="136">
+        <el-table-column v-if="hasMembership" :label="$t('会员')" width="136">
           <template #default="{ row }">
             <div
               v-if="row.membership"
@@ -693,7 +697,7 @@ onMounted(async () => {
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item
-                    v-if="!IS_BASE"
+                    v-if="hasMembership"
                     command="member"
                     :disabled="!auth.can('system:user:grant-membership')"
                   >
@@ -866,7 +870,7 @@ onMounted(async () => {
 
     <!-- 设置会员：Base 发行版不含会员模块，整个对话框不挂载 -->
     <el-dialog
-      v-if="!IS_BASE"
+      v-if="hasMembership"
       v-model="memberVisible"
       :title="$t('设置会员')"
       width="540px"

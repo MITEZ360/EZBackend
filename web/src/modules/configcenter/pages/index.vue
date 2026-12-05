@@ -5,10 +5,15 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Refresh, RefreshLeft } from '@element-plus/icons-vue'
 import { clusterApi, configApi } from '@/api/ops'
 import type { ConfigApplyResult, ConfigDeploy, ConfigGroup, ConfigItem } from '@/api/types'
+import { hasModule } from '@/utils/modules'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+
+// 集群下发是可选能力：Base / Content 不含 cluster 模块，此时只能改本实例，
+// 保存后的"重启全部节点"入口不出现。
+const canDispatch = hasModule('cluster')
 
 const groups = ref<ConfigGroup[]>([])
 const deploy = ref<ConfigDeploy | null>(null)
@@ -157,6 +162,11 @@ async function save() {
 }
 
 async function promptRestart(keys: string[]) {
+  // 没有集群模块就只提示、不询问：问了也只能重启本实例，反而误导。
+  if (!canDispatch) {
+    ElMessage.warning(t('配置已保存，重启服务后生效'))
+    return
+  }
   const label = keys
     .map((k) => groups.value.flatMap((g) => g.items).find((i) => i.key === k)?.name ?? k)
     .join('、')

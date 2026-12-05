@@ -46,9 +46,12 @@ import (
 	// 集群协同，依赖配置中心。
 	_ "github.com/MITEZ360/tenon/internal/modules/cluster"
 
-	// 服务治理：服务目录、实例健康与动态路由。路由依赖 registry。
+	// 服务治理：服务目录、实例健康、动态路由与配置中心。
+	// 配置中心在 govconfig（不是 configcenter）——后者只管本进程的运行参数，
+	// 前者管给业务读取、按服务下发的配置，两者属于不同的发行版开关。
 	_ "github.com/MITEZ360/tenon/internal/modules/registry"
 	_ "github.com/MITEZ360/tenon/internal/modules/route"
+	_ "github.com/MITEZ360/tenon/internal/modules/govconfig"
 
 	// 通用业务能力：与具体行业无关，默认保留。
 	_ "github.com/MITEZ360/tenon/internal/modules/apikey"

@@ -4,14 +4,13 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import {
-  configApi,
-  registryApi,
+  govconfigApi,
   type GovConfigItem,
   type GovConfigItemInput,
   type GovNamespace,
   type GovReleaseView,
-  type GovServiceView,
-} from '@/api/gov'
+} from '@/api/govconfig'
+import { registryApi, type GovServiceView } from '@/api/registry'
 import { fmtTime } from '@/utils/format'
 
 const { t } = useI18n()
@@ -29,7 +28,7 @@ const scopedCount = computed(() => items.value.filter((i) => i.scope !== 'global
 async function loadNamespaces() {
   loading.value = true
   try {
-    namespaces.value = await configApi.namespaces()
+    namespaces.value = await govconfigApi.namespaces()
     if (!selected.value || !namespaces.value.some((n) => n.namespace === selected.value)) {
       selected.value = namespaces.value[0]?.namespace ?? ''
     }
@@ -46,7 +45,7 @@ async function loadItems() {
   }
   itemLoading.value = true
   try {
-    items.value = await configApi.items(selected.value)
+    items.value = await govconfigApi.items(selected.value)
     await loadReleases()
   } finally {
     itemLoading.value = false
@@ -84,7 +83,7 @@ async function submitNamespace() {
   }
   nsSubmitting.value = true
   try {
-    await configApi.createNamespace({ ...nsForm })
+    await govconfigApi.createNamespace({ ...nsForm })
     ElMessage.success(t('已创建'))
     nsVisible.value = false
     await loadNamespaces()
@@ -107,7 +106,7 @@ async function removeNamespace(ns: GovNamespace) {
   } catch {
     return
   }
-  await configApi.removeNamespace(ns.id)
+  await govconfigApi.removeNamespace(ns.id)
   ElMessage.success(t('已删除'))
   if (selected.value === ns.namespace) selected.value = ''
   await loadNamespaces()
@@ -168,7 +167,7 @@ async function submitItem() {
   }
   itemSubmitting.value = true
   try {
-    await configApi.saveItems(selected.value, [{ ...itemForm }])
+    await govconfigApi.saveItems(selected.value, [{ ...itemForm }])
     ElMessage.success(t('已保存，需发布后才会下发'))
     itemVisible.value = false
     await loadItems()
@@ -187,7 +186,7 @@ async function removeItem(row: GovConfigItem) {
   } catch {
     return
   }
-  await configApi.removeItem(row.id)
+  await govconfigApi.removeItem(row.id)
   ElMessage.success(t('已删除，记得重新发布'))
   await loadItems()
 }
@@ -206,7 +205,7 @@ async function loadReleases() {
     return
   }
   try {
-    releases.value = await configApi.releases(selected.value)
+    releases.value = await govconfigApi.releases(selected.value)
   } catch {
     releases.value = []
   }
@@ -220,7 +219,7 @@ function openPublish() {
 async function doPublish() {
   publishing.value = true
   try {
-    const rel = await configApi.publish({ namespace: selected.value, note: publishNote.value })
+    const rel = await govconfigApi.publish({ namespace: selected.value, note: publishNote.value })
     ElMessage.success(t('已发布 r{rev}', { rev: rel.revision }))
     publishVisible.value = false
     await loadReleases()
@@ -239,7 +238,7 @@ async function rollback(row: GovReleaseView) {
   } catch {
     return
   }
-  const rel = await configApi.rollback(row.id)
+  const rel = await govconfigApi.rollback(row.id)
   ElMessage.success(t('已生成 r{rev} 并生效', { rev: rel.revision }))
   await loadItems()
 }

@@ -4,6 +4,7 @@ import { defineWebModule } from '../types'
 // 与 cluster 同进同出，没有集群就没有可下发的对象。
 export default defineWebModule({
   name: 'cluster',
+  backendDeps: ['cacheadmin', 'audit'],
   routes: [
     {
       path: 'ops/cluster',

@@ -6,12 +6,10 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"github.com/MITEZ360/tenon/internal/govserver"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
-	"github.com/MITEZ360/tenon/pkg/gov"
 )
 
 func init() {
@@ -28,26 +26,17 @@ func init() {
 	modulekit.Register(modulekit.Spec{
 		Pkg:   "github.com/MITEZ360/tenon/internal/modules/configcenter",
 		Name:  "configcenter",
-		Label: "配置中心",
+		Label: "运行参数",
 		Desc:  "运行时配置的管理端入口。关闭后本页消失，只能改配置文件或直接改数据库里的覆盖表",
 		// 覆盖表是模块开关自己的存储位置，必须无条件建表，因此 RuntimeConfig
 		// 不在 Models 里声明，而是由框架的底座表维护。
-		Models: []any{
-			&model.GovConfigNamespace{}, &model.GovConfigItem{}, &model.GovRelease{},
-		},
+		Models: []any{},
 		Menus: []modulekit.Menu{
 			modulekit.DirOps,
 			{ID: "m_ops_config", Parent: "m_ops", Name: "运行参数", Type: model.MenuPage, Path: "/ops/config",
 				Icon: "sliders", Perm: "ops:config:view", Sort: 10},
 			{ID: "m_ops_config_update", Parent: "m_ops_config", Name: "保存配置", Type: model.MenuButton, Perm: "ops:config:update"},
 			{ID: "m_ops_config_reload", Parent: "m_ops_config", Name: "刷新配置", Type: model.MenuButton, Perm: "ops:config:reload"},
-
-			modulekit.DirGov,
-			{ID: "m_gov_config", Parent: "m_gov", Name: "配置中心", Type: model.MenuPage,
-				Path: "/gov/config", Icon: "sliders", Perm: "configcenter:config:list", Sort: 4},
-			{ID: "m_gov_config_update", Parent: "m_gov_config", Name: "编辑配置", Type: model.MenuButton, Perm: "configcenter:config:update"},
-			{ID: "m_gov_config_publish", Parent: "m_gov_config", Name: "发布配置", Type: model.MenuButton, Perm: "configcenter:config:publish"},
-			{ID: "m_gov_config_rollback", Parent: "m_gov_config", Name: "回滚配置", Type: model.MenuButton, Perm: "configcenter:config:rollback"},
 		},
 		Setup: setup,
 	})
@@ -55,8 +44,9 @@ func init() {
 
 // setup 运行时配置中心。
 //
-// 与 /configs（业务参数，如站点名称）刻意分开：这里的每一项都会直接
-// 改写进程配置，权限也更严格。
+// 只管本进程的运行参数（/ops/config）：这些值改完立刻影响当前实例。给业务
+// 读取、按服务下发的配置在 govconfig 模块，两者刻意分开——一个属于运维
+// 控制台，一个属于治理面，不该被打包进同一个发行版开关。
 func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Config, c.Log)
 	// 集群的配置下发指令直接调用它的热加载能力。
@@ -67,29 +57,6 @@ func setup(c *modulekit.Context) error {
 		g.GET("/ops/config/items", routekit.Perm("ops:config:view"), h.List)
 		g.PUT("/ops/config/items", routekit.Perm("ops:config:update"), h.Save)
 		g.POST("/ops/config/reload", routekit.Perm("ops:config:reload"), h.Reload)
-	})
-
-	// 业务配置中心：与运行参数分开，走发布/回滚流程。
-	govSrv, _ := modulekit.Need[*govserver.Server](c, "govserver")
-	store := NewConfigStore(c.DB, c.Log, govSrv)
-	c.Provide("configstore", store)
-	if gov.MasterKey() == "" {
-		// 没有主密钥不影响明文配置，但加密项会在保存时失败；提前说清楚，
-		// 免得运维在页面上点了"加密存储"才收到报错。
-		c.Log.Warn("未配置 TENON_MASTER_KEY，配置中心的加密项不可用",
-			zap.String("hint", "导出 TENON_MASTER_KEY=<随机长字符串> 后重启"))
-	}
-	sh := NewStoreHandler(store)
-	c.Authed(func(g *routekit.Router) {
-		g.GET("/gov/config/namespaces", routekit.Perm("configcenter:config:list"), sh.Namespaces)
-		g.POST("/gov/config/namespaces", routekit.Perm("configcenter:config:update"), sh.CreateNamespace)
-		g.DELETE("/gov/config/namespaces/:id", routekit.Perm("configcenter:config:update"), sh.DeleteNamespace)
-		g.GET("/gov/config/items", routekit.Perm("configcenter:config:list"), sh.Items)
-		g.POST("/gov/config/items", routekit.Perm("configcenter:config:update"), sh.SaveItems)
-		g.DELETE("/gov/config/items/:id", routekit.Perm("configcenter:config:update"), sh.DeleteItem)
-		g.POST("/gov/config/publish", routekit.Perm("configcenter:config:publish"), sh.Publish)
-		g.GET("/gov/config/releases", routekit.Perm("configcenter:config:list"), sh.Releases)
-		g.POST("/gov/config/releases/:id/rollback", routekit.Perm("configcenter:config:rollback"), sh.Rollback)
 	})
 	return nil
 }

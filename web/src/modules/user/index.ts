@@ -2,6 +2,8 @@ import { defineWebModule } from '../types'
 
 export default defineWebModule({
   name: 'user',
+  backendDeps: ['dept', 'role'],
+  optionalBackendDeps: ['membership'],
   routes: [
     {
       path: 'system/user',
