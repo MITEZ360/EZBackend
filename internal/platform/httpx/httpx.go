@@ -208,12 +208,7 @@ func ValidationErrorFor(c *gin.Context, err error) error {
 		msgs := make([]string, 0, len(ve))
 		for _, fe := range ve {
 			field := fieldName(fe, loc)
-			msg := fe.Error()
-			if t != nil {
-				if m, e := t.T(fe.Tag(), field, fe.Param()); e == nil {
-					msg = m
-				}
-			}
+			msg := validationMessage(t, fe, field, loc)
 			details[field] = msg
 			msgs = append(msgs, msg)
 		}
@@ -230,6 +225,34 @@ func ValidationErrorFor(c *gin.Context, err error) error {
 		return errs.BadRequest(i18n.Translate(loc, "请求参数格式错误"))
 	}
 	return errs.BadRequest(i18n.Translate(loc, "参数校验错误") + ": " + err.Error())
+}
+
+// validationMessage 生成单字段的校验提示。
+//
+// validator 的 zh/en 默认词条里，带参数的规则（min/max/len/gte/lte 等）不是以
+// 标签名本身登记，而是按字段种类拆成 min-string / min-number / min-items 等键，
+// 因此直接 t.T(tag, ...) 会得到 Unknown Translation。这类规则必须走
+// fe.Translate(t)，由 validator 按字段类型选词条；翻译仍失败时退化为
+// 「字段+格式不正确」，绝不把内部结构体名与标签名（Key: 'X.Y' Error:Field
+// validation for ...）暴露给调用方。
+func validationMessage(t ut.Translator, fe validator.FieldError, field, loc string) string {
+	if t != nil {
+		if m, err := t.T(fe.Tag(), field, fe.Param()); err == nil {
+			return m
+		}
+		if m := fe.Translate(t); m != "" && m != fe.Error() {
+			// 词条模板里的 {0} 是 validator 记录的字段名（中文 label），
+			// 英文语境下换成英文字段名，避免中英混排。
+			if field != fe.Field() {
+				m = strings.ReplaceAll(m, fe.Field(), field)
+			}
+			return m
+		}
+	}
+	if loc == i18n.DefaultLocale {
+		return field + "格式不正确"
+	}
+	return field + " is invalid"
 }
 
 func asValidationErrors(err error, target *validator.ValidationErrors) bool {
