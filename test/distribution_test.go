@@ -6,5 +6,5 @@ package e2e
 // 这里导入默认发行版：集成测试验证的是"开箱即用"的那套能力。
 // 需要资讯中心等可选模块的用例，应另建带 profile 构建标签的用例。
 import (
-	_ "github.com/MITEZ360/tenon/internal/distribution"
+	_ "github.com/MITEZ360/tenon/internal/distribution/tenon"
 )

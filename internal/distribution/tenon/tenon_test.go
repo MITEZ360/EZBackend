@@ -1,4 +1,4 @@
-package distribution
+package tenon
 
 import (
 	"testing"

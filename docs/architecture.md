@@ -23,7 +23,7 @@ cmd/tenon                进程入口：解析参数 → bootstrap.New → Run
        ├─ internal/router        引擎与中间件；路由由各模块自行声明，本包不认识具体模块
        │    ├─ internal/middleware   通用中间件
        │    └─ internal/modules/*    业务：handler（协议层）+ service（领域层）
-       ├─ internal/distribution  发行版清单：默认只收通用能力，定制版由 cmd/distgen 生成
+       ├─ internal/distribution/<产品>  产品清单：一份空白导入，决定该产品含哪些模块
        ├─ internal/platform/*    基础设施：config logger database cache authn authz crypto idgen httpx
        │                         可选模块专用库：sms（短信网关）pay（微信/支付宝）backup
        └─ pkg/*                  可复用通用库：errs response query utils client discovery version
@@ -265,7 +265,7 @@ web/src  ──vite build──▶  web/dist  ──go:embed──▶  bin/tenon
 | 认证 | accessToken 放 localStorage，401 时单飞刷新 | 并发 401 只发一次 refresh，其余请求排队重放，避免刷新风暴 |
 | 路由 | 模块自注册 + 后端菜单驱动导航 | 页面组件与权限解耦：菜单决定"能看到什么"，`v-perm` 决定"能点什么" |
 | 模块 | `web/src/modules/<name>/` 自包含页面、路由、i18n | 与后端模块同名，删目录即删页面；路由表不再手写 |
-| 裁剪 | `VITE_MODULES` 来自 `distgen -print` | 前后端同一份清单，未选模块的页面 chunk 不进产物 |
+| 裁剪 | `VITE_MODULES` 来自 `go run ./cmd/<产品> -print-modules` | 前后端同一份事实，未选模块的页面 chunk 不进产物 |
 | 权限 | 后端下发 `perms`，前端缓存为 Set | 超管（`*`）短路判断，O(1) 查询 |
 | 主题 | CSS 变量（`--brand-*` / `--ink-*`） | 换肤只改变量，不需要重建样式 |
 | 分包 | vendor / element / 按页面懒加载 | 首屏只加载登录或仪表盘所需 chunk |

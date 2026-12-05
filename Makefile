@@ -17,28 +17,19 @@ CONFIG     ?= configs/config.yaml
 WEB_DIR    := web
 PNPM       ?= pnpm
 
-# Base 发行版：只含后台管理的基础能力——人员、权限、菜单、字典、参数、消息、运维。
-# 不含资讯中心、会员、充值、自助注册、开放密钥、集群协同，这些模块连代码都不进二进制。
-# 也不含服务治理（registry / route / govconfig）：那三件套是 Gov 的差异项。
-# configcenter 保留——它是本进程的运行参数（/ops/config），属于运维控制台。
-BASE_NAME    := Base
-BASE_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin routemanage configcenter
-
-# 治理面发行版：Base 的后台管理能力 + 服务治理三件套（注册发现 / 动态路由 / 配置中心）。
-# 它是可独立运营的一台服务：Web 控制台、登录鉴权、审计、任务、备份全都在，
-# 但没有任何业务模块（资讯、会员、充值、工作流）。routemanage 不装——
-# 那是静态路由清单，与动态路由的 route 模块重复且语义更弱。
-# govconfig 是治理面的配置中心，与 configcenter（本进程运行参数）是两个模块。
-GOV_NAME    := Gov
-GOV_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin configcenter registry route govconfig
-
-# 内容资讯发行版：Base 的后台管理能力 + 资讯中心 + 开放密钥。
-# 定位是"上游只管推、下游只管查"的内容中台：写入口是开放接口的批量推送
-# （幂等、去重、可订正），读出口是游标分页的查询（只返回已上架内容）。
-# apikey 必须装——推送与查询都靠它发 scope，没有密钥这套接口根本不会挂载；
-# routemanage 装上，运维仍需要看静态路由清单。不含服务治理三件套。
-CONTENT_NAME    := Content
-CONTENT_MODULES := dashboard user role dept message audit monitor job file maintenance cacheadmin routemanage configcenter apikey news
+# 产品（发行版）定义在代码里，不在这里：
+#   internal/distribution/<产品>/  ← 一份空白导入清单，决定这个产品含哪些模块
+#   cmd/<产品>/main.go             ← 一行调用 bootstrap.Main
+#
+# 现有四个产品：
+#   tenon          默认版：后台管理 + 运维 + 消息/会员/资讯/服务治理
+#   tenon-base     基础版：只有后台管理与运维，无业务模块、无服务治理
+#   tenon-gov      治理面：基础版 + 注册发现 / 动态路由 / 治理面配置中心
+#   tenon-content  内容中台：基础版 + 资讯中心 + 开放密钥
+#
+# 新增产品：复制 internal/distribution/base 为新包改清单，再加一个
+# cmd/<产品>/main.go。清单入库，可 review、可 diff，构建完全封闭。
+PRODUCTS := tenon tenon-base tenon-gov tenon-content
 
 # 交叉编译目标
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
@@ -126,15 +117,16 @@ web-deps: ## 安装前端依赖
 	cd $(WEB_DIR) && $(PNPM) install
 
 .PHONY: web
-# 前端裁剪清单：由 distgen 算出后端实际装配集合（含依赖补齐与常驻模块），
-# 前端不再维护第二份模块名单，两边不会错位。MODULES 为空表示全量。
-FRONT_MODULES = $(if $(strip $(MODULES)),$(shell go run ./cmd/distgen -modules "$(MODULES)" -print),)
+# 前端裁剪清单由产品二进制自己报，不在这里再写一份：
+#   go run ./cmd/tenon-base -print-modules  →  base 产品编译进来的模块名
+# 因此前端清单与后端清单物理上不可能不一致。PRODUCT 为空表示全量构建。
+FRONT_MODULES = $(if $(strip $(PRODUCT)),$(shell go run ./cmd/$(PRODUCT) -print-modules),)
 
-web: ## 构建前端产物到 web/dist（MODULES 非空时按后端装配结果裁剪页面）
+web: ## 构建前端产物到 web/dist（PRODUCT 非空时按该产品的模块集裁剪页面）
 	@command -v $(PNPM) >/dev/null 2>&1 || { echo "缺少 pnpm：npm i -g pnpm"; exit 1; }
 	cd $(WEB_DIR) && $(PNPM) install --frozen-lockfile
-	@test -n "$(FRONT_MODULES)" && echo "前端按模块裁剪：$(FRONT_MODULES)" || echo "前端按全量构建"
-	@# 页面调用的接口，其模块必须在装配清单里。装配清单为空表示全量构建，只校验声明本身。
+	@test -n "$(FRONT_MODULES)" && echo "前端按产品 $(PRODUCT) 裁剪：$(FRONT_MODULES)" || echo "前端按全量构建"
+	@# 页面调用的接口，其模块必须在装配清单里。清单为空表示全量构建，只校验声明本身。
 	cd $(WEB_DIR) && MODULES="$(FRONT_MODULES)" node scripts/check-module-deps.mjs
 	cd $(WEB_DIR) && VITE_EDITION="$(VITE_EDITION)" VITE_MODULES="$(FRONT_MODULES)" $(PNPM) build
 
@@ -170,66 +162,49 @@ build-all: ## 交叉编译多平台
 	done
 	@ls -lh $(BIN_DIR)
 
-.PHONY: dist
-dist: ## 组装定制发行版（MODULES="user configcenter cluster" NAME="Base"）
-	@test -n "$(MODULES)" || { echo '用法: make dist MODULES="user configcenter cluster"'; echo '查看可组合模块: make dist-list'; exit 1; }
-	@mkdir -p $(BIN_DIR)
-	go run ./cmd/distgen -modules "$(MODULES)" -name "$(NAME)"
-	@$(MAKE) --no-print-directory web MODULES="$(MODULES)"
-	CGO_ENABLED=0 go build -tags profile -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP) ./cmd/tenon
-	@echo "已生成定制发行版 $(BIN_DIR)/$(APP)（$$(du -h $(BIN_DIR)/$(APP) | cut -f1)）"
+.PHONY: modules
+modules: ## 列出可装配的模块与依赖关系
+	@go run ./cmd/modlist
 
-.PHONY: dist-list
-dist-list: ## 列出可组合的模块与依赖
-	@go run ./cmd/distgen -list
+.PHONY: check-dist
+check-dist: ## 校验每个产品的模块依赖闭包（缺依赖、常驻缺失即失败）
+	@for p in $(PRODUCTS); do \
+		go run ./cmd/$$p -check-modules || exit 1; \
+	done
 
-.PHONY: dist-full
-dist-full: ## 组装全量发行版（含资讯中心等默认不装的模块）并编译
+.PHONY: build-products
+build-products: ## 编译全部产品（不做前端裁剪，供 CI 快速确认都能编译）
 	@mkdir -p $(BIN_DIR)
-	go run ./cmd/distgen -modules all
-	@$(MAKE) --no-print-directory web
-	CGO_ENABLED=0 go build -tags profile -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP) ./cmd/tenon
-	@echo "已生成全量发行版 $(BIN_DIR)/$(APP)（$$(du -h $(BIN_DIR)/$(APP) | cut -f1)）"
+	@for p in $(PRODUCTS); do \
+		CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$$p ./cmd/$$p || exit 1; \
+		echo "已生成 $(BIN_DIR)/$$p"; \
+	done
 
 .PHONY: dist-base
-dist-base: ## 组装 Base 发行版（仅后台管理基础功能），产物 bin/tenon-base
+dist-base: ## 构建 Base 发行版（仅后台管理基础功能），产物 bin/tenon-base
+	@$(MAKE) --no-print-directory web PRODUCT=tenon-base VITE_EDITION=base
 	@mkdir -p $(BIN_DIR)
-	go run ./cmd/distgen -modules "$(BASE_MODULES)" -name "$(BASE_NAME)"
-	@$(MAKE) --no-print-directory web MODULES="$(BASE_MODULES)" VITE_EDITION=base
-	CGO_ENABLED=0 go build -tags profile -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP)-base ./cmd/tenon
-	@echo "已生成 $(BASE_NAME) 发行版 $(BIN_DIR)/$(APP)-base（$$(du -h $(BIN_DIR)/$(APP)-base | cut -f1)）"
-	@# 前端产物目录是共用的：Base 的前端已随上面的 go build 打进二进制，
-	@# 这里再构建一次完整版，避免 web/dist 停留在 Base 状态、与 bin/tenon 不一致。
-	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为完整版前端"
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/tenon-base ./cmd/tenon-base
+	@echo "已生成 $(BIN_DIR)/tenon-base（$$(du -h $(BIN_DIR)/tenon-base | cut -f1)）"
+	@# web/dist 是四个产品共用的构建目录：上面的前端是 Base 版，已随 go build 打进二进制，
+	@# 这里恢复全量前端，避免目录停在裁剪状态、与 bin/tenon 不一致。
+	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为全量前端"
 
 .PHONY: dist-gov
-dist-gov: ## 组装治理面发行版（Base + 注册发现 + 动态路由 + 配置中心），产物 bin/tenon-gov
+dist-gov: ## 构建治理面发行版（Base + 注册发现 + 动态路由 + 配置中心），产物 bin/tenon-gov
+	@$(MAKE) --no-print-directory web PRODUCT=tenon-gov VITE_EDITION=gov
 	@mkdir -p $(BIN_DIR)
-	go run ./cmd/distgen -modules "$(GOV_MODULES)" -name "$(GOV_NAME)"
-	@$(MAKE) --no-print-directory web MODULES="$(GOV_MODULES)" VITE_EDITION=gov
-	CGO_ENABLED=0 go build -tags profile -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP)-gov ./cmd/tenon
-	@echo "已生成 $(GOV_NAME) 发行版 $(BIN_DIR)/$(APP)-gov（$$(du -h $(BIN_DIR)/$(APP)-gov | cut -f1)）"
-	@# 前端产物目录是共用的：治理面的前端已随上面的 go build 打进二进制，
-	@# 这里再构建一次完整版，避免 web/dist 停留在裁剪状态、与 bin/tenon 不一致。
-	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为完整版前端"
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/tenon-gov ./cmd/tenon-gov
+	@echo "已生成 $(BIN_DIR)/tenon-gov（$$(du -h $(BIN_DIR)/tenon-gov | cut -f1)）"
+	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为全量前端"
 
 .PHONY: dist-content
-dist-content: ## 组装内容资讯发行版（Base + 资讯中心 + 开放密钥），产物 bin/tenon-content
+dist-content: ## 构建内容资讯发行版（Base + 资讯中心 + 开放密钥），产物 bin/tenon-content
+	@$(MAKE) --no-print-directory web PRODUCT=tenon-content VITE_EDITION=content
 	@mkdir -p $(BIN_DIR)
-	go run ./cmd/distgen -modules "$(CONTENT_MODULES)" -name "$(CONTENT_NAME)"
-	@$(MAKE) --no-print-directory web MODULES="$(CONTENT_MODULES)" VITE_EDITION=content
-	CGO_ENABLED=0 go build -tags profile -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP)-content ./cmd/tenon
-	@echo "已生成 $(CONTENT_NAME) 发行版 $(BIN_DIR)/$(APP)-content（$$(du -h $(BIN_DIR)/$(APP)-content | cut -f1)）"
-	@# 前端产物目录是共用的：内容版的前端已随上面的 go build 打进二进制，
-	@# 这里再构建一次完整版，避免 web/dist 停留在裁剪状态、与 bin/tenon 不一致。
-	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为完整版前端"
-
-.PHONY: dist-default
-dist-default: ## 删除定制清单，回到默认发行版并重新编译
-	@go run ./cmd/distgen -modules default
-	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(APP) ./cmd/tenon
-	@echo "已回到默认发行版 $(BIN_DIR)/$(APP)（$$(du -h $(BIN_DIR)/$(APP) | cut -f1)）"
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/tenon-content ./cmd/tenon-content
+	@echo "已生成 $(BIN_DIR)/tenon-content（$$(du -h $(BIN_DIR)/tenon-content | cut -f1)）"
+	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为全量前端"
 
 .PHONY: run
 run: ## 本地运行（默认配置）
@@ -265,10 +240,10 @@ compose-logs: ## 查看编排日志
 	docker compose -f deploy/docker-compose.yml logs -f tenon
 
 .PHONY: verify
-verify: vet check-arch check-web-deps test-unit ## 快速校验：静态检查 + 架构约束 + 前端依赖 + 单元测试
+verify: vet check-arch check-web-deps check-dist test-unit ## 快速校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 单元测试
 
 .PHONY: verify-full
-verify-full: vet check-arch check-web-deps test ## 完整校验：静态检查 + 架构约束 + 前端依赖 + 全量测试（含 race + 集成）
+verify-full: vet check-arch check-web-deps check-dist test ## 完整校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 全量测试（含 race + 集成）
 
 .PHONY: clean
 clean: ## 清理构建产物

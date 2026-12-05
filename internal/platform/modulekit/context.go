@@ -92,10 +92,21 @@ type Context struct {
 	module string
 	jobs   map[string]JobFunc
 	svcs   map[string]any
-	after  []func(*Context) error
-	sink   func(handler string, fn JobFunc)
-	starts []func(context.Context) error
-	stops  []func()
+	// providers 记录每个服务由哪个模块提供，needs 记录谁在装配期要了它。
+	// 两者成对出现，装配末尾由 AuditDeps 交叉验证：要的一方必须在自己的
+	// 依赖闭包里包含给的一方。数据的提供方为空时（平台提供）跳过校验。
+	providers map[string]string
+	needs     []need
+	after     []func(*Context) error
+	sink      func(handler string, fn JobFunc)
+	starts    []func(context.Context) error
+	stops     []func()
+}
+
+// need 是一次装配期的服务索取。
+type need struct {
+	Consumer string
+	Token    string
 }
 
 // NewContext 创建装配上下文。由框架调用，模块只读不建。
@@ -103,6 +114,7 @@ func NewContext(base Context) *Context {
 	c := base
 	c.jobs = map[string]JobFunc{}
 	c.svcs = map[string]any{}
+	c.providers = map[string]string{}
 	return &c
 }
 
@@ -158,11 +170,18 @@ func (c *Context) OnStart(fn func(context.Context) error) { c.starts = append(c.
 func (c *Context) OnStop(fn func()) { c.stops = append(c.stops, fn) }
 
 // Provide 向其它模块供给一个服务实例。name 建议用 "包名" 或 "包名.服务名"。
+//
+// 提供方模块会被记下来，供 AuditDeps 校验消费方是否声明了依赖。
+// 框架自身也可以 Provide（此时 module 为空，表示平台提供，不参与依赖校验）。
 func (c *Context) Provide(name string, svc any) {
 	if c.svcs == nil {
 		c.svcs = map[string]any{}
 	}
 	c.svcs[name] = svc
+	if c.providers == nil {
+		c.providers = map[string]string{}
+	}
+	c.providers[name] = c.module
 }
 
 // Lookup 取出由其它模块供给的服务；不存在返回 nil。
@@ -170,8 +189,16 @@ func (c *Context) Provide(name string, svc any) {
 func (c *Context) Lookup(name string) any { return c.svcs[name] }
 
 // Need 取出服务并断言为 T；缺失或类型不符时返回错误，附上模块名便于定位。
+//
+// 每次索取都会被记录下来：装配末尾 AuditDeps 会核对"给的一方"是否在
+// "要的一方"的依赖闭包里。漏写 DependsOn 这类错误因此变成启动失败，
+// 而不是在某个切换发行版的场景下悄悄拿到 nil。
 func Need[T any](c *Context, name string) (T, error) {
 	var zero T
+	if c.needs == nil {
+		c.needs = make([]need, 0, 8)
+	}
+	c.needs = append(c.needs, need{Consumer: c.module, Token: name})
 	v := c.Lookup(name)
 	if v == nil {
 		return zero, fmt.Errorf("依赖的服务 %q 未提供（检查依赖模块是否已导入并启用）", name)
@@ -181,6 +208,62 @@ func Need[T any](c *Context, name string) (T, error) {
 		return zero, fmt.Errorf("服务 %q 类型不符: %T", name, v)
 	}
 	return t, nil
+}
+
+// AuditDeps 校验装配期的服务索取与模块依赖声明是否一致，返回所有问题。
+//
+// 三件事：索取的服务没人提供、提供方模块不在本产品内、提供方不在消费方的
+// 依赖闭包里。三者任一成立，这个组合在产品裁剪后就会运行期炸，因此必须
+// 在启动时阻断。
+func (c *Context) AuditDeps() []string {
+	var problems []string
+	for _, n := range c.needs {
+		if n.Consumer == "" {
+			continue
+		}
+		provider, ok := c.providers[n.Token]
+		if !ok {
+			problems = append(problems, fmt.Sprintf(
+				"模块 %s 索取了服务 %q，但没有任何模块提供它", n.Consumer, n.Token))
+			continue
+		}
+		// 平台提供的服务（provider 为空）不参与依赖校验。
+		if provider == "" || provider == n.Consumer {
+			continue
+		}
+		if !dependsOn(n.Consumer, provider) {
+			problems = append(problems, fmt.Sprintf(
+				"模块 %s 使用了 %s 提供的服务 %q，但 %s 的 DependsOn 没有包含 %s",
+				n.Consumer, provider, n.Token, n.Consumer, provider))
+		}
+	}
+	return problems
+}
+
+// dependsOn 判断 consumer 的依赖闭包里是否包含 target。
+func dependsOn(consumer, target string) bool {
+	seen := map[string]bool{}
+	var walk func(string) bool
+	walk = func(name string) bool {
+		if name == target {
+			return true
+		}
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		spec, ok := Find(name)
+		if !ok {
+			return false
+		}
+		for _, dep := range spec.DependsOn {
+			if walk(dep) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(consumer)
 }
 
 // PublicRoutes / AuthedRoutes / OpenRoutes 供框架挂载，模块不应调用。

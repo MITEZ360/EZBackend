@@ -30,17 +30,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SRC = join(ROOT, 'src')
 
 /**
- * 接口对象 → 后端模块。
+ * 接口对象 → 后端模块的推断规则：**约定优先，例外登记**。
  *
- * 为什么不按文件名推断：ops.ts / system.ts 是聚合文件，一个文件里的对象分属
- * 七八个模块（/jobs 是 job，/logs 是 audit，/ops/cluster 是 cluster……）。
- * 按导出名登记，粒度就是真实依赖的粒度。
+ *   1. 单模块文件（apikey.ts / news.ts / govconfig.ts …）：文件名即后端模块名，
+ *      不用登记。新增一个 api/xxx.ts 只要后端有 xxx 模块，就自动对上。
+ *   2. 聚合文件（ops.ts / system.ts）：一个文件里的对象分属七八个模块
+ *      （/jobs 是 job，/logs 是 audit，/ops/cluster 是 cluster……），必须逐个登记。
+ *   3. 名字对不上的文件（cn.ts 属于 cnauth）：登记这个文件的默认归属。
  *
- * 新增接口对象时必须在这里登记，否则校验失败——这是本机制唯一需要人工维护
- * 的地方，且漏了会立刻红灯，不会静默漂移。
+ * 未命中上面任何一条时校验失败——漏了会立刻红灯，不会静默漂移。
  */
-const API_MODULES = {
-  // job / file / audit / routemanage / cacheadmin / monitor / configcenter / cluster
+const API_FILE_EXCEPTIONS = {
+  // 聚合文件：ops.ts 里的对象分属多个模块
   'ops.ts:jobApi': 'job',
   'ops.ts:fileApi': 'file',
   'ops.ts:logApi': 'audit',
@@ -50,7 +51,7 @@ const API_MODULES = {
   'ops.ts:configApi': 'configcenter',
   'ops.ts:clusterApi': 'cluster',
 
-  // role / menu / dept / dict / config / notice / environment
+  // 聚合文件：system.ts 同理
   'system.ts:roleApi': 'role',
   'system.ts:menuApi': 'menu',
   'system.ts:deptApi': 'dept',
@@ -59,29 +60,44 @@ const API_MODULES = {
   'system.ts:noticeApi': 'notice',
   'system.ts:environmentApi': 'environment',
 
-  // 自包含模块：文件名即模块名
-  'apikey.ts:apikeyApi': 'apikey',
-  'auth.ts:authApi': 'auth',
-  'auth.ts:sessionApi': 'auth',
-  'auth.ts:totpApi': 'auth',
-  'auth.ts:oauthApi': 'auth',
+  // 文件名与模块名不一致
   'cn.ts:cnApi': 'cnauth',
-  'dashboard.ts:dashboardApi': 'dashboard',
-  'govconfig.ts:govconfigApi': 'govconfig',
-  'maintenance.ts:maintenanceApi': 'maintenance',
-  'maintenance.ts:downloadBackup': 'maintenance',
-  'membership.ts:membershipApi': 'membership',
-  'message.ts:messageApi': 'message',
-  'news.ts:newsApi': 'news',
-  'news.ts:newsSourceApi': 'news',
-  'news.ts:newsCategoryApi': 'news',
-  'registry.ts:registryApi': 'registry',
-  'route.ts:govRouteApi': 'route',
-  'user.ts:userApi': 'user',
 }
+
+/** 必须逐个登记的聚合文件：其中任何对象未登记即报错，不允许按文件名兜底 */
+const AGGREGATE_FILES = new Set(['ops.ts', 'system.ts'])
 
 /** 基础设施文件：不承载业务接口，不参与依赖推断 */
 const IGNORED_API_FILES = new Set(['client.ts', 'types.ts'])
+
+/** 前端模块目录即"已知后端模块"的名单，用来校验推断出的名字是否真实存在 */
+const KNOWN_MODULES = new Set(
+  readdirSync(join(SRC, 'modules')).filter((n) => statSync(join(SRC, 'modules', n)).isDirectory()),
+)
+
+/** 把一个接口对象解析成后端模块名；无法确定时记错误并返回 null */
+function resolveModule(fileWithExt, name, fromFile) {
+  const key = `${fileWithExt}:${name}`
+  if (key in API_FILE_EXCEPTIONS) return API_FILE_EXCEPTIONS[key]
+
+  if (AGGREGATE_FILES.has(fileWithExt)) {
+    errors.push(
+      `${rel(fromFile)} 用到了 ${fileWithExt} 里的 ${name}，但它是聚合文件，` +
+        `必须逐个登记归属。请在 API_FILE_EXCEPTIONS 里补一行 '${key}': '<模块名>'。`,
+    )
+    return null
+  }
+
+  const derived = fileWithExt.replace(/\.ts$/, '')
+  if (!KNOWN_MODULES.has(derived)) {
+    errors.push(
+      `${rel(fromFile)} 用到了 api/${fileWithExt} 的 ${name}，按约定它属于后端模块「${derived}」，` +
+        `但没有这个模块。请在 API_FILE_EXCEPTIONS 里登记 '${key}' 的真实归属。`,
+    )
+    return null
+  }
+  return derived
+}
 
 const errors = []
 const warnings = []
@@ -109,15 +125,8 @@ function importsOf(file) {
     for (const raw of members.split(',')) {
       const name = raw.trim().replace(/^type\s+/, '')
       if (!name || raw.trim().startsWith('type ')) continue
-      const key = `${fileWithExt}:${name}`
-      const mod = API_MODULES[key]
-      if (!mod) {
-        errors.push(
-          `${rel(file)} 导入了未登记的接口对象 ${name}（来自 api/${fileWithExt}）。` +
-            `请在 web/scripts/check-module-deps.mjs 的 API_MODULES 里登记它属于哪个后端模块。`,
-        )
-        continue
-      }
+      const mod = resolveModule(fileWithExt, name, file)
+      if (!mod) continue
       deps.push(mod)
     }
   }

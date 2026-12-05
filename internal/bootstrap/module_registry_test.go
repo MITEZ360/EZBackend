@@ -9,7 +9,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 
 	// 测试进程同样需要发行版清单，否则注册表为空。
-	_ "github.com/MITEZ360/tenon/internal/distribution"
+	_ "github.com/MITEZ360/tenon/internal/distribution/tenon"
 )
 
 func TestResolveModulesAll(t *testing.T) {

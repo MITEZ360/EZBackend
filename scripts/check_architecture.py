@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """架构约束机器检查（P1-1）。
 
-三条规则：
+四条规则：
   1. internal/platform/** 与 pkg/** 不得 import internal/modules/**（内核不反向依赖业务）
   2. 数据库方言/驱动字面量判断只允许出现在白名单文件（防止业务模块散落方言分支）
   3. pkg/** 公开导出签名快照：变更必须显式 --update（防止偷改公共 API）
+  4. 业务模块之间不得实体导入（跨模块走 modulekit 服务供给，白名单见 MODULE_EDGE_EXEMPT）
 
 用法：
   python3 scripts/check_architecture.py            # 检查，违规非零退出
@@ -50,6 +51,73 @@ DIALECT_BRANCH = re.compile(
 )
 
 IMPORT_MODULES = re.compile(r'"github\.com/MITEZ360/tenon/internal/modules(?:/[^"]*)?"')
+
+# ---------------------------------------------------------------- 规则 4 数据
+MODULES_PKG_PREFIX = "github.com/MITEZ360/tenon/internal/modules/"
+
+# 业务模块之间不得实体导入：模块只能依赖 internal/platform 与 pkg，跨模块
+# 一律走 modulekit 的服务供给（Provide / Lookup）。
+#
+# 下表是开机时的历史欠账，每条必须写清「为什么现在还没消」和「怎么消」。
+# 它是一条白名单，不是豁免开关：只能删条目，不能新增。删掉一条就永久少一处
+# 漂移点；新增一条意味着模块边界又漏了。真正要新增，先想清楚代价再改这里。
+MODULE_EDGE_EXEMPT: dict[tuple[str, str], str] = {
+    ("auth", "menu"): "取当前用户菜单树；应改为 modulekit 的菜单服务接口",
+    ("cluster", "configcenter"): "读运行配置版本、触发重载；应改为 modulekit 的配置运行时接口",
+    ("cnauth", "auth"): "复用 SignIn 与令牌类型；令牌与用户视图类型应先下沉到 platform/authn",
+    ("flow", "message"): "发送站内信通知；应改为 modulekit 的通知接口（可选依赖）",
+    ("recharge", "membership"): "订单成功后发放会员权益；应改为 modulekit 的会员发放接口",
+}
+
+
+def go_list_imports(patterns: list[str]) -> dict[str, list[str]]:
+    """返回 package → 直接 import 列表。只读直接边，避免把传递依赖误报成直接依赖。"""
+    import subprocess
+
+    proc = subprocess.run(
+        ["go", "list", "-f", '{{.ImportPath}}|{{join .Imports " "}}', *patterns],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "go list 失败")
+    out: dict[str, list[str]] = {}
+    for line in proc.stdout.splitlines():
+        pkg, _, imports = line.partition("|")
+        out[pkg.strip()] = imports.split()
+    return out
+
+
+def module_of(pkg: str) -> str:
+    """包路径 → 所属业务模块名；不是业务模块返回空串。"""
+    if not pkg.startswith(MODULES_PKG_PREFIX):
+        return ""
+    return pkg[len(MODULES_PKG_PREFIX):].split("/")[0]
+
+
+def rule_module_isolation() -> list[str]:
+    violations: list[str] = []
+    try:
+        graph = go_list_imports(["./internal/modules/..."])
+    except RuntimeError as e:
+        return [f"[module-isolation] 无法读取模块依赖图: {e}"]
+
+    for pkg, imports in sorted(graph.items()):
+        owner = module_of(pkg)
+        if not owner:
+            continue
+        for target in imports:
+            other = module_of(target)
+            if not other or other == owner:
+                continue
+            if (owner, other) in MODULE_EDGE_EXEMPT:
+                continue
+            violations.append(
+                f"[module-isolation] {owner} → {other}：业务模块之间不得实体导入。"
+                f"跨模块能力走 modulekit 的服务供给，共享值类型放 internal/model 或 internal/platform"
+            )
+    return violations
 
 
 def go_files(base: Path) -> list[Path]:
@@ -144,13 +212,14 @@ def main() -> int:
     violations: list[str] = []
     violations += rule_import_boundary()
     violations += rule_dialect_whitelist()
+    violations += rule_module_isolation()
     violations += rule_pkg_snapshot(update)
     if violations:
         print(f"架构约束检查失败（{len(violations)} 项）：", file=sys.stderr)
         for v in violations:
             print("  " + v, file=sys.stderr)
         return 1
-    print("架构约束检查通过（import 边界 / 方言白名单 / pkg 签名快照）")
+    print("架构约束检查通过（import 边界 / 方言白名单 / 模块隔离 / pkg 签名快照）")
     return 0
 
 

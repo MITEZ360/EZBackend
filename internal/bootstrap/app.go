@@ -300,6 +300,12 @@ func New(cfgPath string) (*App, error) {
 		closeDB(db)
 		return nil, err
 	}
+	// 依赖审计：装配期索取的每个服务，其提供方必须在此模块的依赖闭包里。
+	// 漏写 DependsOn 的组合，换个产品裁剪就会拿到 nil，因此在这里阻断。
+	if problems := mods.AuditDeps(); len(problems) > 0 {
+		closeDB(db)
+		return nil, fmt.Errorf("模块依赖声明与服务索取不一致：\n  %s", strings.Join(problems, "\n  "))
+	}
 	// 把各模块注册的任务实现交给调度模块。
 	mods.FlushJobs()
 

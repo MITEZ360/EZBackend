@@ -11,8 +11,7 @@
 需要时按模块组装：
 
 ```bash
-make dist MODULES="user cnauth recharge"            # 后台基础 + 国内认证 + 充值
-make dist MODULES="user configcenter cnauth recharge" # 再加配置中心
+cp -r internal/distribution/tenon internal/distribution/cn   # 再补 cnauth / recharge 两行导入
 ```
 
 短信网关（`internal/platform/sms`）与支付网关（`internal/platform/pay`）是平台库，
@@ -36,8 +35,8 @@ make dist MODULES="user configcenter cnauth recharge" # 再加配置中心
 用 `configs/config.cn.yaml` 启动（它包含 `cn` / `sms` / `payment` 三段的完整示例）：
 
 ```bash
-make dist MODULES="user cnauth recharge"
-./bin/tenon -config configs/config.cn.yaml
+make build-products                        # 编出全部产品
+./bin/tenon-cn -config configs/config.cn.yaml
 ```
 
 敏感凭据建议用环境变量注入，避免写入配置文件：

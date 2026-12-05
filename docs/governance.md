@@ -56,9 +56,9 @@
 | --- | --- | --- |
 | 单体 | 全部模块 + 数据面 SDK 同进程 | 单实例、中小集群；配置变更走进程内事件，零网络开销 |
 | 控制面 + 网关 | tenon-core（模块 + DB）+ tenon-gateway（纯转发） | 需要独立扩容入口、灰度前置 |
-| 单模块独立 | `make dist MODULES=registry NAME=Registry` | 只做注册中心、只做配置中心等 |
+| 单模块独立 | 复制一个产品包，只留 `registry` | 只做注册中心、只做配置中心等 |
 
-`distgen` 会自动补齐依赖（`route` 依赖 `registry`），因此单模块发行版也一定能编译运行。网关是唯一不按模块装配的形态，见 §4.3。
+产品包必须把依赖一并导入：`route` 声明依赖 `registry`，漏了 `make check-dist` 会直接报错，不会留到运行期。网关是唯一不按模块装配的形态，见 §4.3。
 
 ## 4. 模块划分
 
@@ -501,7 +501,7 @@ POST /internal/gov/ack            # 应用成功回报，用于收敛观测与�
 源码的两个 profile，不是两套代码：
 
 ```bash
-make dist-gov     # distgen -modules "<GOV_MODULES>" -name Gov
+make dist-gov     # 构建 internal/distribution/gov 定义的产品
                   # 产物 bin/tenon-gov，前端以 VITE_EDITION=gov 同步裁剪
 ```
 

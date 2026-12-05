@@ -421,49 +421,67 @@ Go 里裁剪有两条独立路径，别混在一起：
 | 效果 | 路由、菜单、建表、任务、循环都不生效 | 代码根本不存在，体积与攻击面都变小 |
 | 适合 | 同一发行版交付不同客户，按需开功能 | 做精简发行版、把演示业务整块摘掉 |
 
-编译期裁剪改的是发行版清单：`internal/distribution/default.go` 只有空白导入，
+编译期裁剪改的是产品清单：`internal/distribution/<产品>/*.go` 只有空白导入，
 删一行就少一个模块的全部代码——路由、表、菜单、任务、后台循环一并消失。
-默认发行版只收通用后台能力（登录、RBAC、组织、运维控制台、消息/会员/API 密钥），
-演示业务（资讯中心）与国内能力（自助注册/短信登录、会员充值）不在其中，
-它们都是独立的可选模块。
+默认产品只收通用后台能力（登录、RBAC、组织、运维控制台、消息/会员/API 密钥/资讯/服务治理），
+国内能力（自助注册/短信登录、会员充值）不在其中，它们是独立的可选模块。
 
-> 生成器要回答"要不要资讯中心"，就得看到完整的模块图，而默认清单里没有它。
-> `internal/distribution/catalog` 汇总「默认清单 + 可选模块」，只被 `cmd/distgen`
-> 与测试引用，不进入应用二进制。
+> 没有生成器，也没有构建标签。产品定义就是代码：一个包一份导入清单，
+> 加一个 `cmd/<产品>/main.go` 调用 `bootstrap.Main`。清单入库，可 review、可 diff，
+> `go build ./...` 一次覆盖全部产品。旧的 `cmd/distgen` + `profile.go` + `-tags profile`
+> 已经删除——它把产品定义放在 gitignore 生成文件里，CI 只能校验默认版。
 
-### 组装一个只含指定功能的系统
+### 现有产品
 
-不想手动删导入时，用生成器按模块名组装：
+| 产品包 | 产物 | 模块数 | 定位 |
+| --- | --- | --- | --- |
+| `internal/distribution/tenon` | `bin/tenon` | 27 | 默认版：后台 + 运维 + 会员/资讯/服务治理 |
+| `internal/distribution/base` | `bin/tenon-base` | 19 | 基础版：只有后台管理与运维 |
+| `internal/distribution/gov` | `bin/tenon-gov` | 21 | 治理面：Base + 注册发现/动态路由/治理面配置中心 |
+| `internal/distribution/content` | `bin/tenon-content` | 21 | 内容中台：Base + 资讯推送/查询 + 开放密钥 |
 
 ```bash
-make dist-list                                    # 看有哪些模块、谁依赖谁；+ 为默认不装
-make dist-base                                    # Base：只要后台管理基础功能
-make dist-gov                                     # 治理面：Base + 注册发现/动态路由/配置中心
-make dist-content                                 # 内容资讯：Base + 资讯推送/查询 + 开放密钥
-make dist MODULES="user configcenter cluster"     # 组装并编译
-make dist MODULES="user cnauth"                   # 带自助注册与短信登录的系统
-make dist MODULES=all                             # 全量（含默认不装的模块）
-make dist-default                                 # 删掉定制清单，回到默认发行版
+make modules          # 看有哪些模块、谁依赖谁；+ 为默认产品不含
+make check-dist       # 校验四个产品的依赖闭包（缺依赖、常驻缺失即失败）
+make build            # 默认产品
+make dist-base        # 基础版
+make dist-gov         # 治理面
+make dist-content     # 内容中台
 ```
 
-`make dist-base` 是预置组合，模块清单写在 Makefile 的 `BASE_MODULES` 里，
-产物为 `bin/tenon-base`，发行版名 `Base`（`internal/distribution/profile.go`
-里的 `const Name`）。它不含会员、资讯、充值、自助注册、开放密钥、集群协同，
-前端也以 `VITE_EDITION=base` 构建，可选模块页面不生成 chunk。
+### 新增一个产品
 
-`make dist-gov` 是另一个预置组合（`GOV_MODULES` / `GOV_NAME`），产物
-`bin/tenon-gov`，发行版名 `Gov`：Base 的后台能力 + `registry` `route` `govconfig`（配置中心），
-去掉 `routemanage`，共 21 个模块。它是一台可独立部署的治理控制台，配套配置
-`configs/config.gov.yaml`（端口 9020、库 `data/tenon-gov.db`、`gov.self_service: tenon-gov`），
-详见 [governance.md](governance.md) §12.1。
+```bash
+cp -r internal/distribution/base internal/distribution/acme   # 1. 复制清单
+$EDITOR internal/distribution/acme/acme.go                    #    改包名、改导入、改 Name
+mkdir cmd/tenon-acme                                          # 2. 加启动入口
+```
 
-`make dist-content` 是第三个预置组合（`CONTENT_MODULES` / `CONTENT_NAME`），产物
-`bin/tenon-content`，发行版名 `Content`：Base 的后台能力 + `news` `apikey`（175 条路由）。
-配套配置 `configs/config.content.yaml`（端口 9030、库 `data/content.db`）。
-它只做内容：上游用 `news:ingest` 密钥推送、下游用 `news:read` 密钥查询，
-会员、充值、工作流、集群、治理面一个都不进二进制。资讯的保留窗口由
-`news.retention_days` 控制，该值同时决定"多久以前的数据推送时会被直接拒收"——
-当长期档案用时记得调大。
+```go
+package main
+
+import (
+	"github.com/MITEZ360/tenon/internal/bootstrap"
+	"github.com/MITEZ360/tenon/internal/distribution/acme"
+)
+
+func main() { bootstrap.Main(acme.Name) }
+```
+
+再把 `tenon-acme` 加进 Makefile 的 `PRODUCTS`，`make check-dist` 与
+`make build-products` 便自动覆盖它。不需要改框架代码、不需要登记中央清单。
+
+### 三道闸门
+
+| 闸门 | 检查什么 | 何时 | 违反后果 |
+| --- | --- | --- | --- |
+| 静态 | 业务模块之间不得实体导入 | `make check-arch` | 构建失败 |
+| 装配 | 模块依赖闭包完整、`Need` 的提供方在消费方依赖闭包里 | `make check-dist` / 进程启动 | 闭包不完整直接报错；服务索取不一致阻断启动 |
+| 前端 | 页面 import 的接口 ↔ 模块名 ↔ 产品清单 三方一致 | `make web`、`make verify` | 构建失败 |
+
+前端清单也不再单独维护：`make web PRODUCT=tenon-base` 会执行
+`go run ./cmd/tenon-base -print-modules` 取回后端编译进来的模块名，
+前端裁剪与后端二进制用的是同一份事实。
 
 发行版名不只是一个标签：启动横幅、`-version` 输出都会带上它，便于在机器上
 区分同时部署的多个版本：
@@ -473,14 +491,28 @@ $ ./bin/tenon-base -version
 Tenon Base 1.0.0 (b864f62 2026-11-25T13:40:14Z)
 ```
 
-生成器做三件事：补齐依赖、强制带上常驻模块、把模块名翻译成包导入清单，
-写入 `internal/distribution/profile.go`（带 `profile` 构建标签，与 `default.go`
-的 `!profile` 互斥）。所以同一份源码能产出多个发行版，互不干扰。
+`make dist-base` 产物为 `bin/tenon-base`，发行版名 `Base`
+（`internal/distribution/base/base.go` 里的 `const Name`）。它不含会员、资讯、
+充值、自助注册、开放密钥、集群协同，前端也以 `VITE_EDITION=base` 构建，
+可选模块页面不生成 chunk。
 
-### 资讯中心：默认不装的独立模块
+`make dist-gov` 产物 `bin/tenon-gov`，发行版名 `Gov`：Base 的后台能力 +
+`registry` `route` `govconfig`（治理面配置中心），去掉 `routemanage`，共 21 个模块。
+它是一台可独立部署的治理控制台，配套配置
+`configs/config.gov.yaml`（端口 9020、库 `data/tenon-gov.db`、`gov.self_service: tenon-gov`），
+详见 [governance.md](governance.md) §12.1。
+
+`make dist-content` 产物 `bin/tenon-content`，发行版名 `Content`：Base 的后台能力 +
+`news` `apikey`。配套配置 `configs/config.content.yaml`（端口 9030、库 `data/content.db`）。
+它只做内容：上游用 `news:ingest` 密钥推送、下游用 `news:read` 密钥查询，
+会员、充值、工作流、集群、治理面一个都不进二进制。资讯的保留窗口由
+`news.retention_days` 控制，该值同时决定"多久以前的数据推送时会被直接拒收"——
+当长期档案用时记得调大。
+
+### 资讯中心：可裁剪的独立模块
 
 `news` 的全部代码仍在 `internal/modules/news`（`service.go` + `handler.go` +
-`module.go`），只是默认发行版不导入它：
+`module.go`），默认产品导入它，Base / Gov 不导入：
 
 | 影响面 | 默认发行版 |
 | --- | --- |
@@ -491,35 +523,18 @@ Tenon Base 1.0.0 (b864f62 2026-11-25T13:40:14Z)
 | 定时任务 | `news.cleanup` 不补种 |
 | 模块开关 | 配置中心的候选清单里没有 `news`（代码都不在，勾了也没用） |
 
-需要时显式组装，生成器会自动补齐 `apikey`、`job` 与常驻模块：
+要做"只有内容、没有会员"的产品，就复制 `internal/distribution/content`
+再删掉不需要的导入；要验证某个组合能不能跑，用 `make check-dist` 加
+`go build ./cmd/<产品>`，不需要先改任何全局清单。
 
-```bash
-make dist MODULES="user news"
-# 显式选择：user news
-# 最终装配 11 个：menu auth config dict apikey job news notice role dept user
-```
-
-实测该组合 115 条路由（默认发行版 155，全量 172）：三张资讯表、清理任务、
-管理端接口与开放接口都齐全，`/api/v1/news` 返回 200。
-
-实测「用户管理 + 配置中心 + 集群管理」：
-
-```
-显式选择：user configcenter cluster
-最终装配 10 个：menu auth configcenter cluster config dict notice role dept user
-自动补齐 7 个：  menu auth config dict notice role dept
-```
-
-启动后 88 条路由（全量 172），侧边栏只剩系统管理与运维中心两组，
-`/api/v1/news`、`/api/v1/messages`、`/api/v1/dashboard/overview` 全部 404。
-
-> 包是裁剪的最小单位。`system` 包同时注册了 `dict` / `config` / `notice`
-> 三个模块，导入它就会把三个都带进来——它们本来就是常驻模块，没有实际影响。
-> 将来若某个包内含多个可选模块，包级裁剪后可用 `modules.enabled` 再做模块级筛选。
+> 包是裁剪的最小单位。`system` 包同时注册了 `dict` / `config` / `notice` /
+> `environment` 四个模块，导入它就会把四个都带进来——它们本来就是常驻模块，
+> 没有实际影响。若将来某个包内含多个**可选**模块，包级裁剪后会全带进来，
+> 那时应把可选模块拆到独立包，而不是靠运行期开关掩盖。
 
 ### 国内能力：两个独立模块
 
-中国大陆常用的注册/短信与支付/充值做成两个模块，默认都不装：
+中国大陆常用的注册/短信与支付/充值做成两个模块，`catalog` 收录但任何产品都不装：
 
 | 模块 | 依赖 | 内容 |
 | --- | --- | --- |
@@ -527,8 +542,9 @@ make dist MODULES="user news"
 | `recharge` | `membership` | 等级售价、充值下单、微信/支付宝回调、订单管理 |
 
 ```bash
-make dist MODULES="user cnauth recharge"
-# 最终装配 11 个：menu auth cnauth config dict notice role dept user membership recharge
+# 典型用法：复制 tenon 产品包，加上 cnauth / recharge，再建一个 cmd 入口
+cp -r internal/distribution/tenon internal/distribution/cn
+# 在 internal/distribution/cn/cn.go 里补两行空白导入，然后把 Name 改成 "CN"
 ```
 
 体量与边界和资讯中心一致：
@@ -600,9 +616,8 @@ Storage、JWT、Authz、事件总线、路由快照、重启入口）与服务�
 
 1. 新建 `internal/modules/<name>/`，实现 service 与 handler；
 2. 写 `module.go`：`init()` 里 `modulekit.Register`（`Pkg` 填本包导入路径），`setup` 里挂路由；
-3. 加进发行版：通用能力写进 `internal/distribution/default.go`；独立模块写进
-   `internal/distribution/catalog/catalog.go`（同时把名字加进 `Optional`），
-   或用 `make dist MODULES="<name> …"` 组装；
+3. 加进产品：在需要它的 `internal/distribution/<产品>/` 里加一行空白导入；
+   谁都不需要就什么都不加（`catalog` 里可留一份，供 `make modules` 列出）；
 4. 写完。`bootstrap`、`router`、`seed` 都不用改。
 
 配置项仍集中在 `internal/modules/configcenter/schema.go`，每一项带 `Module` 归属：

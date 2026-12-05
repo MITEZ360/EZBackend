@@ -19,9 +19,9 @@ web/src/modules/<name>/
 ```
 
 `<name>` 必须与后端 `modulekit.Spec.Name` 完全一致。
-不一致的后果：`make dist MODULES="..."` 时前端裁错页面，菜单点进去 404。
+不一致的后果：按产品裁剪时前端裁错页面，菜单点进去 404。
 
-后端模块名以 `go run ./cmd/distgen -list` 为准，不要凭目录名猜。
+后端模块名以 `make modules` 为准，不要凭目录名猜。
 例如 `internal/modules/system/` 里注册的是 `dict`、`config`、`notice` 与 `environment`
 四个模块，前端对应 `modules/dict/`、`modules/config/`、`modules/notice/`、
 `modules/environment/`，没有 `modules/system/`。
@@ -100,16 +100,14 @@ web/src/modules/registry.ts  ──▶  router（MODULE_ROUTES / MODULE_PUBLIC_R
 裁剪由 `VITE_MODULES` 驱动，取值来自后端：
 
 ```bash
-make dist MODULES="user news"
-  ├─ go run ./cmd/distgen -modules "user news" -name ...
-  └─ make web MODULES="user news"
-       ├─ FRONT_MODULES := go run ./cmd/distgen -modules "user news" -print
+make dist-base
+  └─ make web PRODUCT=tenon-base
+       ├─ FRONT_MODULES := go run ./cmd/tenon-base -print-modules
        └─ VITE_MODULES="$FRONT_MODULES" pnpm build
 ```
 
-`distgen -print` 输出的是**最终装配集合**，含依赖补齐与常驻模块
-（`auth`、`config`、`dict`、`notice`、`environment`、`menu`）。因此前端拿到的清单与后端
-实际装进二进制的模块完全相同，不会出现"后端有菜单、前端没页面"。
+`-print-modules` 输出的是**该产品注册的全部模块**——因为清单就是编译进二进制的
+那份导入，前端拿到的名单与后端物理上同一个来源，不可能出现"后端有菜单、前端没页面"。
 
 裁剪在后端不可见的地方发生：`web/plugins/module-filter.ts` 在 `load` 阶段
 把未启用模块的 `index.ts` 替换成空模块，其内部的动态 `import()` 不再展开，
@@ -137,12 +135,13 @@ make dist MODULES="user news"
 
 1. 后端建 `internal/modules/<name>/`，实现 `modulekit.Spec` 并自注册。
 2. 前端建 `web/src/modules/<name>/index.ts` 与 `pages/`。
-3. 若要参与裁剪，在 `internal/distribution/catalog/catalog.go` 的可选清单里登记。
+3. 在需要它的产品包里加一行空白导入（不需要就什么都不加）。
 4. 分别验证：
 
 ```bash
-go run ./cmd/distgen -list                      # 确认模块名与依赖
-make dist MODULES="<name>" && ./bin/tenon -config configs/config.yaml
+make modules                     # 确认模块名与依赖
+make check-dist                  # 依赖闭包是否完整
+go run ./cmd/<产品> -config configs/config.yaml
 ```
 
 不需要改 `router/index.ts`、`i18n/index.ts`、`vite.config.ts`。改了就说明约定没跟上。
@@ -196,7 +195,7 @@ swagger 与真实路由就重新对齐，不需要手写注解。同名方法命
 cd web && pnpm typecheck           # 路由与模块契约的类型错误
 make check-web-deps                # 跨模块接口依赖：声明 ↔ 实际 import ↔ 装配清单
 make build                         # 全量：前端 + 二进制
-make dist MODULES="<清单>"         # 裁剪：确认未选模块的页面 chunk 不存在
+make dist-base                     # 裁剪：确认未选模块的页面 chunk 不存在
 ```
 
 `make check-web-deps` 跑的是 `web/scripts/check-module-deps.mjs`，三道检查：

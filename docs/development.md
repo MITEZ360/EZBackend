@@ -325,18 +325,17 @@ var Optional = []string{"news"}
 到此为止。`bootstrap`、`router`、`seed` 都不用改。运行期想关掉它，
 `modules.enabled` 里不列即可；想从二进制里彻底摘掉，删掉这行导入。
 
-如果这个发行版只要一部分模块，不要手工删导入，用生成器：
+如果这个发行版只要一部分模块，复制一个产品包改它的导入清单：
 
 ```bash
-make dist-list                                  # 看模块与依赖，+ 为默认不装
-make dist MODULES="user configcenter cluster"   # 算依赖、生成清单、编译
-make dist MODULES=all                           # 全量（含资讯中心）
-make dist-default                               # 回到默认发行版
+make modules      # 看模块与依赖，+ 为默认产品不含
+make check-dist   # 校验四个产品的依赖闭包
 ```
 
-生成器把结果写入 `internal/distribution/profile.go`（`profile` 构建标签），
-与 `default.go`（`!profile`）互斥，几种发行版可以反复切换而不必互相删文件。
-它依赖 `Spec.Pkg` 把模块名翻译成包路径，所以 `module.go` 里必须填 `Pkg`。
+产品包就是清单：`internal/distribution/<产品>/*.go` 里只有空白导入加一个
+`const Name`，配套 `cmd/<产品>/main.go` 调用 `bootstrap.Main(产品.Name)`。
+清单入库、可 review、`go build ./...` 一次覆盖全部产品，没有生成文件、
+没有构建标签。它依赖 `Spec.Pkg` 定位模块代码，所以 `module.go` 里必须填 `Pkg`。
 
 
 ### 5.1 接入一个新的外部依赖
@@ -548,8 +547,8 @@ export default defineWebModule({
 })
 ```
 
-`registry.ts` 用 `import.meta.glob` 自动发现，无需注册。`make dist MODULES="…"`
-时后端会算出实际装配集合传给前端，未选模块的页面 chunk 不进产物。
+`registry.ts` 用 `import.meta.glob` 自动发现，无需注册。`make web PRODUCT=<产品>`
+时后端会报出该产品编译进来的模块名传给前端，未选模块的页面 chunk 不进产物。
 
 **3. 后端菜单**：`path` 填 `/biz/customer`，与模块内 `routes[].path` 加前导斜杠后一致；
 `icon` 用 `utils/icons.ts` 里已有的键，没有就加一条映射（后端只存语义名，不依赖具体图标库）。
