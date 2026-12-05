@@ -128,17 +128,26 @@ FRONT_MODULES = $(if $(strip $(PRODUCT)),$(shell go run ./cmd/$(PRODUCT) -print-
 # 只算一次：$(shell) 在赋值时求值，下面的两个目标共用结果。
 ALL_MODULES = $(shell go run ./cmd/modlist -names)
 
-web: ## 构建前端产物到 web/dist（PRODUCT 非空时按该产品的模块集裁剪页面）
+# 后端模块结构（菜单路径、权限点），供前端校验"菜单有页面、权限点声明过"。
+# 落到 web/.cache/ 而不是仓库里：它是构建中间产物，不该被 review 或提交。
+BACKEND_MODEL = $(WEB_DIR)/.cache/module-model.json
+
+.PHONY: backend-model
+backend-model: ## 导出后端模块结构（菜单/权限点）供前端校验
+	@mkdir -p $(dir $(BACKEND_MODEL))
+	@go run ./cmd/modlist -json $(BACKEND_MODEL)
+
+web: backend-model ## 构建前端产物到 web/dist（PRODUCT 非空时按该产品的模块集裁剪页面）
 	@command -v $(PNPM) >/dev/null 2>&1 || { echo "缺少 pnpm：npm i -g pnpm"; exit 1; }
 	cd $(WEB_DIR) && $(PNPM) install --frozen-lockfile
 	@test -n "$(FRONT_MODULES)" && echo "前端按产品 $(PRODUCT) 裁剪：$(FRONT_MODULES)" || echo "前端按全量构建"
 	@# 页面调用的接口，其模块必须在装配清单里。清单为空表示全量构建，只校验声明本身。
-	cd $(WEB_DIR) && MODULES="$(FRONT_MODULES)" MODULE_NAMES="$(ALL_MODULES)" node scripts/check-module-deps.mjs
+	cd $(WEB_DIR) && MODULES="$(FRONT_MODULES)" MODULE_NAMES="$(ALL_MODULES)" BACKEND_MODEL="$(abspath $(BACKEND_MODEL))" node scripts/check-module-deps.mjs
 	cd $(WEB_DIR) && VITE_MODULES="$(FRONT_MODULES)" $(PNPM) build
 
 .PHONY: check-web-deps
-check-web-deps: ## 校验前端模块名与后端一致、跨模块接口依赖与实际 import 一致
-	cd $(WEB_DIR) && MODULE_NAMES="$(ALL_MODULES)" node scripts/check-module-deps.mjs
+check-web-deps: backend-model ## 校验前端模块名/菜单路径/权限点/接口依赖与后端一致
+	cd $(WEB_DIR) && MODULE_NAMES="$(ALL_MODULES)" BACKEND_MODEL="$(abspath $(BACKEND_MODEL))" node scripts/check-module-deps.mjs
 
 .PHONY: web-dev
 web-dev: ## 启动前端开发服务器（另开终端 make run）

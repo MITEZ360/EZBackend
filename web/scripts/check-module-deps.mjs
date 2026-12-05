@@ -262,6 +262,108 @@ if (BACKEND_MODULES.length) {
   )
 }
 
+// -------------------------------------------------- 菜单路径与权限点校验
+
+/** 前端声明的全部可访问路径：模块路由（相对 BasicLayout）与 publicRoutes（绝对） */
+function frontPaths() {
+  const out = new Set()
+  for (const entry of readdirSync(modulesDir)) {
+    const dir = join(modulesDir, entry)
+    if (!statSync(dir).isDirectory()) continue
+    const indexFile = join(dir, 'index.ts')
+    try {
+      statSync(indexFile)
+    } catch {
+      continue
+    }
+    for (const m of readFileSync(indexFile, 'utf8').matchAll(/path:\s*'([^']*)'/g)) {
+      const raw = m[1].trim()
+      if (!raw) continue
+      out.add(raw.startsWith('/') ? raw : `/${raw}`)
+    }
+  }
+  return out
+}
+
+let dynamicWarned = false
+let checkedMenus = false
+let permSummary = ''
+
+/** 前端页面里写死的权限点（v-perm="'x:y:z'"）；动态拼接的不认，见下面的说明 */
+function frontPerms() {
+  const seen = new Map()
+  for (const f of walk(SRC)) {
+    if (!/\.(vue|ts)$/.test(f)) continue
+    if (f.includes('node_modules')) continue
+    const text = readFileSync(f, 'utf8')
+    for (const m of text.matchAll(/v-perm="'([^']+)'"/g)) {
+      if (!seen.has(m[1])) seen.set(m[1], rel(f))
+    }
+    // 动态拼接的权限点（v-perm="`${a}:${b}`"）无法静态判定，这里只提示一次，
+    // 让人知道存在校验盲区，而不是假装校验过了。
+    if (/v-perm="[^']*\$\{/.test(text) && !dynamicWarned) {
+      dynamicWarned = true
+      warnings.push(
+        `${rel(f)} 用了动态拼接的 v-perm，脚本无法校验；` +
+          `权限点建议写常量，或改用后端返回的权限集合判断。`,
+      )
+    }
+  }
+  return seen
+}
+
+const modelPath = (process.env.BACKEND_MODEL ?? '').trim()
+if (modelPath) {
+  let model = null
+  try {
+    model = JSON.parse(readFileSync(modelPath, 'utf8'))
+  } catch (e) {
+    errors.push(
+      `读取后端模块结构失败：${modelPath}（${e.message}）。` +
+        `先执行 make backend-model 生成，再重跑校验。`,
+    )
+  }
+
+  if (model) {
+    // 5. 菜单路径：后端每个 type=menu 的菜单都指向一个页面，页面必须在前端路由里。
+    //    漏了就是点菜单空白/404，而这种错在 CI 里完全看不出来。
+    const paths = frontPaths()
+    const missingPages = []
+    for (const mod of model.modules) {
+      for (const mn of mod.menus) {
+        if (mn.type !== 'menu' || !mn.path) continue
+        if (paths.has(mn.path)) continue
+        missingPages.push(`${mod.name} 的菜单「${mn.name}」指向 ${mn.path}`)
+      }
+    }
+    for (const x of missingPages) {
+      errors.push(
+        `${x}，但前端没有任何模块声明这个路由。` +
+          `点开菜单会落到空白页——请在前端模块的 routes 里补 path，或修正菜单路径。`,
+      )
+    }
+
+    // 6. 权限点：前端写死的 v-perm 必须是后端声明过的。
+    //    写错一个字母，按钮永远不显示，而且不会报错——只能靠人肉点页面发现。
+    const declared = new Set(model.perms ?? [])
+    const used = frontPerms()
+    for (const [perm, file] of used) {
+      if (declared.has(perm)) continue
+      errors.push(
+        `${file} 用了权限点「${perm}」，但后端没有任何模块声明它。` +
+          `按钮会永远隐藏。改前端，或在对应模块的 Menus 里补上这个 Perm。`,
+      )
+    }
+    checkedMenus = missingPages.length === 0
+    permSummary = `${used.size} 个前端权限点在后端 ${declared.size} 个声明中`
+  }
+} else {
+  warnings.push(
+    '未提供 BACKEND_MODEL，已跳过"菜单路径有页面、权限点已声明"的校验。' +
+      '请通过 make check-web-deps 运行。',
+  )
+}
+
 // ------------------------------------------------------------ 装配清单校验
 
 const modulesEnv = (process.env.MODULES ?? '').trim()
@@ -297,5 +399,7 @@ const total = mods.filter((m) => m.deps.length > 0).length
 console.log(
   `前端模块依赖校验通过：${mods.length} 个模块，其中 ${total} 个声明了跨模块依赖` +
     (modulesEnv ? `，装配清单 ${modulesEnv.split(/\s+/).length} 个模块一致` : '') +
-    (BACKEND_MODULES.length ? `，全部名字在后端 ${BACKEND_MODULES.length} 个模块中` : ''),
+    (BACKEND_MODULES.length ? `，全部名字在后端 ${BACKEND_MODULES.length} 个模块中` : '') +
+    (checkedMenus ? '，菜单均有对应页面' : '') +
+    (permSummary ? `，${permSummary}` : ''),
 )

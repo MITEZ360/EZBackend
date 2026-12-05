@@ -202,6 +202,19 @@ type ConfigItem struct {
 
 发布粒度是**命名空间整体**，不是单 key——客户端按命名空间订阅，单 key 发布会把订阅语义复杂化。灰度按实例标签选择，不做按 key 灰度。
 
+**这份配置服务于谁，必须写清楚**：`config:<namespace>` 分区是给**接入治理面的服务**（其他语言的服务、Tenon 之外的应用）下发业务配置的口子。Tenon 自身实例的运行参数不在这里——它们存在 `runtime_config` 表，由 `configcenter` 模块编辑、`config.Apply` 原地覆盖并触发 `OnChange` 回调；多实例之间靠 `cluster` 的 `reload-config` 指令纠偏。
+
+两者是不同消费者，不是同一件事的两套实现：
+
+| | 治理面配置中心（`govconfig`） | 运行参数（`configcenter`） |
+| --- | --- | --- |
+| 作用对象 | 订阅治理面的外部/接入服务 | Tenon 自身进程 |
+| 生效方式 | 订阅方按快照 `config:<ns>` 拉取 | `config.Apply` 原地覆盖 + 热更新回调 |
+| 跨实例一致性 | 控制面发布 + 快照版本 | 共享库 + `cluster` 下发重载指令 |
+| 界面入口 | 服务治理 / 配置中心 | 系统运维 / 运行参数 |
+
+`Snapshot.Config(namespace)` 目前没有 Tenon 自身的调用方，这是有意的：Tenon 不做自己配置的第二个消费者。将来若要让 Tenon 自身也订阅治理面配置，需要先把 `configcenter` 的来源切过去，而不是让两边同时写。
+
 ## 6. 数据面
 
 ### 6.1 读路径

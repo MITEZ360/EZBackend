@@ -41,4 +41,6 @@ web/*.tsbuildinfo
 # 前端构建产物不入库，但保留占位文件：
 # web/embed.go 用 //go:embed all:dist 打包界面，目录为空会导致 go build 失败。
 web/dist/*
+# 构建中间产物：后端模块结构导出（菜单/权限点），供前端校验读取
+web/.cache/
 !web/dist/.gitkeep

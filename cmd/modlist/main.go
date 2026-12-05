@@ -9,6 +9,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -19,14 +20,24 @@ import (
 
 func main() {
 	// -names 只输出模块名（空格分隔），供前端校验脚本比对"这个前端模块在后端
-	// 真的存在"。人类可读的表格不适合被脚本解析，所以分成两个输出形态。
+	// 真的存在"。人类可读的表格不适合被脚本解析，所以分成几个输出形态。
 	namesOnly := flag.Bool("names", false, "只输出全部可装配模块名（空格分隔）")
+	jsonOut := flag.String("json", "", "把模块结构（含菜单与权限点）写成 JSON，供构建期校验；- 表示标准输出")
+	root := flag.String("root", ".", "仓库根目录，用于定位 internal/modules 并扫描权限点")
 	flag.Parse()
 
 	if *namesOnly {
 		names := modulekit.Names()
 		sort.Strings(names)
 		fmt.Println(strings.Join(names, " "))
+		return
+	}
+
+	if *jsonOut != "" {
+		if err := writeModelJSON(*jsonOut, buildModel(*root)); err != nil {
+			fmt.Fprintf(os.Stderr, "导出模块结构失败: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 

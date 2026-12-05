@@ -199,8 +199,8 @@ export default {
 
   // 配置中心
   '配置中心': 'Config center',
-  '按命名空间管理业务配置，发布后由数据面按版本号增量拉取；密钥类配置加密存储，下发前解密':
-    'Manage business config by namespace; the data plane pulls revisions incrementally. Secrets are stored encrypted and decrypted before delivery',
+  '给接入治理面的服务下发配置：按命名空间管理，发布后由订阅方按版本号拉取；密钥类配置加密存储，下发前解密。Tenon 自身的运行参数不在这里':
+    "Config delivered to services that subscribe to Tenon governance: managed by namespace, pulled by version after publish; secrets encrypted at rest and decrypted before delivery. Tenon's own runtime parameters live elsewhere",
   '新建命名空间': 'New namespace',
   '命名空间': 'Namespaces',
   '无描述': 'No description',

@@ -193,7 +193,8 @@ swagger 与真实路由就重新对齐，不需要手写注解。同名方法命
 
 ```bash
 cd web && pnpm typecheck           # 路由与模块契约的类型错误
-make check-web-deps                # 跨模块接口依赖：声明 ↔ 实际 import ↔ 装配清单
+make check-web-deps                # 六道检查：模块名 / 菜单路径 / 权限点 / 接口依赖
+make backend-model                 # 单独导出后端模块结构，是上面第 5、6 道的数据源
 make build                         # 全量：前端 + 二进制
 make dist-base                     # 裁剪：确认未选模块的页面 chunk 不存在
 ```
@@ -209,10 +210,16 @@ make dist-base                     # 裁剪：确认未选模块的页面 chunk 
    `go run ./cmd/modlist -names` 导出）。查不到就是幽灵模块：目录会被
    `module-filter` 永久裁掉，页面写好了、路由永不生效、构建却成功——这类问题
    以前只能靠"为什么这个页面打不开"发现。
+5. 后端每个 `Type: model.MenuPage` 的菜单路径，必须被前端某个模块的 `path`
+   覆盖（`BACKEND_MODEL`，由 `make backend-model` 生成）。漏了就是点开菜单
+   一片空白，而构建完全正常。
+6. 前端写死的 `v-perm="'x:y:z'"` 必须是后端声明过的权限点（菜单 `Perm` 或路由
+   `.Perm(...)`）。写错一个字母，按钮永远不显示，也不会报任何错。动态拼接的
+   `v-perm` 脚本无法判定，会打一条警告指出盲区，不假装校验过了。
 
-`make web` 会把这四道检查串在 `vite build` 之前，`make verify` 也包含它。
+`make web` 会把这六道检查串在 `vite build` 之前，`make verify` 也包含它。
 反向的"后端有模块、前端没页面"不报错（`auth` 就没有前端模块，登录页属应用壳），
-只打一行提示。
+"前端页面不是菜单入口"也不报错（如工作流设计页、自助注册），只打提示。
 
 裁剪是否真的生效，看产物而不是看页面：
 
