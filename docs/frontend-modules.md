@@ -198,15 +198,21 @@ make build                         # 全量：前端 + 二进制
 make dist-base                     # 裁剪：确认未选模块的页面 chunk 不存在
 ```
 
-`make check-web-deps` 跑的是 `web/scripts/check-module-deps.mjs`，三道检查：
+`make check-web-deps` 跑的是 `web/scripts/check-module-deps.mjs`，四道检查：
 
 1. 页面 import 的接口对象必须能在 `API_MODULES` 里查到归属模块（新增接口要登记，
    漏登记即失败，防止悄悄绕过）；
 2. 模块 `index.ts` 声明的 `backendDeps` 必须与页面实际用到的完全一致——少了是
    漏声明，多了是过期声明，两者都报错；
-3. 设置了 `MODULES` 环境变量时，清单里每个模块的硬依赖必须也在清单内。
+3. 设置了 `MODULES` 环境变量时，清单里每个模块的硬依赖必须也在清单内；
+4. 每个前端模块的 `name` 必须在后端可装配模块里（`MODULE_NAMES`，由
+   `go run ./cmd/modlist -names` 导出）。查不到就是幽灵模块：目录会被
+   `module-filter` 永久裁掉，页面写好了、路由永不生效、构建却成功——这类问题
+   以前只能靠"为什么这个页面打不开"发现。
 
-`make web` 会把这三道检查串在 `vite build` 之前，`make verify` 也包含它。
+`make web` 会把这四道检查串在 `vite build` 之前，`make verify` 也包含它。
+反向的"后端有模块、前端没页面"不报错（`auth` 就没有前端模块，登录页属应用壳），
+只打一行提示。
 
 裁剪是否真的生效，看产物而不是看页面：
 

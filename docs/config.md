@@ -482,7 +482,7 @@ func main() { bootstrap.Main(acme.Name) }
 | --- | --- | --- | --- |
 | 静态 | 业务模块之间不得实体导入（白名单为空，零例外） | `make check-arch` | 构建失败 |
 | 装配 | 模块依赖闭包完整、`Need` 的提供方在消费方依赖闭包里 | `make check-dist` / 进程启动 | 闭包不完整直接报错；服务索取不一致阻断启动 |
-| 前端 | 页面 import 的接口 ↔ 模块名 ↔ 产品清单 三方一致 | `make web`、`make verify` | 构建失败 |
+| 前端 | 模块名在后端存在、页面 import 的接口 ↔ 归属模块 ↔ 声明 ↔ 产品清单 一致 | `make web`、`make verify` | 构建失败 |
 
 前端清单也不再单独维护：`make web PRODUCT=tenon-base` 会执行
 `go run ./cmd/tenon-base -print-modules` 取回后端编译进来的模块名，

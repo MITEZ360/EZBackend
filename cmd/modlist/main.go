@@ -7,6 +7,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"sort"
 	"strings"
@@ -17,6 +18,18 @@ import (
 )
 
 func main() {
+	// -names 只输出模块名（空格分隔），供前端校验脚本比对"这个前端模块在后端
+	// 真的存在"。人类可读的表格不适合被脚本解析，所以分成两个输出形态。
+	namesOnly := flag.Bool("names", false, "只输出全部可装配模块名（空格分隔）")
+	flag.Parse()
+
+	if *namesOnly {
+		names := modulekit.Names()
+		sort.Strings(names)
+		fmt.Println(strings.Join(names, " "))
+		return
+	}
+
 	fmt.Println("可装配的模块（* 常驻不可裁剪，+ 默认发行版不含）：")
 	optional := map[string]bool{}
 	for _, name := range catalog.Optional {

@@ -7,7 +7,7 @@
  * 用户点开页面看到 404 才暴露。后端有 routekit 的装配末尾审计兜底，前端
  * 一直没有对应的闸门。
  *
- * 三道检查：
+ * 四道检查：
  *
  *   1. 漏登记：页面实际 import 的接口对象，必须能查到归属模块；
  *      查不到就报错，逼着补 API_MODULES（新增接口不许悄悄绕过）。
@@ -16,10 +16,17 @@
  *   3. 装配不符：装配清单（MODULES 环境变量）里每个模块声明的
  *      backendDeps 必须都在清单内，否则该发行版会带着"页面在、接口 404"
  *      的组合出厂。
+ *   4. 幽灵模块：前端 web/src/modules/<name> 的 name 必须在后端可装配模块里
+ *      （MODULE_NAMES 环境变量，由 `go run ./cmd/modlist -names` 导出）。
+ *      否则这个目录会被 module-filter 永久裁掉：页面代码写了、路由永远不生效、
+ *      构建也不报错——只在"为什么这个页面打不开"的时候才发现。
  *
  * 用法：
- *   node scripts/check-module-deps.mjs                     # 只做 1、2
- *   MODULES="user role configcenter" node scripts/...      # 连 3 一起做
+ *   make check-web-deps                                     # 四项全做
+ *   MODULES="..." MODULE_NAMES="..." node scripts/check-module-deps.mjs
+ *
+ * MODULE_NAMES 缺失时降级为"只做 1~3"并打印警告：单独手动跑脚本调试时可以
+ * 不带，但 Makefile 与 CI 一定带上，不让这条路变成绕过校验的后门。
  */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -70,9 +77,23 @@ const AGGREGATE_FILES = new Set(['ops.ts', 'system.ts'])
 /** 基础设施文件：不承载业务接口，不参与依赖推断 */
 const IGNORED_API_FILES = new Set(['client.ts', 'types.ts'])
 
+/**
+ * 纯前端模块：有自己的页面与路由，但后端没有同名模块（例如只调公开接口的
+ * 帮助中心）。默认为空——真要加一个，得在后端找不到同名模块的理由。
+ */
+const FRONT_ONLY_MODULES = new Set([])
+
+/** 后端可装配模块名（空格/逗号分隔）。为空表示未提供，第 4 项校验跳过 */
+const BACKEND_MODULES = (process.env.MODULE_NAMES ?? '')
+  .split(/[\s,]+/)
+  .map((s) => s.trim())
+  .filter(Boolean)
+
 /** 前端模块目录即"已知后端模块"的名单，用来校验推断出的名字是否真实存在 */
 const KNOWN_MODULES = new Set(
-  readdirSync(join(SRC, 'modules')).filter((n) => statSync(join(SRC, 'modules', n)).isDirectory()),
+  BACKEND_MODULES.length
+    ? BACKEND_MODULES
+    : readdirSync(join(SRC, 'modules')).filter((n) => statSync(join(SRC, 'modules', n)).isDirectory()),
 )
 
 /** 把一个接口对象解析成后端模块名；无法确定时记错误并返回 null */
@@ -214,6 +235,33 @@ for (const entry of readdirSync(modulesDir)) {
   mods.push({ name: entry, deps: [...hard], optional: [...soft] })
 }
 
+// ---------------------------------------------------------- 幽灵模块校验
+
+if (BACKEND_MODULES.length) {
+  const backend = new Set(BACKEND_MODULES)
+  for (const m of mods) {
+    if (backend.has(m.name) || FRONT_ONLY_MODULES.has(m.name)) continue
+    errors.push(
+      `前端模块「${m.name}」（src/modules/${m.name}/index.ts）在后端没有同名模块。` +
+        `它会被 module-filter 永久裁掉：页面写好了、路由永远不生效、构建还不报错。` +
+        `要么删掉这个目录，要么给后端加 internal/modules/${m.name}，` +
+        `确实是纯前端页面的登记进 FRONT_ONLY_MODULES。`,
+    )
+  }
+  // 反过来"后端有、前端没有"是正常的（auth 就没有前端模块，登录页属应用壳），
+  // 只做提示不做拦截。
+  const front = new Set(mods.map((m) => m.name))
+  const noFront = BACKEND_MODULES.filter((n) => !front.has(n))
+  if (noFront.length) {
+    warnings.push(`后端有模块但前端没有对应页面（正常，可能由应用壳承载）：${noFront.join(' ')}`)
+  }
+} else {
+  warnings.push(
+    '未提供 MODULE_NAMES（后端模块清单），已跳过"前端模块名在后端是否存在"的校验。' +
+      '请通过 make check-web-deps 运行，手动执行时补 MODULE_NAMES="$(go run ./cmd/modlist -names)"。',
+  )
+}
+
 // ------------------------------------------------------------ 装配清单校验
 
 const modulesEnv = (process.env.MODULES ?? '').trim()
@@ -248,5 +296,6 @@ if (errors.length) {
 const total = mods.filter((m) => m.deps.length > 0).length
 console.log(
   `前端模块依赖校验通过：${mods.length} 个模块，其中 ${total} 个声明了跨模块依赖` +
-    (modulesEnv ? `，装配清单 ${modulesEnv.split(/\s+/).length} 个模块一致` : ''),
+    (modulesEnv ? `，装配清单 ${modulesEnv.split(/\s+/).length} 个模块一致` : '') +
+    (BACKEND_MODULES.length ? `，全部名字在后端 ${BACKEND_MODULES.length} 个模块中` : ''),
 )
