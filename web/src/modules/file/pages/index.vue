@@ -55,10 +55,13 @@ const uploading = ref(false)
 const uploadDone = ref(0)
 const uploadFailed = ref(0)
 
+// 只做文件选择框的过滤，真正说了算的是后端 storage.allow_ext（默认清单见
+// internal/modules/file/service.go）。两边保持一致，避免"能选却不能传"。
+// 不含 .svg：它是可执行脚本的文档类型，放在同源静态目录会形成存储型 XSS。
 const ACCEPT = [
-  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.pdf', '.doc', '.docx',
-  '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.csv', '.md', '.zip', '.rar', '.7z',
-  '.mp4', '.mp3',
+  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.pdf', '.doc', '.docx',
+  '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.csv', '.md', '.json', '.xml',
+  '.zip', '.rar', '.7z', '.tar', '.gz', '.mp4', '.mp3', '.wav',
 ]
 const MAX_SIZE = 20 * 1024 * 1024
 

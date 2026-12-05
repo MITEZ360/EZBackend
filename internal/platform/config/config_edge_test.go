@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -181,8 +182,26 @@ func TestShippedConfigsLoad(t *testing.T) {
 		name := filepath.Base(path)
 		// oauth 示例文件是片段，只有 provider 段，不保证是完整配置；
 		// 但它们同样必须能加载，所以不做例外。
+		//
+		// 故意不写 jwt.secret 的模板（config.min.yaml 就是）在 prod 下会被拒：
+		// 仓库里的占位串不允许当生产密钥。这类文件按真实部署方式注入密钥后
+		// 再校验，既守住"生产必须显式配密钥"，也守住"模板结构本身能加载"。
+		if raw, err := os.ReadFile(path); err == nil && !hasSecretLine(string(raw)) {
+			t.Setenv("TENON_JWT_SECRET", "0123456789abcdef0123456789abcdef")
+		}
 		if _, err := Load(path); err != nil {
 			t.Fatalf("%s 加载失败: %v", name, err)
 		}
 	}
+}
+
+// hasSecretLine 判断配置里是否有生效的 jwt.secret 行（注释掉的示例不算）。
+func hasSecretLine(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		s := strings.TrimSpace(line)
+		if strings.HasPrefix(s, "secret:") {
+			return true
+		}
+	}
+	return false
 }

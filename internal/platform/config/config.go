@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -253,32 +252,16 @@ func (d Docs) EffectivePath() string {
 }
 
 // App 应用基础信息。
+//
+// 这里只放"这套部署是什么"的最小事实：叫什么、什么环境、什么版本、哪个时区。
+// 环境切换清单、地址、配色这些会变的运营数据一律进数据库（system 模块的
+// 环境设置页），配置里不再声明——配置越短，迁移和排错越不会出错。
 type App struct {
 	Name        string `mapstructure:"name"`
 	Env         string `mapstructure:"env"` // dev / test / prod
 	Version     string `mapstructure:"version"`
 	Description string `mapstructure:"description"`
 	Timezone    string `mapstructure:"timezone"`
-	// Environments 声明这套部署可以跳转到的环境（含自己），启动时同步进
-	// 环境清单表。放在配置而不是只放数据库，是为了让「有哪些环境」跟着
-	// 部署走：同一份框架产出的每个项目、每套部署拷同一段声明，就有一致的
-	// 切换列表，不必在每套环境里手工录一遍。
-	Environments []AppEnvironment `mapstructure:"environments"`
-}
-
-// AppEnvironment 是配置里声明的一个环境。
-//
-// 声明的是结构性信息——有哪些环境、地址是什么；名称、主题色、排序、启停
-// 属于运营字段，首次建记录时用作初值，之后以管理端改的为准，重启不会被打回。
-// 这与内置菜单的同步规则一致（结构跟着代码走，运营字段归管理员）。
-type AppEnvironment struct {
-	Env    string `mapstructure:"env"`
-	Name   string `mapstructure:"name"`
-	Scheme string `mapstructure:"scheme"`
-	Host   string `mapstructure:"host"`
-	Port   int    `mapstructure:"port"`
-	Color  string `mapstructure:"color"`
-	Sort   int    `mapstructure:"sort"`
 }
 
 // Server HTTP 服务参数。
@@ -676,10 +659,24 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 	v.SetEnvPrefix("TENON")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
-	// 切片类型字段在配置文件中缺省时需要显式绑定，环境变量才会参与 Unmarshal
-	for _, key := range []string{
+	// 环境变量优先级高于配置文件，但 viper 的 Unmarshal 并不完全照这个规则走：
+	// 只登记过默认值的键才合并 env，切片还会丢掉逗号分隔。所以这里对每个键
+	// 显式判一次环境变量并 v.Set（Set 的优先级最高，Unmarshal 一定拿到），
+	// 切片交给 BindEnv 由 viper 按逗号切分。
+	//
+	// env 名必须显式给出：单参 BindEnv 不套 EnvKeyReplacer，jwt.secret 会被
+	// 拼成 TENON_JWT.SECRET。
+	envName := func(key string) string {
+		return "TENON_" + strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+	}
+	sliceKeys := map[string]bool{
+		"micro.modules": true, "micro.registry.endpoints": true,
+		"storage.allow_ext": true, "cors.allow_origins": true,
+	}
+	// 后半段是没有默认值、配置里也可能缺省的键（敏感项与容器注入项），
+	// AllKeys 看不到，所以并进来一起处理。
+	for _, key := range append(v.AllKeys(), []string{
 		"micro.modules", "micro.registry.endpoints", "storage.allow_ext", "cors.allow_origins",
-		// 敏感项与部署相关项显式绑定环境变量，容器里无需改配置文件
 		"db.driver", "db.dsn",
 		"redis.addr", "redis.password", "redis.username",
 		"storage.type", "storage.local_dir", "storage.base_url",
@@ -693,7 +690,6 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 		"oauth.enabled", "oauth.callback_base", "oauth.frontend_path", "oauth.state_ttl",
 		"docs.enabled", "docs.path",
 		"cluster.enabled", "cluster.name", "cluster.advertise_addr",
-		// 可选模块（cnauth / recharge）用到的凭据，容器里直接注入
 		"cn.register_enabled", "cn.sms_login_enabled", "cn.code_ttl", "cn.code_length", "cn.daily_send_limit",
 		"sms.enabled", "sms.provider", "sms.access_key_id", "sms.access_key_secret", "sms.sign_name",
 		"sms.template_code", "sms.region", "sms.endpoint",
@@ -702,10 +698,19 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 		"payment.wechat.notify_url", "payment.wechat.sign_type", "payment.wechat.sandbox",
 		"payment.alipay.enabled", "payment.alipay.app_id", "payment.alipay.private_key",
 		"payment.alipay.public_key", "payment.alipay.notify_url", "payment.alipay.return_url", "payment.alipay.sandbox",
-	} {
-		_ = v.BindEnv(key)
+		"jwt.secret", "security.internal_token", "security.data_encrypt_key",
+		"server.tls_cert", "server.tls_key", "micro.registry.dns_suffix", "gov.control_url",
+	}...) {
+		env := envName(key)
+		if _, ok := os.LookupEnv(env); !ok {
+			continue
+		}
+		if sliceKeys[key] {
+			_ = v.BindEnv(key, env)
+			continue
+		}
+		v.Set(key, os.Getenv(env))
 	}
-
 	cfg := &Config{}
 	for k, val := range overrides {
 		// viper 的 Set 支持点分路径，且优先级高于配置文件与环境变量。
@@ -917,11 +922,6 @@ func (c *Config) Validate() error {
 	if err := validateLogLevel(c.Log.Level); err != nil {
 		return err
 	}
-	// 环境清单写错不会报错，只会让页头多出一个打不开的入口，或者悄悄少一个
-	// 环境——等切换时才发现跳不过去。启动即拦下。
-	if err := validateAppEnvironments(c.App.Environments); err != nil {
-		return err
-	}
 	// 时区错会让日志、cron、备份全部偏掉，启动时就该拒绝。
 	if tz := strings.TrimSpace(c.App.Timezone); tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {
@@ -1022,6 +1022,9 @@ func (c *Config) Validate() error {
 			for _, weak := range []string{
 				DefaultJWTSecret,
 				"请务必在生产环境替换为至少32位的随机字符串-tenon-default-secret",
+				// 曾在 config.min.yaml 里当示例的串：长度够、看起来像密钥，
+				// 最容易被原样带上生产。
+				"please-change-this-to-a-random-string-of-32-chars",
 			} {
 				if strings.EqualFold(strings.TrimSpace(c.JWT.Secret), weak) {
 					return fmt.Errorf("生产环境必须显式配置 jwt.secret，不能使用内置默认值或仓库占位符")
@@ -1057,44 +1060,6 @@ func validateLogLevel(level string) error {
 	default:
 		return fmt.Errorf("log.level 非法: %s（可选 debug / info / warn / error）", level)
 	}
-}
-
-// 环境标识与配色的形态规则。设置页（system 模块）用的是同一对正则，
-// 配置层不能反向依赖业务模块，因此各留一份——两边都改才是改对了。
-var (
-	envCodePattern  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-	envColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-)
-
-// validateAppEnvironments 校验 app.environments。
-//
-// 这里的规则与环境设置页的入参校验同源（标识、配色、地址形态），区别只是
-// 报错要带上下标：配置文件里一行写错，只有下标能指出是哪一行。
-func validateAppEnvironments(list []AppEnvironment) error {
-	seen := make(map[string]struct{}, len(list))
-	for i, e := range list {
-		id := strings.TrimSpace(e.Env)
-		if !envCodePattern.MatchString(id) {
-			return fmt.Errorf("app.environments[%d].env 非法: %q（小写字母开头，可含小写字母、数字、下划线、短横线）", i, e.Env)
-		}
-		if _, dup := seen[id]; dup {
-			return fmt.Errorf("app.environments 中环境标识重复: %s", id)
-		}
-		seen[id] = struct{}{}
-		if s := strings.ToLower(strings.TrimSpace(e.Scheme)); s != "" && s != "http" && s != "https" {
-			return fmt.Errorf("app.environments[%d].scheme 非法: %s（可选 http / https）", i, e.Scheme)
-		}
-		if e.Port < 0 || e.Port > 65535 {
-			return fmt.Errorf("app.environments[%d].port 非法: %d", i, e.Port)
-		}
-		if c := strings.TrimSpace(e.Color); c != "" && !envColorPattern.MatchString(c) {
-			return fmt.Errorf("app.environments[%d].color 需为 #RRGGBB: %s", i, e.Color)
-		}
-		if h := strings.TrimSpace(e.Host); strings.Contains(h, "://") || strings.Contains(h, "/") {
-			return fmt.Errorf("app.environments[%d].host 只填 IP 或域名，不要带协议与路径: %s", i, e.Host)
-		}
-	}
-	return nil
 }
 
 // validateGov 校验治理面订阅参数。
@@ -1226,6 +1191,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("storage.local_dir", "data/uploads")
 	v.SetDefault("storage.base_url", "/uploads")
 	v.SetDefault("storage.max_size", 20<<20)
+	// S3 默认走 https：没有哪个对象存储会让人用明文传文件，漏配这一项不该
+	// 静默降级成 http。
+	v.SetDefault("storage.s3.use_ssl", true)
 
 	v.SetDefault("mail.port", 587)
 	v.SetDefault("mail.tls", true)
@@ -1267,6 +1235,12 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("backup.enabled", true)
 	v.SetDefault("backup.dir", "data/backups")
 	v.SetDefault("backup.retain", 7)
+	// GFS 四档默认全开：小时/天/周/月各留一份，比"只留最近 N 份"更能扛住
+	// 「连续改坏一天数据」这种情况。四档全为 0 时才退回 retain 兜底。
+	v.SetDefault("backup.retain_hourly", 24)
+	v.SetDefault("backup.retain_daily", 14)
+	v.SetDefault("backup.retain_weekly", 8)
+	v.SetDefault("backup.retain_monthly", 12)
 	v.SetDefault("backup.compress", true)
 	v.SetDefault("backup.mysql_dump", "mysqldump")
 	v.SetDefault("backup.mysql_restore", "mysql")
@@ -1291,6 +1265,18 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("gov.drain_delay", 5*time.Second)
 	v.SetDefault("cluster.heartbeat", "15s")
 	v.SetDefault("cluster.offline_after", "45s")
+
+	// 下面这些键"空"本身有意义（未配置 ≠ 配置为空串），但必须登记默认值：
+	// viper 的 Unmarshal 只认识「已登记的键」，仅 BindEnv 不够——环境变量在
+	// Get 上能读到，进不了结构体。（jwt.secret 尤其要紧：容器里全靠
+	// TENON_JWT_SECRET 注入，不登记就静默用默认值，prod 直接拒绝启动。）
+	v.SetDefault("jwt.secret", DefaultJWTSecret)
+	v.SetDefault("security.internal_token", "")
+	v.SetDefault("security.data_encrypt_key", "")
+	v.SetDefault("server.tls_cert", "")
+	v.SetDefault("server.tls_key", "")
+	v.SetDefault("micro.registry.dns_suffix", "")
+	v.SetDefault("gov.control_url", "")
 
 	// 可选模块默认值：注册/短信登录/支付全部关闭，升级不会意外开放入口。
 	v.SetDefault("cn.register_enabled", false)

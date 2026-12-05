@@ -67,7 +67,7 @@ function clear() {
 
     <div class="ops">
       <div class="row">
-        <el-upload :show-file-list="false" accept="image/*" :http-request="doUpload">
+        <el-upload :show-file-list="false" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp" :http-request="doUpload">
           <el-button size="small" :icon="Upload" :loading="uploading">{{ $t('上传图标') }}</el-button>
         </el-upload>
         <el-button v-if="icon" size="small" link type="danger" :icon="Delete" @click="clear">

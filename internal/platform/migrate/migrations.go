@@ -434,7 +434,7 @@ func (r *Runner) definitions() []definition {
 		{
 			Version: 18,
 			Name:    "sys_environment_source",
-			// 环境条目区分来源：config（app.environments 里声明）与 ui（页面新增）。
+			// 环境条目标注地址来源：auto（启动时探测本机 IP）与 ui（页面填的）。
 			// 老库补列并回填 ui——存量记录都是管理员手工录的，语义不变。
 			Up: func(ctx context.Context, db *gorm.DB) error {
 				m := db.WithContext(ctx).Migrator()

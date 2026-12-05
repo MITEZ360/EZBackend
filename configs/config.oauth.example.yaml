@@ -17,8 +17,6 @@ oauth:
   enabled: true
   # 部署在网关或域名后必填；留空按请求 Host 推断（仅适合本地开发）
   callback_base: "https://console.example.com"
-  frontend_path: /oauth/callback
-  state_ttl: 10m
 
   providers:
     # -------------------------------------------------------------- GitHub

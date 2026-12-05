@@ -261,6 +261,42 @@
     display: inline-flex;
     align-items: center;
   }
+
+  /* 操作列按钮：间距只在 gap 里给一处，按钮自身不再带水平内边距。
+     link 按钮默认 2px、text 按钮默认 11px 内边距，再叠加
+     `.el-button + .el-button` 的 12px 外边距，相邻文字能拉开 16~34px，
+     一条 4 个按钮的列仅空隙就吃掉 100px。这里统一收敛到 8px，
+     列宽随之可收窄——全局生效，各页不需要再写一遍。 */
+  .cell {
+    > .el-button.is-link,
+    > .el-button.is-text {
+      padding-left: 0;
+      padding-right: 0;
+    }
+
+    > .el-button.is-link + .el-button.is-link,
+    > .el-button.is-link + .el-button.is-text,
+    > .el-button.is-text + .el-button.is-link,
+    > .el-button.is-text + .el-button.is-text {
+      margin-left: 8px;
+    }
+  }
+}
+
+/* 操作列容器：一层 flex 统一间距。
+   挂 tooltip 的按钮外面必须包一层 span（Element Plus 只认单元素触发器），
+   此时 `.el-button + .el-button` 断链，同一列会出现两套间距；用容器 gap
+   兜住，行与行才对得齐。 */
+.row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  .el-button {
+    margin-left: 0;
+    padding: 2px 0;
+  }
 }
 
 .el-table--border .el-table__cell {

@@ -1,34 +1,23 @@
-# 服务形态：只暴露指定业务模块，可横向扩展成独立服务
+# 服务形态：只暴露指定业务模块，可横向扩展成独立服务。
+# 多副本部署时把 db.driver/dsn 换成 MySQL/PostgreSQL，并填 redis.addr 共享状态。
 app:
   name: Tenon 用户服务
   env: dev
+
 server:
   port: 9001
-  mode: release
+
 log:
-  level: info
-  dir: logs
   filename: tenon-user.log
-jwt:
-  secret: "请务必在生产环境替换为至少32位的随机字符串-tenon-default-secret"
-  issuer: tenon
-db:
-  # 留空按 dsn 推断；多实例部署请改用 MySQL / PostgreSQL
-  driver: ""
-  dsn: data/tenon.db
-redis:
-  # 服务形态通常多副本，建议填写地址启用 Redis；留空则为单实例本地缓存
-  addr: ""
-  # addr: "127.0.0.1:6379"
-storage:
-  type: auto
+
 runtime:
-  stateless: auto
-  instances: 2
+  instances: 2              # 预期副本数，集群模块据此算负载与心跳阈值
+
 micro:
   mode: service
   modules: [user, role, dept, membership, monitor]
   registry:
-    type: static
     endpoints:
       - "tenon-core=127.0.0.1:9000"
+
+# jwt.secret 走默认值：生产必须显式配置（≥32 位，推荐 TENON_JWT_SECRET 注入）。

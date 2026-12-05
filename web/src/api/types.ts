@@ -719,7 +719,9 @@ export interface EnvRow {
   color: string
   /** 本环境由服务端按 app.env 判定，前端只读 */
   current: boolean
-  /** config：地址由配置文件 app.environments 声明（不可改地址、不可删）；ui：页面新增 */
+  /** 协议与端口由部署决定、页面不可改（本环境且没有前置网关时为 true） */
+  addressLocked: boolean
+  /** auto：地址是启动时探测本机 IP 填入的（会跟随网段）；ui：页面填的，不再自动覆盖 */
   source: string
   sort: number
   status: number

@@ -49,51 +49,35 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `app.name` | `Tenon 企业服务端框架` | 服务名，写入日志与网关调用方标识 |
-| `app.env` | `dev` | `dev` / `test` / `prod`（也可自定义 `staging`）；`prod` 会启用额外的安全校验。**同时是环境清单里"我是谁"的判定依据**：指向 `app.environments` 里的某一条，控制台启动时按它找到对应记录并置为当前，页头显示该记录的名称与主题色 |
+| `app.env` | `dev` | `dev` / `test` / `prod`（也可自定义 `staging`）；`prod` 会启用额外的安全校验。**同时是"我是谁"的判定依据**：启动时按它在环境清单里找到对应记录并置为当前，页头显示该记录的名称与主题色 |
 | `app.version` | 构建注入版本 | 版本号，健康检查返回，同时是实例注册到服务目录时自报的 `version`——**灰度分流按它匹配**。默认取 `-X pkg/version.Version`（`make VERSION=1.1.0 build`），配置里写死则覆盖 |
 | `app.timezone` | `Asia/Shanghai` | IANA 时区名。启动时设为进程 `time.Local`，统一影响 GORM 时间戳、cron 调度、备份文件名、会员到期解析等；非法值启动失败 |
-| `app.environments` | 空 | 可跳转的环境清单，见下。框架级配置：**所有项目共用同一段声明**，写在各自部署的配置文件里即可 |
 
-### app.environments（环境清单）
+### 环境清单在哪
 
-页头右上角的环境切换读这张清单。"有哪些环境、地址是什么"由配置声明，
-"叫什么、什么配色、排第几、启停"在「系统管理 → 环境设置」里改。
+不在配置里。清单只存在数据库（`sys_environment` 表），在「系统管理 → 环境设置」
+里维护；配置只提供两件部署事实：
 
-```yaml
-app:
-  env: dev                 # 我是谁：指向下面某一条，决定 current
-  environments:
-    - env: dev
-      name: 开发环境
-      scheme: http         # http / https，缺省 http
-      host: 127.0.0.1      # 只填 IP 或域名
-      port: 9020           # 0 或协议默认端口时拼 URL 会省略
-      color: "#6366f1"     # #RRGGBB，缺省按标识取默认色
-      sort: 1
-```
+| 配置 | 决定 |
+| --- | --- |
+| `app.env` | 这套部署是谁：启动时按它把对应记录标成 `current`，页头显示其名称与主题色 |
+| `server.port` / `server.tls_cert`+`tls_key` | 本环境入口的端口与协议（http / https） |
 
-| 键 | 必填 | 说明 |
-| --- | --- | --- |
-| `env` | 是 | 环境标识，小写字母开头，可含小写字母/数字/下划线/短横线；全局唯一 |
-| `name` | 否 | 展示名，缺省按标识取（`dev` → 开发环境） |
-| `scheme` | 否 | `http` / `https`，缺省 `http` |
-| `host` | 否 | IP 或域名，**不带协议与路径**（带了启动失败） |
-| `port` | 否 | 0~65535，0 表示用协议默认端口 |
-| `color` | 否 | `#RRGGBB`，缺省按标识取（`prod` 红、`test` 橙、`dev` 靛） |
-| `sort` | 否 | 升序排列，本环境始终排第一 |
+启动流程（`EnsureCurrent`）：
 
-同步规则（与内置菜单一致：结构跟着配置走，运营字段归管理员）：
+- `app.env` 指向的记录不存在 → 补一条，名称/配色按标识取默认值，主机名用探测到的
+  本机 IP（`source=auto`）；
+- 已存在 → 强制对齐协议与端口（页面改不了，改了也会被 409 拦）；主机名只在
+  `source=auto` 时跟随探测结果，管理员手填过（`source=ui`）就不再覆盖；
+- 本机有多个网卡时不做猜测：页面上可以改主机名，也能从「本机候选 IP」下拉里选
+  （`GET /api/v1/environments/local-ips`）。
+- 例外是**前面有网关**（`server.trust_proxy: true`）：进程监听的端口不再等于对外
+  入口，此时页面可以覆盖协议与端口，启动也不会再按 `server.port` 打回；没开这个
+  开关就锁死，改了返回 409。
 
-- 配置里新出现的环境 → 建记录，`source=config`；
-- 已存在的 → 只对齐 `scheme` / `host` / `port`，名称、主题色、排序、启停保持管理员改过的值；
-- 配置里去掉的 → 记录保留并降回 `source=ui`，页面可删（配置删了数据跟着删不可逆，
-  配置回滚时还得再录一遍）；
-- 配置条目的标识与地址在页面上只读（`PUT`/`DELETE` 返回 409），要改就改配置再重启。
+老配置里如果还留着 `app.environments`，会被忽略（不报错），地址与成员以数据库为准。
 
-不写这一段也能用：`app.env` 指向的环境会自动补一条（名称与配色按标识取默认值），
-只是页头切换列表里只有自己。
-
-## i18n（语言协商）
+## i18n（语言协商）## i18n（语言协商）
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -216,7 +200,7 @@ dsn: host=127.0.0.1 user=tenon password=Tenon@123456 dbname=tenon port=5432 sslm
 | `local_dir` | `data/uploads` | 本地存储根目录，按 `yyyy/MM/dd` 分目录 |
 | `base_url` | `/uploads` | 本地文件对外前缀 |
 | `max_size` | `20971520`（20MB） | 单文件上限 |
-| `allow_ext` | 图片/文档/压缩包/音视频常见后缀 | 扩展名白名单 |
+| `allow_ext` | 见下 | 扩展名白名单；留空即用内置清单 |
 
 对象存储（`s3`）参数，兼容 MinIO、阿里云 OSS、AWS S3、腾讯云 COS：
 
@@ -226,8 +210,13 @@ dsn: host=127.0.0.1 user=tenon password=Tenon@123456 dbname=tenon port=5432 sslm
 | `region` | 区域，MinIO 可留空，AWS 必填 |
 | `bucket` | 桶名，不存在时启动自动创建 |
 | `access_key` / `secret_key` | 访问密钥；都留空时使用云实例角色（IAM） |
-| `use_ssl` | 是否使用 HTTPS（`endpoint` 带 scheme 时以 scheme 为准） |
+| `use_ssl` | 是否使用 HTTPS，默认 `true`（`endpoint` 带 scheme 时以 scheme 为准） |
 | `public_url` | 对外访问前缀，如 CDN 域名；留空按 `endpoint/bucket` 拼接 |
+
+内置白名单：`.jpg .jpeg .png .gif .webp .bmp .pdf .doc .docx .xls .xlsx .ppt
+.pptx .txt .csv .md .json .xml .zip .rar .7z .tar .gz .mp4 .mp3 .wav`。
+**不含 `.svg`**：它是可执行脚本的文档类型，放在同源静态目录会形成存储型 XSS。
+需要放宽就改 `allow_ext`（配置中心可改，保存即生效），但别加回 svg。
 
 ```yaml
 storage:
@@ -670,12 +659,36 @@ n, ok := modulekit.Optional[modulekit.Notifier](c, modulekit.TokenNotify)
 `MAX(version)`，发现变化后自动重新加载，因此不必逐台操作；也可以在
 「集群管理」页手动下发 `reload-config` 立即拉齐。
 
-**最小部署配置**：`configs/config.min.yaml` 只保留端口、数据库、Redis、
-JWT 密钥与节点地址，其余参数启动后在管理端设置。
+**出厂配置的写法**：`configs/*.yaml` 一律只写**非默认值**——本文档表格里那些
+"默认值"不会在文件里重复一遍。所以单看一个配置文件往往只有十几行，读它等于
+读"这套部署与默认值的差异"：
+
+- `config.yaml` / `config.base.yaml` / `config.gov.yaml` / `config.content.yaml`：
+  产品名、端口、日志文件名、库文件；
+- `config.service.yaml` / `config.gateway.yaml`：再加 `micro.*` 形态参数；
+- `config.cn.yaml`：再加国内渠道定义；
+- `config.oauth.example.yaml`：只有 oauth 段的片段，复制进主配置使用。
+
+想加一项参数，先看本文档有没有默认值：有就不要写进文件，需要改时在配置中心
+改；没有默认值的（如 `jwt.secret`）才必须写。
+
+**最小部署配置**：`configs/config.min.yaml` 只保留产品名与环境、端口、数据库、
+Redis 与签发密钥，其余参数启动后在管理端设置。它**故意不写 `jwt.secret`**：
+`env: prod` 下缺密钥直接拒绝启动，就是为了不让"仓库里的占位串"悄悄上生产。
+按 `TENON_JWT_SECRET=<32位随机串>` 注入即可（环境变量优先级高于文件）。
+
+**部署前自检**：`go test ./internal/platform/config/ -run TestShippedConfigsLoad`
+会把 `configs/` 下所有模板加载一遍，模板写错、校验规则改了没跟上，这里先红。
 
 ---
 
 ## 14. 环境变量速查
+
+规则：键名转大写、`.` 换成 `_`、加 `TENON_` 前缀，优先级**高于配置文件**。
+本文档表格里的标量键都支持；切片键（`micro.modules`、`micro.registry.endpoints`、
+`cors.allow_origins`、`storage.allow_ext`）用英文逗号分隔。网关路由有专门的
+`TENON_GATEWAY_ROUTES`（`前缀=服务名`，逗号分隔）。复杂结构（`oauth.providers`、
+`payment.*` 的多层凭据）只能用配置文件或配置中心。
 
 ```bash
 # 数据库
@@ -702,14 +715,14 @@ TENON_SECURITY_INTERNAL_TOKEN="$(openssl rand -hex 24)"
 # 形态
 TENON_MICRO_MODE=service
 TENON_MICRO_MODULES=user,role,dept
-TENON_GATEWAY_ROUTES="/api/v1=tenon-core"
+TENON_GATEWAY_ROUTES="/api/v1=tenon-core"   # 仅网关形态，格式 前缀=服务名
 # 注册发现
 TENON_MICRO_REGISTRY_TYPE=dns
 TENON_MICRO_REGISTRY_DNS_SUFFIX=tenon.svc.cluster.local:9000
 ```
 
-> 切片类型（`micro.modules`、`micro.registry.endpoints`、`cors.allow_origins`、`storage.allow_ext`）
-> 已显式绑定环境变量，用英文逗号分隔即可。
+> 上面这些变量在 `internal/platform/config` 里有用例覆盖；新增一项默认值时
+> 不需要再登记一次——凡是设了默认值的键都会自动接受同名环境变量。
 
 补充：
 

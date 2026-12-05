@@ -42,10 +42,30 @@ function reload() {
 const formVisible = ref(false)
 const editingId = ref('')
 const isEdit = computed(() => Boolean(editingId.value))
-/** 配置声明的条目：标识与地址只读，名称/配色/排序/启停仍可改 */
-const editingLocked = computed(
-  () => isEdit.value && rows.value.find((r) => r.id === editingId.value)?.source === 'config',
+/** 正在编辑的是本环境：标识由 app.env 决定，不可改 */
+const editingCurrent = computed(
+  () => isEdit.value && Boolean(rows.value.find((r) => r.id === editingId.value)?.current),
 )
+/** 协议与端口由部署决定（本环境且没有前置网关），页面不可改；有网关时可覆盖 */
+const addressLocked = computed(
+  () => isEdit.value && Boolean(rows.value.find((r) => r.id === editingId.value)?.addressLocked),
+)
+
+/** 本机候选 IP：编辑本环境时给下拉用，省得运维去命令行查 ifconfig */
+const localIPs = ref<string[]>([])
+async function loadLocalIPs() {
+  if (localIPs.value.length) return
+  try {
+    localIPs.value = (await environmentApi.localIPs()) ?? []
+  } catch {
+    localIPs.value = []
+  }
+}
+
+function suggestHosts(query: string, cb: (items: { value: string }[]) => void) {
+  const q = query.trim()
+  cb(localIPs.value.filter((ip) => !q || ip.includes(q)).map((ip) => ({ value: ip })))
+}
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
 
@@ -95,6 +115,7 @@ function openCreate() {
 
 function openEdit(row: EnvRow) {
   editingId.value = row.id
+  if (row.current) loadLocalIPs()
   Object.assign(form, {
     name: row.name,
     env: row.env,
@@ -183,7 +204,7 @@ onMounted(load)
           <el-tag size="small" effect="plain">{{ $t('本环境') }}</el-tag>
           <code class="self-env">{{ self.env }}</code>
         </div>
-        <p class="self-desc">{{ $t('本环境由配置文件里的 app.env 决定，名称与主题色可改，标识改不了') }}</p>
+        <p class="self-desc">{{ $t('本环境由 app.env 决定，端口与协议来自 server 配置，名称、主机名与主题色可改') }}</p>
       </div>
       <el-button v-if="self.url" :icon="Link" text type="primary" @click="openEnv(self)">
         {{ $t('打开该环境') }}
@@ -218,9 +239,13 @@ onMounted(load)
               <el-tag v-if="row.current" size="small" type="primary" effect="plain">
                 {{ $t('本环境') }}
               </el-tag>
-              <el-tag v-if="row.source === 'config'" size="small" type="info" effect="plain">
-                {{ $t('配置文件') }}
-              </el-tag>
+              <el-tooltip
+                v-if="row.source === 'auto'"
+                :content="$t('地址是启动时探测本机 IP 填入的，换网段会自动跟进；手填后不再覆盖')"
+                placement="top"
+              >
+                <el-tag size="small" type="info" effect="plain">{{ $t('自动地址') }}</el-tag>
+              </el-tooltip>
             </span>
           </template>
         </el-table-column>
@@ -247,41 +272,41 @@ onMounted(load)
           </template>
         </el-table-column>
         <el-table-column prop="sort" :label="$t('排序')" width="80" />
-        <el-table-column :label="$t('操作')" width="190" fixed="right">
+        <el-table-column :label="$t('操作')" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button
-              v-perm="'system:env:update'"
-              text
-              type="primary"
-              size="small"
-              @click="openEdit(row)"
-            >{{ $t('编辑') }}</el-button>
-            <el-button
-              :icon="Link"
-              text
-              size="small"
-              :disabled="!row.url"
-              @click="openEnv(row)"
-            >{{ $t('打开') }}</el-button>
-            <el-tooltip
-              v-if="row.current || row.source === 'config'"
-              :content="row.current
-                ? $t('本环境不可删除')
-                : $t('该环境由配置文件声明，删不掉；去掉 app.environments 里的条目后重启即可')"
-              placement="top"
-            >
-              <span>
-                <el-button text size="small" disabled>{{ $t('删除') }}</el-button>
-              </span>
-            </el-tooltip>
-            <el-button
-              v-else
-              v-perm="'system:env:delete'"
-              text
-              type="danger"
-              size="small"
-              @click="removeEnv(row)"
-            >{{ $t('删除') }}</el-button>
+            <div class="row-actions">
+              <el-button
+                v-perm="'system:env:update'"
+                link
+                type="primary"
+                size="small"
+                @click="openEdit(row)"
+              >{{ $t('编辑') }}</el-button>
+              <el-button
+                :icon="Link"
+                link
+                size="small"
+                :disabled="!row.url"
+                @click="openEnv(row)"
+              >{{ $t('打开') }}</el-button>
+              <el-tooltip
+                v-if="row.current"
+                :content="$t('本环境不可删除：它由 app.env 决定，换标识请改配置')"
+                placement="top"
+              >
+                <span class="row-actions__lock">
+                  <el-button link size="small" disabled>{{ $t('删除') }}</el-button>
+                </span>
+              </el-tooltip>
+              <el-button
+                v-else
+                v-perm="'system:env:delete'"
+                link
+                type="danger"
+                size="small"
+                @click="removeEnv(row)"
+              >{{ $t('删除') }}</el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -314,21 +339,28 @@ onMounted(load)
           <el-input
             v-model="form.env"
             :placeholder="$t('例如：prod')"
-            :disabled="isEdit && (editingLocked || rows.some((r) => r.id === editingId && r.current))"
+            :disabled="editingCurrent"
             maxlength="32"
           />
           <p class="hint">{{ $t('与 app.env 一致才能被认作本环境；同一标识只能有一条') }}</p>
         </el-form-item>
         <el-form-item :label="$t('访问地址')">
           <div class="addr">
-            <el-select v-model="form.scheme" style="width: 100px" :disabled="editingLocked">
+            <el-select v-model="form.scheme" style="width: 100px" :disabled="addressLocked">
               <el-option label="http" value="http" />
               <el-option label="https" value="https" />
             </el-select>
+            <el-autocomplete
+              v-if="editingCurrent"
+              v-model="form.host"
+              :fetch-suggestions="suggestHosts"
+              :placeholder="$t('本机地址，可改成域名或另一块网卡')"
+              style="flex: 1"
+            />
             <el-input
+              v-else
               v-model="form.host"
               :placeholder="$t('只填 IP 或域名，不要带协议与路径')"
-              :disabled="editingLocked"
             />
             <el-input-number
               v-model="form.port"
@@ -336,11 +368,14 @@ onMounted(load)
               :max="65535"
               :controls="false"
               style="width: 96px"
-              :disabled="editingLocked"
+              :disabled="addressLocked"
             />
           </div>
-          <p v-if="editingLocked" class="hint">
-            {{ $t('地址由配置文件 app.environments 决定，页面不可改；要改就改配置再重启') }}
+          <p v-if="addressLocked" class="hint">
+            {{ $t('协议与端口由 server 的 tls 与 port 决定，改配置文件才生效；这里只调整主机名') }}
+          </p>
+          <p v-else-if="editingCurrent" class="hint">
+            {{ $t('已开启前置网关（server.trust_proxy），这里填对外入口，可能与进程监听端口不同') }}
           </p>
         </el-form-item>
         <el-form-item :label="$t('主题色')" prop="color">
@@ -425,6 +460,11 @@ onMounted(load)
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 操作列间距走全局的 .row-actions（styles/element.scss），页面里不再重复定义。 */
+.row-actions__lock {
+  display: inline-flex;
 }
 
 .swatch {

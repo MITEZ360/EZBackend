@@ -360,9 +360,10 @@ X-API-Key: ak_s_8fQ2mN...
 | GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、版本（无需登录） | — |
 | GET | `/environments` | 环境清单分页（设置页） | `system:env:list` |
 | GET | `/environments/switchable` | 可跳转环境（启用且有地址），页头下拉用；登录即可，无需额外权限 | — |
+| GET | `/environments/local-ips` | 本机候选 IPv4，填本环境地址时给下拉用 | `system:env:update` |
 | POST | `/environments` | 新增 | `system:env:create` |
 | PUT | `/environments/:id` | 修改 | `system:env:update` |
-| DELETE | `/environments/:id` | 删除（本环境与配置文件声明的条目不可删） | `system:env:delete` |
+| DELETE | `/environments/:id` | 删除（本环境不可删；其余软删除，按同标识新增可恢复） | `system:env:delete` |
 
 ```json
 {
@@ -374,19 +375,22 @@ X-API-Key: ak_s_8fQ2mN...
 
 语义与边界：
 
-- **清单来自配置，改由页面改运营字段。** `app.environments` 声明"有哪些环境、
-  地址是什么"，启动时同步进这张表（`source=config`）；"叫什么、什么配色、排第几、
-  启停"在页面上改，重启不会被打回。这条分工与内置菜单一致：结构跟着配置走，
-  运营字段归管理员。
+- **清单只存在数据库。** 配置里不再声明"有哪些环境、地址是什么"；成员、名称、配色、
+  排序、启停全部在「环境设置」页维护，页头切换直接读这张表。
 - **身份来自配置文件，不来自这张表。** `current` 由服务端按 `app.env` 判定并维护：
   启动时按该标识找记录，找不到就按标识补一条（`dev`/`test`/`prod`/`staging`
-  自带默认名称与配色），随后把 `current` 收敛到这一条。所以换一份配置就是换一套
+  自带默认名称与配色），随后把 `current` 收敛到这一条。换一份配置就是换一套
   环境，不需要在页面上勾选"我是谁"——那一定会有人勾错。
-- **`source` 两种来源。** `config`：由 `app.environments` 声明；`ui`：页面上新增。
-  配置条目的标识与地址只读——`PUT` 改这三项返回 409 并说明该改哪里，`DELETE`
-  也返回 409（删了下次启动还会同步回来）。从配置里去掉条目后重启，记录保留但
-  降回 `ui`，届时可删。
+- **本环境的地址是部署事实。** 协议与端口取自 `server.tls_*` 与 `server.port`；
+  列表里 `addressLocked=true` 时 `PUT` 改它们返回 409，`addressLocked=false`
+  （开了 `server.trust_proxy`，对外入口与监听端口不同）时允许覆盖，且启动不再打回。
+  主机名始终可改（默认取探测到的本机 IP，`GET /api/v1/environments/local-ips`
+  给出候选），手填一次后不再自动覆盖。
+- **`source` 两种来源。** `auto`：启动时探测本机 IP 填入，换网段会自动跟进；
+  `ui`：页面填的。历史值 `config`（早期版本的配置声明）启动时归一成 `ui`。
 - **`env` 唯一。** 同一标识在清单里只能有一条记录，避免页头出现两个"生产环境"。
+- **删除是软删除。** 删掉的条目不会被启动流程复活；按同标识再新增会复用原记录
+  （软删除记录仍占着唯一索引，直接插入会失败）。
 - **本环境不可删除。** 它是当前部署的自我描述，删掉页头就没名字了；换标识请改配置。
 - **地址只收 host + port。** `scheme` 缺省 `http`，默认端口（80/443）拼 URL 时省略；
   表单里粘完整 URL 会被拆回三段（`https://10.1.2.3:9020` → scheme/host/port），

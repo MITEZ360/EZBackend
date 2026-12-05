@@ -38,8 +38,11 @@ metadata:
   namespace: tenon
 type: Opaque
 stringData:
-  # 生产环境请用 openssl rand -base64 48 生成后替换
-  TENON_JWT_SECRET: "please-change-this-to-a-random-48-chars-secret-key"
+  # 必须替换：openssl rand -base64 48
+  # 这里是内置占位串，生产环境下会拒绝启动——忘替换就是启动失败，
+  # 而不是带着一个人人都知道的密钥跑起来。
+  TENON_JWT_SECRET: "tenon-dev-secret-please-change-in-production"
+  # 服务间调用凭证，同样必须替换（openssl rand -hex 24），所有节点保持一致
   TENON_SECURITY_INTERNAL_TOKEN: "please-change-this-internal-token"
   TENON_DB_DSN: "tenon:Tenon@123456@tcp(tenon-mysql:3306)/tenon?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai"
   # 对象存储密钥，替换为真实值

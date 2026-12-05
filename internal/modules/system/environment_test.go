@@ -27,7 +27,17 @@ func newEnvService(t *testing.T, env string) (*EnvironmentService, *gorm.DB) {
 	if err := db.AutoMigrate(&model.SysEnvironment{}); err != nil {
 		t.Fatalf("建表失败: %v", err)
 	}
-	cfg := &config.Config{App: config.App{Name: "测试控制台", Env: env, Version: "1.2.3"}}
+	cfg := &config.Config{
+		App:    config.App{Name: "测试控制台", Env: env, Version: "1.2.3"},
+		Server: config.Server{Host: "0.0.0.0", Port: 9021},
+	}
+	// 本机地址探测与本机网卡解耦：固定"探测到 192.168.1.10"，断言才稳定。
+	localIP = func() string { return "192.168.1.10" }
+	localIPs = func() []string { return []string{"192.168.1.10", "10.8.0.2"} }
+	t.Cleanup(func() {
+		localIP = detectLocalIP
+		localIPs = detectLocalIPs
+	})
 	return NewEnvironmentService(db, cfg), db
 }
 
@@ -48,9 +58,12 @@ func TestEnsureCurrentCreatesWithDefaults(t *testing.T) {
 	if row.Status != model.StatusEnabled {
 		t.Fatalf("新记录应为启用状态: %d", row.Status)
 	}
-	// 没在配置里声明过的本环境属于页面可编辑的那类，来源是 ui。
-	if row.Source != model.EnvSourceUI {
-		t.Fatalf("自动补出的本环境来源应为 ui，实际 %q", row.Source)
+	// 地址是启动时探测出来的：来源 auto，端口取 server.port，协议取 tls 配置。
+	if row.Source != model.EnvSourceAuto {
+		t.Fatalf("自动补出的本环境来源应为 auto，实际 %q", row.Source)
+	}
+	if row.Host != "192.168.1.10" || row.Port != 9021 || row.Scheme != "http" {
+		t.Fatalf("本环境地址未按部署事实落地: %+v", row)
 	}
 
 	// 幂等：再跑一次不应新增记录。
@@ -248,167 +261,275 @@ func TestListPaginationAndSearch(t *testing.T) {
 	}
 }
 
-/* ------------------------------------------------- 配置文件声明的环境清单 */
+/* ----------------------------------------------------- 本环境地址来自部署事实 */
 
-// newEnvServiceWith 建库并带上配置里声明的环境清单。
-func newEnvServiceWith(t *testing.T, env string, declared []config.AppEnvironment) (*EnvironmentService, *gorm.DB) {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "env.db")), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatalf("打开测试库失败: %v", err)
+// 本环境的协议与端口以 server 为准，与页面填什么无关。
+func TestEnsureCurrentSyncsServerEndpoint(t *testing.T) {
+	svc, db := newEnvService(t, "dev")
+	ctx := context.Background()
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
 	}
-	if err := db.AutoMigrate(&model.SysEnvironment{}); err != nil {
-		t.Fatalf("建表失败: %v", err)
+	// 模拟改了 server.port、启用了 TLS：重启后端口与协议要跟着走。
+	svc.cfg.Server.Port = 9443
+	svc.cfg.Server.TLSCert = "cert.pem"
+	svc.cfg.Server.TLSKey = "key.pem"
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("第二次 EnsureCurrent: %v", err)
 	}
-	cfg := &config.Config{App: config.App{
-		Name: "测试控制台", Env: env, Version: "1.2.3", Environments: declared,
-	}}
-	return NewEnvironmentService(db, cfg), db
+	var row model.SysEnvironment
+	db.First(&row, "env = ?", "dev")
+	if row.Port != 9443 || row.Scheme != "https" {
+		t.Fatalf("端口/协议未对齐 server: %+v", row)
+	}
 }
 
-func TestSyncDeclaredCreatesFromConfig(t *testing.T) {
-	svc, db := newEnvServiceWith(t, "dev", []config.AppEnvironment{
-		{Env: "dev", Name: "本地开发", Scheme: "http", Host: "127.0.0.1", Port: 9020, Color: "#12b76a"},
-		{Env: "prod", Name: "生产环境", Scheme: "https", Host: "ops.example.com", Port: 443, Sort: 2},
-	})
+// 探测出来的地址跟着机器走；一旦管理员手填过，就不再自动覆盖。
+func TestEnsureCurrentFollowsAutoHostUntilManualEdit(t *testing.T) {
+	svc, db := newEnvService(t, "dev")
 	ctx := context.Background()
-	if err := svc.SyncDeclared(ctx); err != nil {
-		t.Fatalf("SyncDeclared: %v", err)
-	}
 	if err := svc.EnsureCurrent(ctx); err != nil {
 		t.Fatalf("EnsureCurrent: %v", err)
 	}
 
-	var rows []model.SysEnvironment
-	db.Order("env").Find(&rows)
-	if len(rows) != 2 {
-		t.Fatalf("应建出 2 条环境，实际 %d", len(rows))
+	// 换网段：探测结果变了，auto 条目应自动跟进。
+	localIP = func() string { return "192.168.3.20" }
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("换网段后 EnsureCurrent: %v", err)
 	}
-	for _, r := range rows {
-		if r.Source != model.EnvSourceConfig {
-			t.Fatalf("%s 的来源应为 config，实际 %q", r.Env, r.Source)
+	var row model.SysEnvironment
+	db.First(&row, "env = ?", "dev")
+	if row.Host != "192.168.3.20" || row.Source != model.EnvSourceAuto {
+		t.Fatalf("auto 条目未跟随探测结果: %+v", row)
+	}
+
+	// 管理员改成域名：来源转 ui，之后探测结果不再覆盖它。
+	if err := svc.Update(ctx, row.ID, &EnvironmentInput{
+		Name: row.Name, Env: row.Env, Scheme: row.Scheme, Host: "console.example.com", Port: row.Port,
+	}); err != nil {
+		t.Fatalf("改主机名: %v", err)
+	}
+	localIP = func() string { return "10.9.9.9" }
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("手改后 EnsureCurrent: %v", err)
+	}
+	db.First(&row, "env = ?", "dev")
+	if row.Host != "console.example.com" || row.Source != model.EnvSourceUI {
+		t.Fatalf("手填的主机名被自动探测覆盖: %+v", row)
+	}
+}
+
+func TestUpdateLocksOwnEndpoint(t *testing.T) {
+	svc, _ := newEnvService(t, "dev")
+	ctx := context.Background()
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
+	}
+	row, err := svc.Public(ctx)
+	if err != nil {
+		t.Fatalf("Public: %v", err)
+	}
+	var cur model.SysEnvironment
+	svc.db.First(&cur, "env = ?", row.Env)
+
+	base := EnvironmentInput{Name: cur.Name, Env: cur.Env, Scheme: cur.Scheme, Host: cur.Host, Port: cur.Port}
+	bad := []EnvironmentInput{
+		{Name: cur.Name, Env: cur.Env, Scheme: cur.Scheme, Host: cur.Host, Port: cur.Port + 1}, // 端口归 server
+		{Name: cur.Name, Env: cur.Env, Scheme: "https", Host: cur.Host, Port: cur.Port},        // 协议归 tls
+		{Name: cur.Name, Env: "other", Scheme: cur.Scheme, Host: cur.Host, Port: cur.Port},     // 标识归 app.env
+	}
+	for i, in := range bad {
+		c := in
+		if err := svc.Update(ctx, cur.ID, &c); err == nil {
+			t.Fatalf("第 %d 项应被拒绝: %+v", i, in)
 		}
 	}
-	var dev model.SysEnvironment
-	db.First(&dev, "env = ?", "dev")
-	if !dev.Current || dev.Name != "本地开发" || dev.Color != "#12b76a" || dev.Port != 9020 {
-		t.Fatalf("配置声明的本环境未按声明落库: %+v", dev)
-	}
-	var prod model.SysEnvironment
-	db.First(&prod, "env = ?", "prod")
-	// 配置没写配色时按标识给默认值，而不是留空。
-	if prod.Color != "#f04438" || prod.Scheme != "https" || prod.Sort != 2 {
-		t.Fatalf("默认配色或声明字段丢失: %+v", prod)
+	// 主机名与运营字段可以改。
+	base.Host = "198.51.100.7"
+	base.Name = "本机"
+	if err := svc.Update(ctx, cur.ID, &base); err != nil {
+		t.Fatalf("主机名应可改: %v", err)
 	}
 }
 
-func TestSyncDeclaredKeepsOperatorFields(t *testing.T) {
-	svc, db := newEnvServiceWith(t, "dev", []config.AppEnvironment{
-		{Env: "prod", Name: "生产环境", Scheme: "http", Host: "10.0.0.1", Port: 9000},
-	})
+func TestUpdateOtherEnvAllowsAddress(t *testing.T) {
+	svc, _ := newEnvService(t, "dev")
 	ctx := context.Background()
-	// 先跑一次建出记录，再模拟管理员改名称、配色，以及地址被配置挪走。
-	if err := svc.SyncDeclared(ctx); err != nil {
-		t.Fatalf("首次 SyncDeclared: %v", err)
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
 	}
-	db.Model(&model.SysEnvironment{}).Where("env = ?", "prod").
-		Updates(map[string]any{"name": "线上主站", "color": "#123456", "sort": 7})
-
-	svc.cfg.App.Environments[0].Host = "10.0.0.2"
-	svc.cfg.App.Environments[0].Port = 9443
-	if err := svc.SyncDeclared(ctx); err != nil {
-		t.Fatalf("再次 SyncDeclared: %v", err)
-	}
-
-	var row model.SysEnvironment
-	db.First(&row, "env = ?", "prod")
-	if row.Name != "线上主站" || row.Color != "#123456" || row.Sort != 7 {
-		t.Fatalf("运营字段被配置覆盖: %+v", row)
-	}
-	if row.Host != "10.0.0.2" || row.Port != 9443 {
-		t.Fatalf("地址未按配置对齐: %+v", row)
-	}
-}
-
-func TestSyncDeclaredDemotesRemoved(t *testing.T) {
-	declared := []config.AppEnvironment{
-		{Env: "dev", Name: "开发环境", Host: "127.0.0.1", Port: 9020},
-		{Env: "old", Name: "旧环境", Host: "10.0.0.9", Port: 9020},
-	}
-	svc, db := newEnvServiceWith(t, "dev", declared)
-	ctx := context.Background()
-	if err := svc.SyncDeclared(ctx); err != nil {
-		t.Fatalf("SyncDeclared: %v", err)
-	}
-
-	// 从配置里去掉 old：记录留着，来源降回 ui，管理员可以删。
-	svc.cfg.App.Environments = declared[:1]
-	if err := svc.SyncDeclared(ctx); err != nil {
-		t.Fatalf("第二次 SyncDeclared: %v", err)
-	}
-	var old model.SysEnvironment
-	if err := db.First(&old, "env = ?", "old").Error; err != nil {
-		t.Fatalf("配置移除后记录不应被删: %v", err)
-	}
-	if old.Source != model.EnvSourceUI {
-		t.Fatalf("应降回 ui 来源，实际 %q", old.Source)
-	}
-	if err := svc.Delete(ctx, old.ID); err != nil {
-		t.Fatalf("降回 ui 后应可删除: %v", err)
-	}
-}
-
-func TestDeclaredEnvIsReadOnlyForAddress(t *testing.T) {
-	svc, _ := newEnvServiceWith(t, "dev", []config.AppEnvironment{
-		{Env: "prod", Name: "生产环境", Scheme: "https", Host: "ops.example.com", Port: 443},
-	})
-	ctx := context.Background()
-	if err := svc.SyncDeclared(ctx); err != nil {
-		t.Fatalf("SyncDeclared: %v", err)
-	}
-	v, err := svc.Create(ctx, &EnvironmentInput{Name: "临时", Env: "tmp"})
+	v, err := svc.Create(ctx, &EnvironmentInput{Name: "测试环境", Env: "test", Host: "10.0.0.7", Port: 9000})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
+	}
+	if err := svc.Update(ctx, v.ID, &EnvironmentInput{
+		Name: "测试环境", Env: "test", Scheme: "https", Host: "test.example.com", Port: 443,
+	}); err != nil {
+		t.Fatalf("非本环境地址应可改: %v", err)
+	}
+	var row model.SysEnvironment
+	svc.db.First(&row, "id = ?", v.ID)
+	if row.Scheme != "https" || row.Host != "test.example.com" || row.Port != 443 {
+		t.Fatalf("地址未保存: %+v", row)
+	}
+}
+
+// 删掉的非本环境不会被启动流程复活。
+func TestDeletedNonCurrentEnvStaysDeleted(t *testing.T) {
+	svc, db := newEnvService(t, "dev")
+	ctx := context.Background()
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
+	}
+	v, err := svc.Create(ctx, &EnvironmentInput{Name: "测试环境", Env: "test", Host: "10.0.0.7"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := svc.Delete(ctx, v.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := svc.EnsureCurrent(ctx); err != nil {
+			t.Fatalf("第 %d 次 EnsureCurrent: %v", i+1, err)
+		}
 	}
 	list, _, err := svc.List(ctx, &query.Params{Page: 1, PageSize: 10})
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	var prodID string
 	for _, it := range list {
-		if it.Env == "prod" {
-			prodID = it.ID
+		if it.Env == "test" {
+			t.Fatal("删除后的环境被启动流程复活了")
 		}
 	}
-	if prodID == "" {
-		t.Fatal("未找到配置声明的 prod 条目")
+	var tomb model.SysEnvironment
+	if err := db.Unscoped().First(&tomb, "env = ?", "test").Error; err != nil {
+		t.Fatalf("墓碑记录应保留: %v", err)
+	}
+	if !tomb.DeletedAt.Valid {
+		t.Fatal("软删除标记被抹掉了")
+	}
+}
+
+// 删掉再按同标识新增视为恢复：软删除记录占着唯一索引，不能插第二条。
+func TestRecreateRestoresDeletedEnv(t *testing.T) {
+	svc, db := newEnvService(t, "dev")
+	ctx := context.Background()
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
+	}
+	first, err := svc.Create(ctx, &EnvironmentInput{Name: "测试环境", Env: "test", Host: "10.0.0.7", Port: 9000})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := svc.Delete(ctx, first.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
 	}
 
-	// 改地址：拒绝，并说清楚该改哪里。
-	if err := svc.Update(ctx, prodID, &EnvironmentInput{
-		Name: "生产环境", Env: "prod", Scheme: "http", Host: "10.0.0.1", Port: 9000,
-	}); err == nil {
-		t.Fatal("配置声明的地址不应允许页面修改")
+	again, err := svc.Create(ctx, &EnvironmentInput{Name: "测试环境二号", Env: "test", Host: "10.0.0.8", Port: 9001})
+	if err != nil {
+		t.Fatalf("同标识再新增应恢复而不是失败: %v", err)
 	}
-	// 改名称与配色：允许，这是运营字段。
-	if err := svc.Update(ctx, prodID, &EnvironmentInput{
-		Name: "线上主站", Env: "prod", Scheme: "https", Host: "ops.example.com", Port: 443, Color: "#f04438",
-	}); err != nil {
-		t.Fatalf("运营字段应允许修改: %v", err)
+	if again.ID != first.ID {
+		t.Fatalf("恢复应复用原记录，ID %s → %s", first.ID, again.ID)
+	}
+	if again.Name != "测试环境二号" || again.URL != "http://10.0.0.8:9001" {
+		t.Fatalf("恢复后未按新入参更新: %+v", again)
+	}
+	var n int64
+	db.Model(&model.SysEnvironment{}).Where("env = ?", "test").Count(&n)
+	if n != 1 {
+		t.Fatalf("同标识只应有一条有效记录，实际 %d", n)
+	}
+}
+
+// app.env 换到一套曾被删掉的环境时，本环境必须重新出现，而不是撞唯一索引。
+func TestEnsureCurrentRestoresSoftDeletedSelf(t *testing.T) {
+	svc, db := newEnvService(t, "dev")
+	ctx := context.Background()
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
+	}
+	other, err := svc.Create(ctx, &EnvironmentInput{Name: "测试环境", Env: "test", Host: "10.0.0.7"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := svc.Delete(ctx, other.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	svc.cfg.App.Env = "test"
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("切换后 EnsureCurrent: %v", err)
 	}
 	var row model.SysEnvironment
-	svc.db.First(&row, "id = ?", prodID)
-	if row.Name != "线上主站" || row.Color != "#f04438" {
-		t.Fatalf("运营字段未保存: %+v", row)
+	if err := db.First(&row, "env = ?", "test").Error; err != nil {
+		t.Fatalf("本环境记录未恢复: %v", err)
 	}
-	// 删除：拒绝。
-	if err := svc.Delete(ctx, prodID); err == nil {
-		t.Fatal("配置声明的条目不应允许删除")
+	if !row.Current {
+		t.Fatal("恢复后的记录应被标记为本环境")
 	}
-	// 手工条目仍可删除。
-	if err := svc.Delete(ctx, v.ID); err != nil {
-		t.Fatalf("手工条目应可删除: %v", err)
+}
+
+// 新建条目若正是本环境，协议与端口仍以 server 为准。
+func TestCreateOwnEnvUsesServerEndpoint(t *testing.T) {
+	svc, _ := newEnvService(t, "dev")
+	ctx := context.Background()
+	v, err := svc.Create(ctx, &EnvironmentInput{
+		Name: "开发环境", Env: "dev", Scheme: "https", Host: "127.0.0.1", Port: 1234,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if v.Port != 9021 || v.Scheme != "http" {
+		t.Fatalf("本环境的协议/端口应取 server，实际 %+v", v)
+	}
+}
+
+// 直连部署：协议与端口锁死；有前置网关（trust_proxy）时允许改成对外入口。
+func TestAddressLockedOnlyWithoutGateway(t *testing.T) {
+	svc, _ := newEnvService(t, "dev")
+	ctx := context.Background()
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
+	}
+	list, _, err := svc.List(ctx, &query.Params{Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var self EnvironmentView
+	for _, it := range list {
+		if it.Current {
+			self = it
+		}
+	}
+	if !self.AddressLocked {
+		t.Fatal("直连部署下本环境的地址应锁定")
+	}
+
+	// 开启前置网关：对外入口与进程监听不是一回事，允许页面覆盖。
+	svc.cfg.Server.TrustProxy = true
+	list, _, err = svc.List(ctx, &query.Params{Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for _, it := range list {
+		if it.Current && it.AddressLocked {
+			t.Fatal("有网关时地址不应锁定")
+		}
+	}
+	if err := svc.Update(ctx, self.ID, &EnvironmentInput{
+		Name: self.Name, Env: self.Env, Scheme: "https", Host: "console.example.com", Port: 443,
+	}); err != nil {
+		t.Fatalf("有网关时应允许改对外入口: %v", err)
+	}
+	// 重启不能被 server.port 打回。
+	if err := svc.EnsureCurrent(ctx); err != nil {
+		t.Fatalf("EnsureCurrent: %v", err)
+	}
+	var row model.SysEnvironment
+	svc.db.First(&row, "id = ?", self.ID)
+	if row.Port != 443 || row.Scheme != "https" || row.Host != "console.example.com" {
+		t.Fatalf("有网关时对外入口被覆盖: %+v", row)
 	}
 }

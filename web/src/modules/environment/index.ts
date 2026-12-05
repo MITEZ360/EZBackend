@@ -46,11 +46,18 @@ export default defineWebModule({
     '例如：prod': 'e.g. prod',
     '留空表示不覆盖默认品牌色': 'Leave empty to keep the default brand colour',
     '本环境不可删除': 'The current environment cannot be deleted',
-    '配置文件': 'Config file',
-    '该环境由配置文件声明，删不掉；去掉 app.environments 里的条目后重启即可':
-      'Declared in app.environments: remove it there and restart to drop it',
-    '地址由配置文件 app.environments 决定，页面不可改；要改就改配置再重启':
-      'Address comes from app.environments; edit the config file and restart',
+    '本环境不可删除：它由 app.env 决定，换标识请改配置':
+      'The current environment cannot be deleted: it is set by app.env',
+    '自动地址': 'Auto address',
+    '地址是启动时探测本机 IP 填入的，换网段会自动跟进；手填后不再覆盖':
+      'Detected from a local interface at startup; follows network changes until you edit it',
+    '本环境由 app.env 决定，端口与协议来自 server 配置，名称、主机名与主题色可改':
+      'This environment is set by app.env; scheme and port come from server config, name/host/colour are editable',
+    '本机地址，可改成域名或另一块网卡': 'Local address; use a domain or another interface',
+    '协议与端口由 server 的 tls 与 port 决定，改配置文件才生效；这里只调整主机名':
+      'Scheme and port come from server.tls_cert/tls_key and server.port; only the host is editable here',
+    '已开启前置网关（server.trust_proxy），这里填对外入口，可能与进程监听端口不同':
+      'Behind a gateway (server.trust_proxy): fill the public entry point, which may differ from the listening port',
     '其他环境': 'Other environments',
     '请输入环境名称': 'Enter the environment name',
     '请输入环境标识': 'Enter the identifier',

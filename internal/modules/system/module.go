@@ -135,13 +135,9 @@ func setupNotice(c *modulekit.Context) error {
 
 func setupEnvironment(c *modulekit.Context) error {
 	svc := NewEnvironmentService(c.DB, c.Config)
-	// 先按 app.environments 对齐清单（配置声明地址与成员），再确认"我是谁"
-	// （app.env 指向的那条标 current）。顺序不能反：本环境可能就在配置里，
-	// 先建默认记录会让配置里的地址在首次启动时被忽略。失败直接让装配失败
-	// ——页头显示不出环境名，比启动失败更难排查。
-	if err := svc.SyncDeclared(context.Background()); err != nil {
-		return err
-	}
+	// 清单只存在数据库里，配置里不再声明"有哪些环境"。启动只做一件事：
+	// 确认"我是谁"（app.env 指向的那条标 current，协议与端口对齐到 server）。
+	// 失败直接让装配失败——页头显示不出环境名，比启动失败更难排查。
 	if err := svc.EnsureCurrent(context.Background()); err != nil {
 		return err
 	}
@@ -152,6 +148,8 @@ func setupEnvironment(c *modulekit.Context) error {
 	c.Authed(func(g *routekit.Router) {
 		g.GET("/environments", routekit.Perm("system:env:list"), h.List)
 		g.GET("/environments/switchable", routekit.Self(), h.Switchable)
+		// 本机候选 IP：填本环境地址时给下拉用，避免让运维去命令行查 ifconfig
+		g.GET("/environments/local-ips", routekit.Perm("system:env:update"), h.LocalIPs)
 		g.POST("/environments", routekit.Perm("system:env:create"), h.Create)
 		g.PUT("/environments/:id", routekit.Perm("system:env:update"), h.Update)
 		g.DELETE("/environments/:id", routekit.Perm("system:env:delete"), h.Delete)

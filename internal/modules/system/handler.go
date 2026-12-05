@@ -701,6 +701,23 @@ func (h *EnvironmentHandler) Switchable(c *gin.Context) {
 	response.OK(c, list)
 }
 
+// LocalIPs 列出本机候选 IPv4，供设置页填「本环境」地址时选择。
+//
+// 只给候选，不替用户决定：多网卡机器上"哪个地址对外可达"只有运维知道。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary LocalIPs
+// @Tags 环境
+// @Produce json
+// @Success 200 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Router /api/v1/environments/local-ips [get]
+// KE:SWAGGER-END
+func (h *EnvironmentHandler) LocalIPs(c *gin.Context) {
+	response.OK(c, localIPs())
+}
+
 // Create 新增环境。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Create

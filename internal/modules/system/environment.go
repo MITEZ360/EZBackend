@@ -47,115 +47,75 @@ var (
 	}
 )
 
-// SyncDeclared 把配置文件里声明的环境同步进清单，启动时调用。
+// EnsureCurrent 保证「本环境」在清单里存在且唯一，并把地址对齐到部署事实。
 //
-// 与内置菜单同一套规则：**结构跟着配置走，运营字段归管理员**。
+// 本环境的地址不是运营数据，而是这套部署的事实：
 //
-//   - 配置里新出现的环境：建记录，名称/配色/排序用声明值打底；
-//   - 已存在的：只对齐地址（scheme / host / port），并把来源标成 config，
-//     名称、主题色、排序、启停是管理员改过的，不覆盖；
-//   - 配置里删掉的环境：保留记录并降回 ui 来源，由管理员决定删不删。
-//     配置删了就跟着删数据是不可逆的，配置回滚时还得再录一遍。
+//   - 协议：配了 server.tls_cert / tls_key 就是 https，否则 http；
+//   - 端口：server.port，也就是进程实际监听的那个；
+//   - 主机：本机网卡上的地址，允许管理员在页面上改成对外域名或另一块网卡。
 //
-// 不做"配置里没写就清空清单"：数据库里可能有正在用的手工条目，静默删掉
-// 等于让页头的入口凭空消失。
-func (s *EnvironmentService) SyncDeclared(ctx context.Context) error {
-	declared := s.cfg.App.Environments
-	keep := make([]string, 0, len(declared))
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for i := range declared {
-			d := declared[i]
-			env := strings.ToLower(strings.TrimSpace(d.Env))
-			scheme := strings.ToLower(strings.TrimSpace(d.Scheme))
-			if scheme == "" {
-				scheme = "http"
-			}
-			keep = append(keep, env)
-
-			var row model.SysEnvironment
-			err := tx.Where("env = ?", env).First(&row).Error
-			switch {
-			case errors.Is(err, gorm.ErrRecordNotFound):
-				name := strings.TrimSpace(d.Name)
-				if name == "" {
-					name = envDefaultName(env)
-				}
-				color := strings.TrimSpace(d.Color)
-				if color == "" {
-					color = envDefaultColor(env)
-				}
-				row := model.SysEnvironment{
-					Name: name, Env: env, Scheme: scheme,
-					Host: strings.TrimSpace(d.Host), Port: d.Port, Color: color,
-					Sort: d.Sort, Source: model.EnvSourceConfig, Status: model.StatusEnabled,
-				}
-				if err := tx.Create(&row).Error; err != nil {
-					return err
-				}
-			case err != nil:
-				return err
-			default:
-				updates := map[string]any{}
-				if row.Scheme != scheme {
-					updates["scheme"] = scheme
-				}
-				if h := strings.TrimSpace(d.Host); row.Host != h {
-					updates["host"] = h
-				}
-				if row.Port != d.Port {
-					updates["port"] = d.Port
-				}
-				if row.Source != model.EnvSourceConfig {
-					updates["source"] = model.EnvSourceConfig
-				}
-				if len(updates) > 0 {
-					if err := tx.Model(&model.SysEnvironment{}).
-						Where("id = ?", row.ID).Updates(updates).Error; err != nil {
-						return err
-					}
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return s.demoteExcept(ctx, keep)
-}
-
-// demoteExcept 把配置里已经没有的条目降回 ui 来源，交回管理员处置。
-// keep 为空表示配置里一条都没写，全部降回。
-func (s *EnvironmentService) demoteExcept(ctx context.Context, keep []string) error {
-	q := s.db.WithContext(ctx).Model(&model.SysEnvironment{}).
-		Where("source = ?", model.EnvSourceConfig)
-	if len(keep) > 0 {
-		q = q.Where("env NOT IN ?", keep)
-	}
-	return q.Update("source", model.EnvSourceUI).Error
-}
-
-// EnsureCurrent 保证「本环境」在清单里存在且唯一，启动时调用。
+// 所以每次启动都强制对齐协议与端口（页面改不了），主机名只在一个条件下自动
+// 跟进：这条记录的主机是启动时探测填进去的（Source=auto）、管理员没碰过。
+// 机器换网段后页头入口自动跟着走；一旦手填过（Source=ui）就不再覆盖——手填
+// 的可能是域名或负载均衡地址，猜不回来。
 //
 // 身份来自 app.env 而不是数据库里的某条标记：同一份二进制换配置就是另一套
-// 环境，让运维在页面上勾选「我是谁」必然出错。数据库里那条记录只承载展示
-// 信息（叫什么、什么颜色、地址填什么），找不到就按标识补一条默认的。
+// 环境，让运维在页面上勾选「我是谁」必然出错。
 func (s *EnvironmentService) EnsureCurrent(ctx context.Context) error {
-	env := strings.TrimSpace(s.cfg.App.Env)
-	if env == "" {
-		env = "dev"
-	}
+	env := s.ownEnv()
+	scheme, port := s.ownEndpoint()
 	var row model.SysEnvironment
-	err := s.db.WithContext(ctx).Where("env = ?", env).First(&row).Error
+	// Unscoped：本环境可能被当作普通条目删过（换过 app.env 再改回来），
+	// 这里要认出那条软删除记录并恢复，而不是撞唯一索引后启动失败。
+	err := s.db.WithContext(ctx).Unscoped().Where("env = ?", env).First(&row).Error
 	switch {
 	case err == nil:
-		// 已存在：只校正 current 标记，不动管理员改过的名称与配色。
-	case err == gorm.ErrRecordNotFound:
+		updates := map[string]any{}
+		if row.DeletedAt.Valid {
+			updates["deleted_at"] = nil
+		}
+		if !s.cfg.Server.TrustProxy {
+			if row.Scheme != scheme {
+				updates["scheme"] = scheme
+			}
+			if row.Port != port {
+				updates["port"] = port
+			}
+		} else if row.Port == 0 {
+			// 有网关时端口是页面填的对外入口，只在空着时给个默认值。
+			updates["port"] = port
+			updates["scheme"] = scheme
+		}
+		// 旧版本把地址写在配置里（source=config），现在地址归管理员所有。
+		if row.Source == model.EnvSourceConfig {
+			updates["source"] = model.EnvSourceUI
+		}
+		if ip := localIP(); ip != "" && (row.Host == "" || (row.Source == model.EnvSourceAuto && row.Host != ip)) {
+			updates["host"] = ip
+			updates["source"] = model.EnvSourceAuto
+		}
+		if len(updates) > 0 {
+			if err := s.db.WithContext(ctx).Unscoped().Model(&model.SysEnvironment{}).
+				Where("id = ?", row.ID).Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		host := localIP()
+		source := model.EnvSourceAuto
+		if host == "" {
+			// 探测不到（容器里没有网卡 / 全是不常见地址）就留空，让管理员填。
+			source = model.EnvSourceUI
+		}
 		row = model.SysEnvironment{
 			Name:   envDefaultName(env),
 			Env:    env,
-			Scheme: "http",
+			Scheme: scheme,
+			Host:   host,
+			Port:   port,
 			Color:  envDefaultColor(env),
+			Source: source,
 			Status: model.StatusEnabled,
 		}
 		if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
@@ -164,7 +124,33 @@ func (s *EnvironmentService) EnsureCurrent(ctx context.Context) error {
 	default:
 		return err
 	}
+	// 旧版本把地址声明在配置里，来源标成 config。现在地址一律归页面，残留值
+	// 归一成 ui（对非本环境条目同样适用：配置不再声明它们，也就没有"只读"一说）。
+	if err := s.db.WithContext(ctx).Model(&model.SysEnvironment{}).
+		Where("source = ?", model.EnvSourceConfig).
+		Update("source", model.EnvSourceUI).Error; err != nil {
+		return err
+	}
 	return s.syncCurrent(ctx)
+}
+
+// ownEnv 是 app.env 归一后的本环境标识，缺省 dev。
+func (s *EnvironmentService) ownEnv() string {
+	if env := strings.TrimSpace(s.cfg.App.Env); env != "" {
+		return strings.ToLower(env)
+	}
+	return "dev"
+}
+
+// ownEndpoint 返回本进程对外暴露的协议与端口。
+//
+// 这是部署事实，不是运营配置：页面改它只会让页头入口指向一个不存在的地址。
+func (s *EnvironmentService) ownEndpoint() (scheme string, port int) {
+	scheme = "http"
+	if strings.TrimSpace(s.cfg.Server.TLSCert) != "" && strings.TrimSpace(s.cfg.Server.TLSKey) != "" {
+		scheme = "https"
+	}
+	return scheme, s.cfg.Server.Port
 }
 
 // syncCurrent 把 current 标记收敛到 app.env 指向的那一条。
@@ -172,10 +158,7 @@ func (s *EnvironmentService) EnsureCurrent(ctx context.Context) error {
 // 分两条语句而不是一条 CASE 表达式：布尔值与标识的比较在各家方言里的写法
 // 不同（SQLite 用 =1、PostgreSQL 用 IS TRUE），拆开就没有方言差异。
 func (s *EnvironmentService) syncCurrent(ctx context.Context) error {
-	env := strings.TrimSpace(s.cfg.App.Env)
-	if env == "" {
-		env = "dev"
-	}
+	env := s.ownEnv()
 	if err := s.db.WithContext(ctx).Model(&model.SysEnvironment{}).
 		Where("current = ?", true).Update("current", false).Error; err != nil {
 		return err
@@ -186,23 +169,27 @@ func (s *EnvironmentService) syncCurrent(ctx context.Context) error {
 
 // EnvironmentView 是返回给前端的展示结构，多了拼好的跳转地址。
 type EnvironmentView struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Env       string    `json:"env"`
-	Scheme    string    `json:"scheme"`
-	Host      string    `json:"host"`
-	Port      int       `json:"port"`
-	URL       string    `json:"url"`
-	Color     string    `json:"color"`
-	Current   bool      `json:"current"`
-	Source    string    `json:"source"`
-	Sort      int       `json:"sort"`
-	Status    int8      `json:"status"`
-	Remark    string    `json:"remark,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Env     string `json:"env"`
+	Scheme  string `json:"scheme"`
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	URL     string `json:"url"`
+	Color   string `json:"color"`
+	Current bool   `json:"current"`
+	// AddressLocked 本环境的协议/端口是否由部署决定、页面不可改。
+	// 只在「当前环境且没有前置网关」时为 true：有网关时进程端口≠对外端口，
+	// 必须允许页面覆盖成对外入口。
+	AddressLocked bool      `json:"addressLocked"`
+	Source        string    `json:"source"`
+	Sort          int       `json:"sort"`
+	Status        int8      `json:"status"`
+	Remark        string    `json:"remark,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
-func viewOf(e *model.SysEnvironment) EnvironmentView {
+func (s *EnvironmentService) viewOf(e *model.SysEnvironment) EnvironmentView {
 	src := e.Source
 	if src == "" {
 		src = model.EnvSourceUI
@@ -210,8 +197,14 @@ func viewOf(e *model.SysEnvironment) EnvironmentView {
 	return EnvironmentView{
 		ID: e.ID, Name: e.Name, Env: e.Env, Scheme: e.Scheme, Host: e.Host, Port: e.Port,
 		URL: BuildEnvURL(e.Scheme, e.Host, e.Port), Color: e.Color, Current: e.Current,
-		Source: src, Sort: e.Sort, Status: e.Status, Remark: e.Remark, CreatedAt: e.CreatedAt,
+		AddressLocked: e.Current && !s.cfg.Server.TrustProxy,
+		Source:        src, Sort: e.Sort, Status: e.Status, Remark: e.Remark, CreatedAt: e.CreatedAt,
 	}
+}
+
+// addressLocked 判断某条记录的协议/端口是否由部署决定。
+func (s *EnvironmentService) addressLocked(row *model.SysEnvironment) bool {
+	return row.Current && !s.cfg.Server.TrustProxy
 }
 
 // BuildEnvURL 拼出跳转地址：不带路径，默认端口省略。
@@ -249,7 +242,7 @@ func (s *EnvironmentService) List(ctx context.Context, p *query.Params) ([]Envir
 	}
 	out := make([]EnvironmentView, 0, len(rows))
 	for i := range rows {
-		out = append(out, viewOf(&rows[i]))
+		out = append(out, s.viewOf(&rows[i]))
 	}
 	return out, total, nil
 }
@@ -266,7 +259,7 @@ func (s *EnvironmentService) Switchable(ctx context.Context) ([]EnvironmentView,
 	}
 	out := make([]EnvironmentView, 0, len(rows))
 	for i := range rows {
-		out = append(out, viewOf(&rows[i]))
+		out = append(out, s.viewOf(&rows[i]))
 	}
 	return out, nil
 }
@@ -285,10 +278,7 @@ type EnvPublic struct {
 // 只暴露自己的名称/配色，不下发环境清单：清单里是内网 IP 与端口，
 // 匿名可见等于把拓扑图挂在公网上。
 func (s *EnvironmentService) Public(ctx context.Context) (*EnvPublic, error) {
-	env := strings.TrimSpace(s.cfg.App.Env)
-	if env == "" {
-		env = "dev"
-	}
+	env := s.ownEnv()
 	var row model.SysEnvironment
 	out := &EnvPublic{Env: env, Name: envDefaultName(env), Color: envDefaultColor(env),
 		SiteName: s.cfg.App.Name, Version: s.cfg.App.Version}
@@ -367,15 +357,49 @@ func (in *EnvironmentInput) normalize() (map[string]any, error) {
 }
 
 // Create 新增环境。
+//
+// 同标识的记录若曾被删除，这里按「恢复」处理而不是再插一条：软删除记录
+// 还占着 env 的唯一索引，硬插必然失败；而「删掉再添回来」是运维的常规动作，
+// 让它顺手完成比报一个约束错误友好。
 func (s *EnvironmentService) Create(ctx context.Context, in *EnvironmentInput) (*EnvironmentView, error) {
 	if _, err := in.normalize(); err != nil {
 		return nil, err
 	}
-	var n int64
-	s.db.WithContext(ctx).Model(&model.SysEnvironment{}).Where("env = ?", in.Env).Count(&n)
-	if n > 0 {
-		return nil, errs.Conflict("该环境标识已存在")
+	// 新增的若正是本环境（从空库起、先建了别的再补自己），协议与端口以部署
+	// 事实为准，页面填什么都不算数。
+	if in.Env == s.ownEnv() {
+		in.Scheme, in.Port = s.ownEndpoint()
 	}
+	fields := map[string]any{
+		"name": in.Name, "scheme": in.Scheme, "host": in.Host,
+		"port": in.Port, "color": in.Color, "sort": in.Sort, "remark": in.Remark,
+		"source": model.EnvSourceUI, "status": statusOr(in.Status),
+	}
+	var prev model.SysEnvironment
+	err := s.db.WithContext(ctx).Unscoped().Where("env = ?", in.Env).First(&prev).Error
+	switch {
+	case err == nil && !prev.DeletedAt.Valid:
+		return nil, errs.Conflict("该环境标识已存在")
+	case err == nil:
+		fields["deleted_at"] = nil
+		if err := s.db.WithContext(ctx).Unscoped().Model(&model.SysEnvironment{}).
+			Where("id = ?", prev.ID).Updates(fields).Error; err != nil {
+			return nil, err
+		}
+		if err := s.syncCurrent(ctx); err != nil {
+			return nil, err
+		}
+		var row model.SysEnvironment
+		if err := s.db.WithContext(ctx).First(&row, "id = ?", prev.ID).Error; err != nil {
+			return nil, err
+		}
+		v := s.viewOf(&row)
+		return &v, nil
+	case errors.Is(err, gorm.ErrRecordNotFound):
+	default:
+		return nil, err
+	}
+
 	row := &model.SysEnvironment{
 		Name: in.Name, Env: in.Env, Scheme: in.Scheme, Host: in.Host, Port: in.Port,
 		Color: in.Color, Sort: in.Sort, Remark: in.Remark,
@@ -392,7 +416,7 @@ func (s *EnvironmentService) Create(ctx context.Context, in *EnvironmentInput) (
 	if err := s.db.WithContext(ctx).First(row, "id = ?", row.ID).Error; err != nil {
 		return nil, err
 	}
-	v := viewOf(row)
+	v := s.viewOf(row)
 	return &v, nil
 }
 
@@ -406,15 +430,26 @@ func (s *EnvironmentService) Update(ctx context.Context, id string, in *Environm
 	if err := s.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
 		return errs.NotFound("环境不存在")
 	}
-	// 配置声明的条目：标识与地址归配置，页面只能改运营字段。
-	// 报错而不是静默丢弃——运维改完地址点保存、重启后又变回去，更难排查。
-	if row.Source == model.EnvSourceConfig {
-		if row.Env != in.Env {
-			return errs.Conflict("该环境由配置文件的 app.environments 声明，标识不可改")
+	// 本环境的协议与端口是部署事实（由 server 决定），页面改不了。
+	// 报错而不是静默丢弃——改完点保存、下次启动又变回去，更难排查。
+	if row.Current && row.Env != in.Env {
+		return errs.Conflict("本环境的标识由 app.env 决定，页面不可改")
+	}
+	// 没有前置网关时，协议与端口就是进程实际监听的那个值，页面改了只会让
+	// 页头入口指向不存在的地址；有网关（server.trust_proxy）时对外入口
+	// 与进程监听不是一回事，必须允许覆盖。
+	if s.addressLocked(&row) {
+		scheme, port := s.ownEndpoint()
+		if in.Scheme != scheme {
+			return errs.Conflict("本环境的协议由 server.tls_cert / tls_key 决定，页面不可改")
 		}
-		if row.Scheme != in.Scheme || row.Host != in.Host || row.Port != in.Port {
-			return errs.Conflict("该环境的地址由配置文件的 app.environments 决定，请在配置里改，重启后生效")
+		if in.Port != port {
+			return errs.Conflict("本环境的端口由 server.port 决定，页面不可改")
 		}
+	}
+	// 手改过主机名就不再自动跟进本机 IP：填的可能是域名或另一块网卡的地址。
+	if row.Current && in.Host != row.Host {
+		fields["source"] = model.EnvSourceUI
 	}
 	if row.Env != in.Env {
 		var n int64
@@ -432,7 +467,11 @@ func (s *EnvironmentService) Update(ctx context.Context, id string, in *Environm
 	return s.syncCurrent(ctx)
 }
 
-// Delete 删除环境。本环境不可删：它是当前部署的自我描述，删掉页头就没有名字了。
+// Delete 删除环境。只有本环境不可删：它是当前部署的自我描述，删掉页头就没有
+// 名字了，换标识请改 app.env。
+//
+// 删除写的是软删除标记（model.Base 自带 DeletedAt），想恢复就按同一标识重新
+// 新增一条——Create 会认出墓碑并复用原记录，不会撞唯一索引。
 func (s *EnvironmentService) Delete(ctx context.Context, id string) error {
 	var row model.SysEnvironment
 	if err := s.db.WithContext(ctx).First(&row, "id = ?", id).Error; err != nil {
@@ -440,10 +479,6 @@ func (s *EnvironmentService) Delete(ctx context.Context, id string) error {
 	}
 	if row.Current {
 		return errs.Conflict("当前环境不能删除：它由 app.env 决定，换标识请改配置")
-	}
-	// 配置声明的条目删了也会在下次启动被同步回来，不如当场说清楚。
-	if row.Source == model.EnvSourceConfig {
-		return errs.Conflict("该环境由配置文件的 app.environments 声明，页面不能删除；去掉配置项后重启即可")
 	}
 	res := s.db.WithContext(ctx).Delete(&model.SysEnvironment{}, "id = ?", id)
 	if res.Error != nil {

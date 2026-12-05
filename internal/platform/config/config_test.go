@@ -223,57 +223,46 @@ func TestResolveDriverFromDSN(t *testing.T) {
 	}
 }
 
-// 环境清单是页头的跳转入口，写错等于多一个打不开的链接，启动时就该拦。
-func TestLoadAppEnvironments(t *testing.T) {
+// 环境清单已不再写在配置里：解析时多出来的 environments 段被忽略也不该报错，
+// 老配置因此可以平滑升上来（地址与成员都在数据库里，启动只认 app.env）。
+func TestLegacyAppEnvironmentsAreIgnored(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 app:
   env: dev
   environments:
-    - env: dev
-      name: 本地开发
-      scheme: http
-      host: 127.0.0.1
-      port: 9020
-      color: "#12b76a"
     - env: prod
-      name: 生产环境
-      scheme: https
       host: ops.example.com
       port: 443
-      sort: 2
 `))
 	if err != nil {
-		t.Fatalf("加载失败: %v", err)
+		t.Fatalf("老配置里的 environments 段不应导致加载失败: %v", err)
 	}
-	if len(cfg.App.Environments) != 2 {
-		t.Fatalf("应解析出 2 条环境，实际 %d", len(cfg.App.Environments))
-	}
-	got := cfg.App.Environments[0]
-	if got.Env != "dev" || got.Host != "127.0.0.1" || got.Port != 9020 || got.Color != "#12b76a" {
-		t.Fatalf("解析结果不符: %+v", got)
-	}
-	if cfg.App.Environments[1].Sort != 2 {
-		t.Fatalf("sort 未解析: %+v", cfg.App.Environments[1])
+	if cfg.App.Env != "dev" {
+		t.Fatalf("app.env 应照常解析，实际 %q", cfg.App.Env)
 	}
 }
 
-func TestValidateAppEnvironmentsRejectsBadInput(t *testing.T) {
-	cases := map[string][]AppEnvironment{
-		"标识大写":   {{Env: "Prod", Host: "10.0.0.1"}},
-		"标识数字开头": {{Env: "1prod", Host: "10.0.0.1"}},
-		"标识重复":   {{Env: "dev", Host: "10.0.0.1"}, {Env: "dev", Host: "10.0.0.2"}},
-		"协议非法":   {{Env: "dev", Scheme: "ftp", Host: "10.0.0.1"}},
-		"端口越界":   {{Env: "dev", Port: 70000, Host: "10.0.0.1"}},
-		"配色非法":   {{Env: "dev", Color: "red", Host: "10.0.0.1"}},
-		"地址带协议":  {{Env: "dev", Host: "http://10.0.0.1"}},
-		"地址带路径":  {{Env: "dev", Host: "10.0.0.1/api"}},
+// 密钥类配置必须能用环境变量注入：容器部署不会把密钥写进镜像里的配置文件。
+//
+// 这条用例守的是一个真实踩过的坑——viper 的 Unmarshal 只合并「登记过默认值的
+// 键」，jwt.secret 没有默认值时 TENON_JWT_SECRET 在 Get 上能读到、却进不了
+// 结构体，prod 于是拿着默认串拒绝启动，而文档一直写着"可以用环境变量注入"。
+func TestSecretsFromEnv(t *testing.T) {
+	const secret = "0123456789abcdef0123456789abcdef"
+	t.Setenv("TENON_JWT_SECRET", secret)
+	t.Setenv("TENON_SECURITY_INTERNAL_TOKEN", "internal-token-from-env")
+	t.Setenv("TENON_SECURITY_DATA_ENCRYPT_KEY", "data-encrypt-key-from-env-0123456789ab")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
 	}
-	for name, list := range cases {
-		if err := validateAppEnvironments(list); err == nil {
-			t.Errorf("%s 应被拒绝: %+v", name, list)
-		}
+	if cfg.JWT.Secret != secret {
+		t.Fatalf("TENON_JWT_SECRET 未生效: %q", cfg.JWT.Secret)
 	}
-	if err := validateAppEnvironments(nil); err != nil {
-		t.Fatalf("空清单应通过: %v", err)
+	if cfg.Security.InternalToken != "internal-token-from-env" {
+		t.Fatalf("TENON_SECURITY_INTERNAL_TOKEN 未生效: %q", cfg.Security.InternalToken)
+	}
+	if cfg.Security.DataEncryptKey != "data-encrypt-key-from-env-0123456789ab" {
+		t.Fatalf("TENON_SECURITY_DATA_ENCRYPT_KEY 未生效: %q", cfg.Security.DataEncryptKey)
 	}
 }
