@@ -8,7 +8,7 @@ import OtpInput from '@/components/OtpInput.vue'
 import { authApi, oauthApi, type OAuthProvider } from '@/api/auth'
 import { cnApi } from '@/api/cn'
 import { ApiError } from '@/api/client'
-import { IS_BASE } from '@/utils/edition'
+import { hasModule } from '@/utils/modules'
 import { useAuthStore } from '@/stores/auth'
 import { useEnvironmentStore } from '@/stores/environment'
 
@@ -191,8 +191,8 @@ async function goOAuth(p: OAuthProvider) {
 onMounted(() => {
   loadCaptcha()
   loadProviders()
-  // 未装配 cnauth 模块时接口 404，注册入口保持隐藏；Base 发行版直接不探测
-  if (!IS_BASE) {
+  // 未装配 cnauth 模块时不探测，注册入口保持隐藏
+  if (hasModule('cnauth')) {
     cnApi.publicConfig().then((cfg) => { registerEnabled.value = cfg.registerEnabled }).catch(() => {})
   }
   const err = route.query.oauth_error

@@ -9,7 +9,7 @@ import MessageBell from '@/components/MessageBell.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useEnvironmentStore } from '@/stores/environment'
 import { membershipApi } from '@/api/membership'
-import { IS_BASE } from '@/utils/edition'
+import { hasModule } from '@/utils/modules'
 import { currentLocale, normalizeLocale, setLocale, SUPPORTED_LOCALES, type AppLocale } from '@/i18n'
 import type { MembershipSnapshot, MenuNode } from '@/api/types'
 
@@ -45,10 +45,10 @@ function onSwitchEnv(id: string) {
 
 const mini = ref(localStorage.getItem('tenon.side.mini') === '1')
 
-// 会员徽章：Base 发行版不含会员模块，不请求；完整版下模块未启用时也静默忽略。
+// 会员徽章：会员模块不在本产品里就不请求；模块在但未启用时也静默忽略。
 const membership = ref<MembershipSnapshot | null>(null)
 onMounted(async () => {
-  if (IS_BASE) return
+  if (!hasModule('membership')) return
   try {
     membership.value = await membershipApi.me()
   } catch {

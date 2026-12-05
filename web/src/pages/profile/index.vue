@@ -8,7 +8,7 @@ import { authApi, oauthApi, totpApi, type OAuthBinding, type OAuthProvider } fro
 import { membershipApi } from '@/api/membership'
 import type { MembershipSnapshot } from '@/api/types'
 import { fmtDate, fmtTime } from '@/utils/format'
-import { IS_BASE } from '@/utils/edition'
+import { hasModule } from '@/utils/modules'
 import { useAuthStore } from '@/stores/auth'
 import { SUPPORTED_LOCALES, normalizeLocale } from '@/i18n'
 
@@ -85,9 +85,13 @@ async function unbind(provider: string, who: string) {
   ElMessage.success(t('已解绑'))
 }
 
+// 会员卡片只在这个产品装了会员模块时出现；判断依据是构建期注入的模块清单，
+// 不另设发行版开关，避免"模块清单"与"发行版名"两份事实各说一套。
+const hasMembership = hasModule('membership')
+
 onMounted(async () => {
   initPrefs()
-  if (!IS_BASE) {
+  if (hasMembership) {
     try {
       membership.value = await membershipApi.me()
     } catch {
@@ -355,7 +359,7 @@ async function changePassword() {
 
       <div class="side-col">
         <section
-          v-if="!IS_BASE"
+          v-if="hasMembership"
           class="card member-card"
           :style="{ '--lv-color': membership?.level?.color || 'var(--brand-500)' }"
         >

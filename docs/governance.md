@@ -502,7 +502,7 @@ POST /internal/gov/ack            # 应用成功回报，用于收敛观测与�
 
 ```bash
 make dist-gov     # 构建 internal/distribution/gov 定义的产品
-                  # 产物 bin/tenon-gov，前端以 VITE_EDITION=gov 同步裁剪
+                  # 产物 bin/tenon-gov，前端按同一份模块清单同步裁剪
 ```
 
 模块清单（19 个）：

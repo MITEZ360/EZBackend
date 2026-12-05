@@ -443,11 +443,15 @@ Go 里裁剪有两条独立路径，别混在一起：
 ```bash
 make modules          # 看有哪些模块、谁依赖谁；+ 为默认产品不含
 make check-dist       # 校验四个产品的依赖闭包（缺依赖、常驻缺失即失败）
-make build            # 默认产品
+make build            # 默认产品（全量前端 + bin/tenon）
 make dist-base        # 基础版
 make dist-gov         # 治理面
 make dist-content     # 内容中台
+make dist             # 四个产品全部构建
 ```
+
+`dist-<产品名>` 是一条通用规则：产品名就是 `internal/distribution/` 下的目录名，
+Makefile 不为任何产品写单独目标，`PRODUCTS` 也从 `cmd/` 下的启动入口自动发现。
 
 ### 新增一个产品
 
@@ -468,8 +472,9 @@ import (
 func main() { bootstrap.Main(acme.Name) }
 ```
 
-再把 `tenon-acme` 加进 Makefile 的 `PRODUCTS`，`make check-dist` 与
-`make build-products` 便自动覆盖它。不需要改框架代码、不需要登记中央清单。
+不用改 Makefile：`make check-dist`、`make build-products`、`make dist-acme`
+都会自动发现它（产品名取 `cmd/` 目录名去掉 `tenon-` 前缀，即 `acme`）。
+整个流程没有一处手工清单——产品由代码里的两个文件定义，其余全部推导。
 
 ### 三道闸门
 
@@ -493,8 +498,9 @@ Tenon Base 1.0.0 (b864f62 2026-11-25T13:40:14Z)
 
 `make dist-base` 产物为 `bin/tenon-base`，发行版名 `Base`
 （`internal/distribution/base/base.go` 里的 `const Name`）。它不含会员、资讯、
-充值、自助注册、开放密钥、集群协同，前端也以 `VITE_EDITION=base` 构建，
-可选模块页面不生成 chunk。
+充值、自助注册、开放密钥、集群协同，前端按同一份模块清单裁剪，可选模块页面
+不生成 chunk。页面里要不要显示某个入口，统一问 `hasModule('<模块名>')`，
+不另设发行版开关。
 
 `make dist-gov` 产物 `bin/tenon-gov`，发行版名 `Gov`：Base 的后台能力 +
 `registry` `route` `govconfig`（治理面配置中心），去掉 `routemanage`，共 21 个模块。

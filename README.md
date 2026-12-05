@@ -179,6 +179,7 @@ make build-products        # 编译全部产品
 make dist-base             # Base 发行版：只要后台管理基础功能，产物 bin/tenon-base
 make dist-gov              # 治理面发行版：Base + 注册发现/动态路由/配置中心，产物 bin/tenon-gov
 make dist-content          # 内容资讯发行版：Base + 资讯推送/查询 + 开放密钥，产物 bin/tenon-content
+make dist                  # 四个产品全部构建（每个各自裁剪前端后回到全量）
 make help       # 查看全部目标
 ```
 
@@ -198,9 +199,10 @@ make help       # 查看全部目标
 `news`（资讯）、`membership`（会员）、`recharge`（充值）、`cnauth`（自助注册与短信登录）、
 `apikey`（开放密钥）、`cluster`（集群协同）、`flow`（工作流）、`registry`/`route`（服务治理）。
 
-前端同步裁剪：`make dist-base` 以 `VITE_EDITION=base` 构建前端，会员、充值、资讯、
-开放密钥、集群的页面不会生成 chunk，直接访问这些路径落到 404。构建结束后脚本会把
-`web/dist` 恢复成完整版前端，避免与 `bin/tenon` 不一致。
+前端同步裁剪：`make dist-base` 把该产品实际装配的模块名（`-print-modules` 的输出）
+传给前端，未列模块的页面不会生成 chunk，直接访问这些路径落到 404。页面判断"某个
+可选能力在不在"统一用 `hasModule('<模块名>')`，与后端起于同一份清单，没有第二套
+发行版开关。构建结束后脚本会把 `web/dist` 恢复成完整版前端，避免与 `bin/tenon` 不一致。
 
 运行 Base 用独立配置与独立库，避免和默认发行版互相改写菜单状态：
 

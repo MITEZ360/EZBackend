@@ -17,19 +17,21 @@ CONFIG     ?= configs/config.yaml
 WEB_DIR    := web
 PNPM       ?= pnpm
 
-# 产品（发行版）定义在代码里，不在这里：
-#   internal/distribution/<产品>/  ← 一份空白导入清单，决定这个产品含哪些模块
-#   cmd/<产品>/main.go             ← 一行调用 bootstrap.Main
+# 产品（发行版）定义在代码里，本文件不维护任何产品清单：
+#   internal/distribution/<产品>/   ← 一份空白导入清单，决定这个产品含哪些模块
+#   cmd/tenon-<产品>/main.go        ← 一行调用 bootstrap.Main
 #
-# 现有四个产品：
+# 产品名 = distribution 目录名 = cmd 目录名去掉 tenon- 前缀（默认产品 tenon 无前缀）。
+# 现有四个：
 #   tenon          默认版：后台管理 + 运维 + 消息/会员/资讯/服务治理
-#   tenon-base     基础版：只有后台管理与运维，无业务模块、无服务治理
-#   tenon-gov      治理面：基础版 + 注册发现 / 动态路由 / 治理面配置中心
-#   tenon-content  内容中台：基础版 + 资讯中心 + 开放密钥
+#   base           基础版：只有后台管理与运维，无业务模块、无服务治理
+#   gov            治理面：基础版 + 注册发现 / 动态路由 / 治理面配置中心
+#   content        内容中台：基础版 + 资讯中心 + 开放密钥
 #
-# 新增产品：复制 internal/distribution/base 为新包改清单，再加一个
-# cmd/<产品>/main.go。清单入库，可 review、可 diff，构建完全封闭。
-PRODUCTS := tenon tenon-base tenon-gov tenon-content
+# 新增产品：建一个 distribution 包 + 一个 cmd main，然后 make dist-<产品名> 即可，
+# 本文件不用改——下面的清单由 cmd/ 下的入口自动发现。
+CMDS     := $(filter-out modlist,$(notdir $(wildcard cmd/*)))
+PRODUCTS := $(patsubst tenon-%,%,$(CMDS))
 
 # 交叉编译目标
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
@@ -38,7 +40,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
 .PHONY: help
 help: ## 显示帮助
-	@awk 'BEGIN{FS=":.*##"; printf "\n用法: make <目标>\n\n"} /^[a-zA-Z_-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN{FS=":.*##"; printf "\n用法: make <目标>\n\n"} /^[a-zA-Z_%-]+:.*?##/ {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # GOBIN 优先；未设置时回退 GOPATH/bin（go install 实际写到 GOBIN）
 SWAG_DIR  := $(shell go env GOBIN)
@@ -128,7 +130,7 @@ web: ## 构建前端产物到 web/dist（PRODUCT 非空时按该产品的模块�
 	@test -n "$(FRONT_MODULES)" && echo "前端按产品 $(PRODUCT) 裁剪：$(FRONT_MODULES)" || echo "前端按全量构建"
 	@# 页面调用的接口，其模块必须在装配清单里。清单为空表示全量构建，只校验声明本身。
 	cd $(WEB_DIR) && MODULES="$(FRONT_MODULES)" node scripts/check-module-deps.mjs
-	cd $(WEB_DIR) && VITE_EDITION="$(VITE_EDITION)" VITE_MODULES="$(FRONT_MODULES)" $(PNPM) build
+	cd $(WEB_DIR) && VITE_MODULES="$(FRONT_MODULES)" $(PNPM) build
 
 .PHONY: check-web-deps
 check-web-deps: ## 校验前端模块的跨模块接口依赖与实际 import 一致
@@ -168,42 +170,31 @@ modules: ## 列出可装配的模块与依赖关系
 
 .PHONY: check-dist
 check-dist: ## 校验每个产品的模块依赖闭包（缺依赖、常驻缺失即失败）
-	@for p in $(PRODUCTS); do \
+	@for p in $(CMDS); do \
 		go run ./cmd/$$p -check-modules || exit 1; \
 	done
 
 .PHONY: build-products
 build-products: ## 编译全部产品（不做前端裁剪，供 CI 快速确认都能编译）
 	@mkdir -p $(BIN_DIR)
-	@for p in $(PRODUCTS); do \
+	@for p in $(CMDS); do \
 		CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$$p ./cmd/$$p || exit 1; \
 		echo "已生成 $(BIN_DIR)/$$p"; \
 	done
 
-.PHONY: dist-base
-dist-base: ## 构建 Base 发行版（仅后台管理基础功能），产物 bin/tenon-base
-	@$(MAKE) --no-print-directory web PRODUCT=tenon-base VITE_EDITION=base
-	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/tenon-base ./cmd/tenon-base
-	@echo "已生成 $(BIN_DIR)/tenon-base（$$(du -h $(BIN_DIR)/tenon-base | cut -f1)）"
-	@# web/dist 是四个产品共用的构建目录：上面的前端是 Base 版，已随 go build 打进二进制，
-	@# 这里恢复全量前端，避免目录停在裁剪状态、与 bin/tenon 不一致。
-	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为全量前端"
+.PHONY: dist
+dist: $(addprefix dist-,$(PRODUCTS)) ## 构建全部产品（各自裁剪前端，产物 bin/<产品>）
 
-.PHONY: dist-gov
-dist-gov: ## 构建治理面发行版（Base + 注册发现 + 动态路由 + 配置中心），产物 bin/tenon-gov
-	@$(MAKE) --no-print-directory web PRODUCT=tenon-gov VITE_EDITION=gov
-	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/tenon-gov ./cmd/tenon-gov
-	@echo "已生成 $(BIN_DIR)/tenon-gov（$$(du -h $(BIN_DIR)/tenon-gov | cut -f1)）"
-	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为全量前端"
-
-.PHONY: dist-content
-dist-content: ## 构建内容资讯发行版（Base + 资讯中心 + 开放密钥），产物 bin/tenon-content
-	@$(MAKE) --no-print-directory web PRODUCT=tenon-content VITE_EDITION=content
-	@mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/tenon-content ./cmd/tenon-content
-	@echo "已生成 $(BIN_DIR)/tenon-content（$$(du -h $(BIN_DIR)/tenon-content | cut -f1)）"
+# 通用产品构建规则：make dist-base / dist-gov / dist-content / dist-tenon。
+# 产品由 distribution 包与 cmd 入口定义，这里只做"前端按该产品裁剪 → 打包 → 恢复全量"。
+dist-%: ## 构建指定产品：make dist-base
+	@cmd=$(if $(filter tenon,$*),tenon,tenon-$*); \
+	test -d internal/distribution/$* || { echo "未知产品 $*，可用：$(PRODUCTS)"; exit 1; }; \
+	$(MAKE) --no-print-directory web PRODUCT=$$cmd || exit 1; \
+	mkdir -p $(BIN_DIR); \
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$$cmd ./cmd/$$cmd || exit 1; \
+	echo "已生成 $(BIN_DIR)/$$cmd  $$(du -h $(BIN_DIR)/$$cmd | cut -f1)"
+	@# web/dist 是全部产品共用的构建目录：恢复全量前端，避免目录停在裁剪状态。
 	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为全量前端"
 
 .PHONY: run
