@@ -277,6 +277,12 @@ ls web/dist/assets | grep -iE "news|recharge|apikey|cluster|workflow"
 外观是用户级偏好，不是每个页面自己的事。规矩只有一条：**颜色只出现在
 `web/src/styles/tokens.scss` 与 `web/src/utils/theme.ts`，组件与页面一律引用变量。**
 
+外观分两层：**系统默认**（管理员配的全站配色，存 `sys_config.ui.theme.default`，
+公开下发，登录页也用它）与**个人偏好**（`sys_user.theme`）。个人没设置时跟随
+系统默认，这一层关系由 `stores/theme.ts` 的 `prefs = mine ?? systemDefault ?? DEFAULT`
+表达——「没设置」用 `null` 而不是存一份等于默认值的对象，否则管理员之后调了
+默认值，老用户会被钉在旧配色上。
+
 ### 11.1 令牌分层
 
 | 层 | 位置 | 谁改 |
@@ -302,11 +308,17 @@ ls web/dist/assets | grep -iE "news|recharge|apikey|cluster|workflow"
 - **圆角**：紧凑 / 标准 / 大，改的是 `--r-xs…--r-xl` 五档。
 - **深色 / 灰色 / 色弱**：深色走令牌翻转，灰色与色弱是 `body` 上的 `filter`
   （挂 `#app` 会漏掉 teleport 到 body 的弹窗）。
+- **系统默认**（`system:config:update` 才有）：把当前外观存为全站默认，或清除。
+  没自定义过的账号与登录页都按它显示。
 
 改动即时生效、无「保存」按钮；600ms 内的连续调整合并成一次
 `PUT /api/v1/auth/preferences`，服务端存进 `sys_user.theme` 的 JSON，
-换设备登录时对齐。优先级：**用户主题色 > 环境色 > 出厂色**，
+换设备登录时对齐。优先级：**个人偏好 > 系统默认 > 环境色 > 出厂色**，
 环境色始终保留给页头徽标与顶部色带。
+
+「恢复系统默认」不是写一份默认值，而是**清空**个人偏好（`theme: ""`）并删掉
+本机缓存，让下一层接管；因此后端 `PUT /auth/preferences` 的 `theme` 是 `*string`，
+空串必须能真的发出去。
 
 ### 11.3 加新页面时
 

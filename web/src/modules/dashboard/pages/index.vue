@@ -386,7 +386,7 @@ onMounted(load)
     display: block;
     height: 100%;
     border-radius: 999px;
-    background: linear-gradient(90deg, #818cf8, #4f46e5);
+    background: linear-gradient(90deg, var(--brand-400), var(--brand-600));
     transition: width 0.4s ease;
   }
 }

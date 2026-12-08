@@ -30,7 +30,9 @@ type UserInfo struct {
 	Locale   string `json:"locale,omitempty"`
 	Timezone string `json:"timezone,omitempty"`
 	// Theme 外观偏好 JSON 文本，前端登录后据此对齐主题（跨设备一致）。
-	Theme       string `json:"theme,omitempty"`
+	// 不下发 omitempty：空串本身有意义——表示「没自定义过、跟随系统默认」，
+	// 前端据此清掉本机缓存；字段缺席则无法与「老版本没这个字段」区分。
+	Theme       string `json:"theme"`
 	TOTPEnabled bool   `json:"totpEnabled"`
 	// RecoveryCodesLeft 剩余可用恢复码数量，仅在个人中心返回。
 	RecoveryCodesLeft int      `json:"recoveryCodesLeft,omitempty"`

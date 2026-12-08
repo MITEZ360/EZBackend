@@ -74,21 +74,6 @@ func (s *ConfigService) Public(ctx context.Context) (map[string]string, error) {
 	return out, nil
 }
 
-// Get 读取配置值。
-func (s *ConfigService) Get(ctx context.Context, key string) (string, error) {
-	var c model.SysConfig
-	if err := s.db.WithContext(ctx).First(&c, "key = ?", key).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return "", errs.NotFound("配置项不存在")
-		}
-		return "", err
-	}
-	if c.Encrypted {
-		return crypto.Decrypt(c.Value, s.cfg.Security.DataEncryptKey)
-	}
-	return c.Value, nil
-}
-
 // Input 配置入参。
 type Input struct {
 	Key       string `json:"key" binding:"required,max=64" label:"配置键"`

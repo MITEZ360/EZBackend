@@ -96,7 +96,10 @@ func setupDict(c *modulekit.Context) error {
 }
 
 func setupConfig(c *modulekit.Context) error {
-	h := NewConfigHandler(NewConfigService(c.DB, c.Cache, c.Config))
+	svc := NewConfigService(c.DB, c.Cache, c.Config)
+	h := NewConfigHandler(svc)
+	// 系统默认外观与参数同源：管理员统一配置，用户可在个人设置里覆盖
+	th := NewThemeHandler(svc)
 	c.Public(func(g *routekit.Router) {
 		g.GET("/public/configs", routekit.Anon("登录页与全局静态配置"), h.Public)
 	})
@@ -105,6 +108,9 @@ func setupConfig(c *modulekit.Context) error {
 		g.POST("/configs", routekit.Perm("system:config:update"), h.Create)
 		g.PUT("/configs/:id", routekit.Perm("system:config:update"), h.Update)
 		g.DELETE("/configs/:id", routekit.Perm("system:config:update"), h.Delete)
+		g.GET("/theme/default", routekit.Perm("system:config:list"), th.Get)
+		g.PUT("/theme/default", routekit.Perm("system:config:update"), th.Save)
+		g.DELETE("/theme/default", routekit.Perm("system:config:update"), th.Reset)
 	})
 	return nil
 }

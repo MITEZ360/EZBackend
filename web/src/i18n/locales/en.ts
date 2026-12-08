@@ -61,8 +61,22 @@ const base = {
 
   // Theme
   '主题设置': 'Appearance',
-  '外观只影响你的账号，登录其它浏览器也会同步': 'Saved to your account and applied on every browser you sign in from',
+  '外观属于你的账号，登录其它浏览器也会同步；没调过时跟随系统默认':
+    'Saved to your account and applied on every browser you sign in from. Until you change it, the system default applies',
   '恢复默认': 'Reset',
+  '恢复系统默认': 'Reset to default',
+  '系统默认': 'System default',
+  '已配置': 'Configured',
+  '未配置': 'Not set',
+  '设为系统默认': 'Set as system default',
+  '清除': 'Clear',
+  '已设为系统默认外观': 'Saved as the system default appearance',
+  '已清除系统默认外观': 'System default appearance cleared',
+  '你当前用的是自己的外观；恢复系统默认即回到全站配色。':
+    'You are using your own appearance; resetting returns to the site-wide colors.',
+  '没自定义外观的账号（含登录页）都按系统默认显示。':
+    'Accounts that never customized the appearance (including the sign-in page) follow the system default.',
+  '系统默认由管理员统一设置': 'Only administrators can change the system default',
   '主题色': 'Accent color',
   '自定义主题色': 'Custom accent color',
   '跟随环境': 'Follow environment',

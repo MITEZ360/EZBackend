@@ -664,8 +664,8 @@ async function changePassword() {
   font-size: 22px;
   font-weight: 600;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #4338ca);
-  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.28);
+  background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--brand-600) 28%, transparent);
 }
 
 .kv {

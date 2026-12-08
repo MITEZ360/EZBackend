@@ -177,7 +177,7 @@ X-API-Key: ak_s_8fQ2mN...
 | POST | `/auth/logout` | 登出（撤销当前会话） | 登录 |
 | GET | `/auth/profile` | 个人资料 + 菜单树 + 权限点 | 登录 |
 | PUT | `/auth/profile` | 修改个人资料 | 登录 |
-| PUT | `/auth/preferences` | 展示偏好：`locale` / `timezone` / `theme`（外观 JSON，≤512 字符，只校验可解析为对象），只传要改的字段 | 登录 |
+| PUT | `/auth/preferences` | 展示偏好：`locale` / `timezone` / `theme`（外观 JSON，≤512 字符，按键名白名单收敛）。`theme` 传空串表示清除个人偏好、回落到系统默认 | 登录 |
 | PUT | `/auth/password` | 修改密码（其他设备下线） | 登录 |
 | POST | `/auth/totp/setup` | 生成 TOTP 密钥、`otpauth` 链接与二维码（PNG data URI） | 登录 |
 | POST | `/auth/totp/enable` | 校验动态码并启用，返回 10 个一次性恢复码 | 登录 |
@@ -353,6 +353,9 @@ X-API-Key: ak_s_8fQ2mN...
 | POST | `/configs` | 新增 | `system:config:update` |
 | PUT | `/configs/:id` | 修改 | `system:config:update` |
 | DELETE | `/configs/:id` | 删除 | `system:config:update` |
+| GET | `/theme/default` | 当前系统默认外观（`theme` 为空串表示未配置） | `system:config:list` |
+| PUT | `/theme/default` | 保存系统默认外观：`{theme: "<JSON>"}`，落 `sys_config.ui.theme.default` 并标记公开 | `system:config:update` |
+| DELETE | `/theme/default` | 清除系统默认外观，全体未自定义的用户回落到出厂配色 | `system:config:update` |
 
 ### 4.9 环境设置
 
@@ -510,7 +513,7 @@ X-API-Key: ak_s_8fQ2mN...
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/public/config` | 站点名称、版权、备案号、是否开启验证码等 |
-| GET | `/public/configs` | 所有 `public=true` 的参数 |
+| GET | `/public/configs` | 所有 `public=true` 的参数；`ui.theme.default` 为系统默认外观（管理员配置，登录页也读它） |
 | GET | `/public/dicts/:code` | 指定字典的字典项 |
 | GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、版本（不含其他环境，避免暴露内网地址） |
 | GET | `/public/notices` | 最新公告 |

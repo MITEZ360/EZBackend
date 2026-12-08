@@ -153,7 +153,7 @@ onMounted(() => {
 
   &:focus {
     border-color: var(--brand-500);
-    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-600) 14%, transparent);
   }
 
   &:disabled {

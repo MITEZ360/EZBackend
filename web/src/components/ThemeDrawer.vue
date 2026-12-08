@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
+import { themeApi } from '@/api/system'
+import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import {
   DEFAULT_THEME,
   PRESET_COLORS,
   surfaceColor,
-  themeEquals,
   type RadiusStyle,
   type SurfaceStyle,
 } from '@/utils/theme'
@@ -16,9 +19,14 @@ import {
  * 交互参照 vue-vben-admin / vue-element-admin 的「设置抽屉」：改动即时生效、
  * 不设保存按钮；缩略图直接画出色块，不靠文字描述颜色。唯一需要停顿的是
  * 服务端同步，它在后台合并 600ms 内的连续调整，用户无感。
+ *
+ * 外观分两层：用户改的是自己的，管理员改的是全站默认。后者只在有
+ * `system:config:update` 时出现——普通用户不该看到改不动的按钮。
  */
 const open = defineModel<boolean>({ default: false })
 const theme = useThemeStore()
+const auth = useAuthStore()
+const { t } = useI18n()
 
 const prefs = computed(() => theme.prefs)
 
@@ -35,7 +43,28 @@ const RADII: { value: RadiusStyle; label: string }[] = [
   { value: 'large', label: '大' },
 ]
 
-const isDefault = computed(() => themeEquals(prefs.value, DEFAULT_THEME))
+const followsSystem = computed(() => !theme.customized)
+
+const canManage = computed(() => auth.can('system:config:update'))
+const savingDefault = ref(false)
+
+/** 把当前外观存为全站默认：之后没自定义过的用户（含登录页）都按它显示 */
+async function saveAsDefault() {
+  savingDefault.value = true
+  try {
+    const res = await themeApi.save(JSON.stringify(prefs.value))
+    theme.applySystemDefault(res.theme)
+    ElMessage.success(t('已设为系统默认外观'))
+  } finally {
+    savingDefault.value = false
+  }
+}
+
+async function clearSystemDefault() {
+  await themeApi.reset()
+  theme.applySystemDefault('')
+  ElMessage.success(t('已清除系统默认外观'))
+}
 
 function set(patch: Parameters<typeof theme.update>[0]) {
   theme.update(patch)
@@ -72,10 +101,10 @@ const headerBg = computed<string>({
       <header class="td-head">
         <div>
           <h3>{{ $t('主题设置') }}</h3>
-          <p>{{ $t('外观只影响你的账号，登录其它浏览器也会同步') }}</p>
+          <p>{{ $t('外观属于你的账号，登录其它浏览器也会同步；没调过时跟随系统默认') }}</p>
         </div>
-        <el-button link type="primary" :disabled="isDefault" @click="theme.reset()">
-          {{ $t('恢复默认') }}
+        <el-button link type="primary" :disabled="followsSystem" @click="theme.reset()">
+          {{ $t('恢复系统默认') }}
         </el-button>
       </header>
 
@@ -206,6 +235,32 @@ const headerBg = computed<string>({
         {{ $t('配色只在这里维护：所有页面的色阶都由所选基色派生，不需要逐页调样式。') }}
       </p>
     </div>
+
+    <!-- 固定在底部：内容区会滚动，管理员入口不该被滚出视野 -->
+    <template #footer>
+      <div class="td-sys">
+        <div class="td-sys-head">
+          <span>{{ $t('系统默认') }}</span>
+          <em>{{ theme.hasSystemDefault ? $t('已配置') : $t('未配置') }}</em>
+        </div>
+        <p class="td-hint">
+          {{
+            theme.customized
+              ? $t('你当前用的是自己的外观；恢复系统默认即回到全站配色。')
+              : $t('没自定义外观的账号（含登录页）都按系统默认显示。')
+          }}
+        </p>
+        <div v-if="canManage" class="td-actions">
+          <el-button size="small" type="primary" plain :loading="savingDefault" @click="saveAsDefault">
+            {{ $t('设为系统默认') }}
+          </el-button>
+          <el-button size="small" text :disabled="!theme.hasSystemDefault" @click="clearSystemDefault">
+            {{ $t('清除') }}
+          </el-button>
+        </div>
+        <p v-else class="td-hint td-dim">{{ $t('系统默认由管理员统一设置') }}</p>
+      </div>
+    </template>
   </el-drawer>
 </template>
 
@@ -463,6 +518,45 @@ const headerBg = computed<string>({
     line-height: 1.4;
     color: var(--ink-400);
   }
+}
+
+/* ---------------------------------------------------------- 系统默认 */
+.td-sys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.td-sys-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-800);
+
+  em {
+    font-style: normal;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+    color: var(--ink-400);
+  }
+}
+
+.td-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-400);
+}
+
+.td-dim {
+  color: var(--ink-300);
+}
+
+.td-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .td-foot {

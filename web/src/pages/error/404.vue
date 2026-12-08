@@ -50,7 +50,7 @@ const router = useRouter()
   font-size: 72px;
   font-weight: 700;
   letter-spacing: -0.04em;
-  background: linear-gradient(180deg, #c7d2fe, #4f46e5);
+  background: linear-gradient(180deg, var(--brand-200), var(--brand-600));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;

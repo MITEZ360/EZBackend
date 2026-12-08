@@ -4,7 +4,6 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/uipref"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/i18n"
 	"github.com/MITEZ360/tenon/pkg/utils"
@@ -407,22 +407,9 @@ type UpdatePreferencesInput struct {
 	Locale   string `json:"locale" binding:"omitempty,oneof=zh-CN en" label:"语言"`
 	Timezone string `json:"timezone" binding:"omitempty,max=64" label:"时区"`
 	// Theme 是外观偏好（基色、侧栏/顶栏风格、圆角、深色等）的 JSON 文本。
-	// 只校验「能解析成对象、长度可控」，具体键由前端白名单收敛：
-	// 样式选项会随版本增加，后端不该为每个开关建一列或加一条规则。
-	Theme string `json:"theme" binding:"omitempty,max=512" label:"主题"`
-}
-
-// normalizeTheme 把外观偏好压成规范 JSON（键序稳定，便于比较与排查）。
-func normalizeTheme(raw string) (string, error) {
-	var v map[string]any
-	if err := json.Unmarshal([]byte(raw), &v); err != nil || len(v) == 0 {
-		return "", fmt.Errorf("invalid theme payload")
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
+	// 用指针区分两种「没值」：nil 表示本次不改，空串表示清除个人偏好、
+	// 回落到管理员配置的系统默认外观——恢复默认要走这条，不能被 omitempty 吞掉。
+	Theme *string `json:"theme" binding:"omitempty,max=512" label:"主题"`
 }
 
 // UpdatePreferences 保存语言、时区与外观偏好；空字符串表示清空并回退系统默认。
@@ -437,12 +424,17 @@ func (s *Service) UpdatePreferences(ctx context.Context, userID string, in *Upda
 		}
 		updates["timezone"] = in.Timezone
 	}
-	if in.Theme != "" {
-		theme, err := normalizeTheme(in.Theme)
-		if err != nil {
-			return errs.BadRequest("主题偏好格式无效")
+	if in.Theme != nil {
+		if *in.Theme == "" {
+			// 空串 = 清除个人偏好，跟随系统默认
+			updates["theme"] = ""
+		} else {
+			theme, err := uipref.NormalizeTheme(*in.Theme)
+			if err != nil {
+				return errs.BadRequest("主题偏好格式无效")
+			}
+			updates["theme"] = theme
 		}
-		updates["theme"] = theme
 	}
 	if len(updates) == 0 {
 		return nil

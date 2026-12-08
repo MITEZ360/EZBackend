@@ -204,7 +204,7 @@ async function remove(lv: MembershipLevel) {
         :key="lv.id"
         class="level-card"
         :class="{ 'is-off': lv.status === 0 }"
-        :style="{ '--lv-color': lv.color || '#6366f1' }"
+        :style="{ '--lv-color': lv.color || 'var(--brand-600)' }"
       >
         <header class="lv-head">
           <div class="lv-mark">{{ lv.name.slice(0, 1) }}</div>

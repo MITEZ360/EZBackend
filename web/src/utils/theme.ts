@@ -153,13 +153,35 @@ export function themeEquals(a: ThemePrefs, b: ThemePrefs): boolean {
   )
 }
 
-/** 读本地偏好；读不到或结构不对时回退出厂值，不让一个坏键白屏 */
-export function readTheme(): ThemePrefs {
-  return parseThemeJSON(localStorage.getItem(THEME_KEY)) ?? { ...DEFAULT_THEME }
+/** 读本机缓存的个人偏好；没有则返回 null，表示没自定义过、跟随系统默认 */
+export function readTheme(): ThemePrefs | null {
+  return parseThemeJSON(localStorage.getItem(THEME_KEY))
 }
 
 export function writeTheme(prefs: ThemePrefs): void {
   localStorage.setItem(THEME_KEY, JSON.stringify(prefs))
+}
+
+/** 清除个人偏好（恢复系统默认） */
+export function clearTheme(): void {
+  localStorage.removeItem(THEME_KEY)
+}
+
+/**
+ * 系统默认外观的本机副本。
+ *
+ * 存它只为首屏：服务端默认值要等 `/public/configs` 回来才知道，没有副本的话
+ * 每次开页面都会先闪一下出厂配色再跳到系统默认。它只是缓存，不是偏好来源。
+ */
+export const SYSTEM_KEY = 'tenon.theme.system'
+
+export function readSystemTheme(): ThemePrefs | null {
+  return parseThemeJSON(localStorage.getItem(SYSTEM_KEY))
+}
+
+export function writeSystemTheme(prefs: ThemePrefs | null): void {
+  if (prefs) localStorage.setItem(SYSTEM_KEY, JSON.stringify(prefs))
+  else localStorage.removeItem(SYSTEM_KEY)
 }
 
 /* -------------------------------------------------------------------- 应用 */

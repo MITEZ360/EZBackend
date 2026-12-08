@@ -423,11 +423,12 @@ onMounted(() => {
     left: -20%;
     width: 120%;
     height: 900px;
+    /* 光晕：由品牌基色派生，系统默认换色后登录页跟着变 */
     background:
-      radial-gradient(circle at 30% 34%, rgba(99, 102, 241, 0.52), transparent 56%),
-      radial-gradient(circle at 76% 10%, rgba(56, 189, 248, 0.26), transparent 50%),
-      radial-gradient(circle at 12% 92%, rgba(168, 85, 247, 0.24), transparent 52%),
-      radial-gradient(circle at 88% 78%, rgba(45, 212, 191, 0.12), transparent 46%);
+      radial-gradient(circle at 30% 34%, color-mix(in srgb, var(--brand-500) 52%, transparent), transparent 56%),
+      radial-gradient(circle at 76% 10%, color-mix(in srgb, var(--brand-400) 26%, transparent), transparent 50%),
+      radial-gradient(circle at 12% 92%, color-mix(in srgb, var(--brand-700) 32%, transparent), transparent 52%),
+      radial-gradient(circle at 88% 78%, color-mix(in srgb, var(--brand-500) 14%, transparent), transparent 46%);
     filter: blur(8px);
   }
 
@@ -468,8 +469,8 @@ onMounted(() => {
   place-items: center;
   font-size: 16px;
   font-weight: 700;
-  background: linear-gradient(135deg, #6366f1, #4338ca);
-  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.45);
+  background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--brand-600) 45%, transparent);
 }
 
 .logo-text {
@@ -697,8 +698,8 @@ onMounted(() => {
   place-items: center;
   border-radius: 10px;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #4338ca);
-  box-shadow: 0 3px 10px rgba(79, 70, 229, 0.24);
+  background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--brand-600) 24%, transparent);
 }
 
 .totp-copy {

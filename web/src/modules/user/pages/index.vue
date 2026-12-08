@@ -635,7 +635,7 @@ onMounted(async () => {
             <div
               v-if="row.membership"
               class="member-cell"
-              :style="{ '--lv-color': row.membership.color || '#6366f1' }"
+              :style="{ '--lv-color': row.membership.color || 'var(--brand-600)' }"
             >
               <span class="member-dot" />
               <div class="member-lines">
@@ -914,7 +914,7 @@ onMounted(async () => {
                 :disabled="lv.status === 0"
               >
                 <div class="level-option">
-                  <span class="member-dot" :style="{ '--lv-color': lv.color || '#6366f1' }" />
+                  <span class="member-dot" :style="{ '--lv-color': lv.color || 'var(--brand-600)' }" />
                   <span>{{ lv.name }}</span>
                   <span class="dim">{{ lv.code }}</span>
                   <span v-if="lv.status === 0" class="dim">{{ $t('已停用') }}</span>

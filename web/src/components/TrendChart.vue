@@ -110,8 +110,8 @@ function shortDate(d: string) {
     >
       <defs>
         <linearGradient id="gradLogin" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#6366f1" stop-opacity="0.22" />
-          <stop offset="100%" stop-color="#6366f1" stop-opacity="0" />
+          <stop offset="0%" class="stop-brand" stop-opacity="0.22" />
+          <stop offset="100%" class="stop-brand" stop-opacity="0" />
         </linearGradient>
         <linearGradient id="gradOps" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#12b76a" stop-opacity="0.16" />
@@ -211,6 +211,11 @@ function shortDate(d: string) {
   stroke-linejoin: round;
 }
 
+/* 面积渐变跟着品牌色走：stop-color 写在属性里不认 CSS 变量，得用类 */
+.stop-brand {
+  stop-color: var(--brand-500);
+}
+
 .line-login {
   stroke: var(--brand-500);
 }
@@ -283,7 +288,7 @@ function shortDate(d: string) {
 }
 
 .k-login {
-  background: #818cf8;
+  background: var(--brand-400);
 }
 
 .k-ops {
