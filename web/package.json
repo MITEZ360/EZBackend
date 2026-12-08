@@ -33,7 +33,7 @@
   },
   "devDependencies": {
     "@types/markdown-it": "^14.2.0",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vitest/coverage-v8": "2.1.9",
     "@vue/test-utils": "^2.6.0",
     "jsdom": "^31.0.1",
