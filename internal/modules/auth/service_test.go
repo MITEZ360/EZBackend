@@ -55,7 +55,7 @@ func newHarness(t *testing.T, tune ...func(*config.Config)) *harness {
 	}
 	if err := db.AutoMigrate(&model.User{}, &model.Role{}, &model.UserRole{}, &model.RoleMenu{},
 		&model.Menu{}, &model.Dept{}, &model.Session{}, &model.UserRecoveryCode{},
-		&model.LoginLog{}); err != nil {
+		&model.UserOAuthBinding{}, &model.LoginLog{}); err != nil {
 		t.Fatalf("建表失败: %v", err)
 	}
 

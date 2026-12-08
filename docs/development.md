@@ -639,10 +639,21 @@ make test-dialect       # 临时起 MySQL+PG 容器跑跨方言契约测试（�
 所以先定约束，再谈覆盖：
 
 1. **不依赖外部世界**：不起服务、不连 Redis、不连对象存储、不发 HTTP。
-   后端用 `glebarez/sqlite` 开 `t.TempDir()` 下的临时库（见
-   `internal/modules/menu/service_test.go`）；前端在 `web/tests/setup.ts` 里
-   把 axios 适配器换成「默认拒绝联网」，需要请求的用例显式挂假适配器
-   （见 `web/tests/api/client.spec.ts`）。
+   - 缓存、HTTP、第三方提供方一律用 `internal/testkit` 的替身：
+     `testkit.Cache`（可注入故障的缓存）、`testkit.HTTP`（按「方法 + URL 片段」
+     编排响应，也能直接返回网络错误）。第三方登录的测试就是这么做的：
+     令牌接口回 500、微信 `errcode=40013`、QQ 的 JSONP 响应，都是编排出来的，
+     一次真实请求都不发。
+   - 数据库用 `glebarez/sqlite` 开 `t.TempDir()` 下的临时库。这是有意保留的例外：
+     `*gorm.DB` 是具体类型，各服务方法都直接调它，抽成接口要改遍所有模块的方法签名，
+     维护成本远高于收益；而 sqlite 编译期内嵌、进程内执行、每例几十毫秒，
+     既没有外部服务也没有网络。**要验的是「数据库操作失败后的行为」**，
+     用 `testkit.FailTable(db, "update", "sys_session", err)` 让指定表的某类操作返回错误，
+     而不是去连一个会坏的数据库。
+   - 前端在 `web/tests/setup.ts` 里把 axios 适配器换成「默认拒绝联网」，
+     需要请求的用例显式挂假适配器（见 `web/tests/api/client.spec.ts`）。
+   - 判断标准：**新增一条测试时，先问它会不会因为「对方没启动」而红**。
+     会红就说明依赖没打桩。
 2. **断言写在行为上**：断言「点了确认必须调一次接口」，而不是「`pwdSubmitting`
    变过 true」。前者改实现仍然有效，后者一重构就红。
 3. **一个用例只验一件事**，用例名写清「输入 -> 期望」，失败时不必读代码。

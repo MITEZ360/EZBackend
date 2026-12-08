@@ -14,6 +14,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/internal/testkit"
 )
 
 func newTestLoader(t *testing.T) (*Loader, *gorm.DB) {
@@ -186,5 +187,38 @@ func TestVersionStartsAtZeroAndAdvancesOnInvalidate(t *testing.T) {
 	l.Invalidate(ctx)
 	if got := l.version(ctx); got != 2 {
 		t.Fatalf("再次失效后版本号应为 2，实际 %d", got)
+	}
+}
+
+// 缓存整体不可用时，权限必须回源数据库：多实例里 Redis 抖一下
+// 不该让所有人变成「无权限」或被挡在门外。
+func TestLoadWhenCacheUnavailable(t *testing.T) {
+	l, db := newTestLoader(t)
+	l.c = testkit.NewCache().Block("all")
+
+	u := &model.User{Username: "nocache", Status: model.StatusEnabled}
+	mustCreate(t, db, u)
+	r := &model.Role{Code: "ops", Name: "运维", Status: model.StatusEnabled}
+	mustCreate(t, db, r)
+	mustCreate(t, db, &model.UserRole{UserID: u.ID, RoleID: r.ID})
+	m := &model.Menu{Name: "用户", Perm: "user:list", Status: model.StatusEnabled}
+	mustCreate(t, db, m)
+	mustCreate(t, db, &model.RoleMenu{RoleID: r.ID, MenuID: m.ID})
+
+	id, err := l.Load(context.Background(), u.ID)
+	if err != nil {
+		t.Fatalf("缓存不可用时权限应回源成功: %v", err)
+	}
+	if _, ok := id.Perms["user:list"]; !ok || len(id.Perms) != 1 {
+		t.Fatalf("权限点不符: %+v", id.Perms)
+	}
+
+	// 禁用账号仍然要拒绝：降级只允许「少缓存」，不允许「少校验」。
+	if err := db.Model(&model.User{}).Where("id = ?", u.ID).
+		Update("status", model.StatusDisabled).Error; err != nil {
+		t.Fatalf("禁用用户失败: %v", err)
+	}
+	if _, err := l.Load(context.Background(), u.ID); err == nil {
+		t.Fatal("缓存不可用时也必须识别出账号已禁用")
 	}
 }
