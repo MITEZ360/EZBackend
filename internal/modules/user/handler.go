@@ -39,6 +39,11 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 // KE:SWAGGER-END
 func (h *Handler) List(c *gin.Context) {
 	p := query.Parse(c)
+	// deptId 已经由 deptFilter 展开成「本部门 + 全部下级」，要把它从通用过滤里摘掉：
+	// 通用过滤会把 camelCase 归一成 dept_id 再拼一次等值条件，与子树条件是 AND 关系，
+	// 结果又收窄回单个部门——筛上级部门时若该部门没有直属用户，直接返回空列表。
+	delete(p.Filters, "deptId")
+	delete(p.Filters, "dept_id")
 	sc := h.svc.ResolveScope(c.Request.Context(), middleware.Identity(c))
 	list, total, err := h.svc.List(c.Request.Context(), p, sc, h.deptFilter(c))
 	if err != nil {

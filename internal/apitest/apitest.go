@@ -8,10 +8,14 @@ package apitest
 import (
 	"bytes"
 	"encoding/json"
+	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/MITEZ360/tenon/internal/platform/authn"
 )
 
 func init() { gin.SetMode(gin.TestMode) }
@@ -33,18 +37,77 @@ func Call(
 	params gin.Params,
 ) (*httptest.ResponseRecorder, Envelope) {
 	t.Helper()
+	return call(t, handler, nil, httptest.NewRequest(method, target, bytes.NewReader(payload(body))), params)
+}
+
+// CallAs 同 Call，但先注入登录主体。
+//
+// 处理器里靠 middleware.Identity(c) 取当前用户（数据范围、操作者 ID 都来自它），
+// 不注入就恒为「未登录」，凡是带权限判断的接口都只能测到拒绝分支。
+func CallAs(
+	t *testing.T,
+	handler gin.HandlerFunc,
+	identity *authn.Identity,
+	method, target, body string,
+	params gin.Params,
+) (*httptest.ResponseRecorder, Envelope) {
+	t.Helper()
+	req := httptest.NewRequest(method, target, bytes.NewReader(payload(body)))
+	w, env := call(t, handler, identity, req, params)
+	return w, env
+}
+
+// CallFile 以 multipart 表单提交单个文件（导入类接口用）。
+func CallFile(
+	t *testing.T,
+	handler gin.HandlerFunc,
+	field, filename string,
+	content []byte,
+) (*httptest.ResponseRecorder, Envelope) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, err := mw.CreateFormFile(field, filename)
+	if err != nil {
+		t.Fatalf("构造上传表单失败: %v", err)
+	}
+	if _, err := part.Write(content); err != nil {
+		t.Fatalf("写入上传内容失败: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("关闭上传表单失败: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/upload", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return call(t, handler, nil, req, nil)
+}
+
+func payload(body string) []byte {
+	if body == "" {
+		return nil
+	}
+	return []byte(body)
+}
+
+func call(
+	t *testing.T,
+	handler gin.HandlerFunc,
+	identity *authn.Identity,
+	req *http.Request,
+	params gin.Params,
+) (*httptest.ResponseRecorder, Envelope) {
+	t.Helper()
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
-
-	var reader *bytes.Reader
-	if body == "" {
-		reader = bytes.NewReader(nil)
-	} else {
-		reader = bytes.NewReader([]byte(body))
+	c.Request = req
+	// 只有 JSON 请求需要预设 Content-Type；multipart 的 boundary 由调用方带上。
+	if req.Header.Get("Content-Type") == "" {
+		c.Request.Header.Set("Content-Type", "application/json")
 	}
-	c.Request = httptest.NewRequest(method, target, reader)
-	c.Request.Header.Set("Content-Type", "application/json")
 	c.Params = params
+	if identity != nil {
+		c.Set("identity", identity)
+	}
 
 	handler(c)
 
