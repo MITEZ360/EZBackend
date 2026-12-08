@@ -58,17 +58,17 @@ importers:
         version: 11.4.23(vue@3.5.44(typescript@5.9.3))
       vue-router:
         specifier: ^5.4.0
-        version: 5.4.0(@vue/compiler-sfc@3.5.44)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))(vue@3.5.44(typescript@5.9.3))
+        version: 5.4.0(@vue/compiler-sfc@3.5.44)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))(vue@3.5.44(typescript@5.9.3))
     devDependencies:
       '@types/markdown-it':
         specifier: ^14.2.0
         version: 14.2.0
       '@vitejs/plugin-vue':
         specifier: ^6.0.10
-        version: 6.0.10(vite@8.3.5(sass@1.107.1))(vue@3.5.44(typescript@5.9.3))
+        version: 6.0.10(vite@8.3.5(sass@1.108.2))(vue@3.5.44(typescript@5.9.3))
       '@vitest/coverage-v8':
         specifier: 2.1.9
-        version: 2.1.9(supports-color@7.2.0)(vitest@2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.107.1)(supports-color@7.2.0))
+        version: 2.1.9(supports-color@7.2.0)(vitest@2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.108.2)(supports-color@7.2.0))
       '@vue/test-utils':
         specifier: ^2.6.0
         version: 2.6.0(@vue/compiler-dom@3.5.44)(@vue/server-renderer@3.5.44)(vue@3.5.44(typescript@5.9.3))
@@ -76,23 +76,23 @@ importers:
         specifier: ^31.0.1
         version: 31.0.1
       sass:
-        specifier: ^1.107.1
-        version: 1.107.1
+        specifier: ^1.108.2
+        version: 1.108.2
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
       unplugin-auto-import:
         specifier: ^21.1.0
-        version: 21.1.0(@vueuse/core@15.0.0(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))
+        version: 21.1.0(@vueuse/core@15.0.0(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))
       unplugin-vue-components:
         specifier: ^32.1.0
-        version: 32.1.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))(vue@3.5.44(typescript@5.9.3))
+        version: 32.1.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))(vue@3.5.44(typescript@5.9.3))
       vite:
         specifier: ^8.3.5
-        version: 8.3.5(sass@1.107.1)
+        version: 8.3.5(sass@1.108.2)
       vitest:
         specifier: 2.1.9
-        version: 2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.107.1)(supports-color@7.2.0)
+        version: 2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.108.2)(supports-color@7.2.0)
       vue-tsc:
         specifier: ^3.3.14
         version: 3.3.14(typescript@5.9.3)
@@ -2018,8 +2018,8 @@ packages:
   rope-sequence@1.3.4:
     resolution: {integrity: sha512-UT5EDe2cu2E/6O4igUr5PSFs23nvvukicWHx6GnOPlHAiiYbzNuCRQCuiUdHJQcqKalLKlrYJnjY0ySGsXNQXQ==}
 
-  sass@1.107.1:
-    resolution: {integrity: sha512-aJ1/LvxOOb04YhmiBjzZn3jVwdHKol+OVhoMV6fFl02fF9T3i+5Mg9l/CnzqtM+NX5Jn5o3lAbs/ZJivTCLHfQ==}
+  sass@1.108.2:
+    resolution: {integrity: sha512-kugK8djotnG9HQRPTOf36asKYlxg8rWWsNLYHOgWDIVOiZQqlRfKBgF4XXM6kfw146kIDMvm57B4GIkvDSyTzA==}
     engines: {node: '>=20.19.0'}
     hasBin: true
 
@@ -3356,13 +3356,13 @@ snapshots:
 
   '@vavt/util@2.2.0': {}
 
-  '@vitejs/plugin-vue@6.0.10(vite@8.3.5(sass@1.107.1))(vue@3.5.44(typescript@5.9.3))':
+  '@vitejs/plugin-vue@6.0.10(vite@8.3.5(sass@1.108.2))(vue@3.5.44(typescript@5.9.3))':
     dependencies:
       '@rolldown/pluginutils': 1.0.1
-      vite: 8.3.5(sass@1.107.1)
+      vite: 8.3.5(sass@1.108.2)
       vue: 3.5.44(typescript@5.9.3)
 
-  '@vitest/coverage-v8@2.1.9(supports-color@7.2.0)(vitest@2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.107.1)(supports-color@7.2.0))':
+  '@vitest/coverage-v8@2.1.9(supports-color@7.2.0)(vitest@2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.108.2)(supports-color@7.2.0))':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@bcoe/v8-coverage': 0.2.3
@@ -3376,7 +3376,7 @@ snapshots:
       std-env: 3.10.0
       test-exclude: 7.0.2
       tinyrainbow: 1.2.0
-      vitest: 2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.107.1)(supports-color@7.2.0)
+      vitest: 2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.108.2)(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -3387,13 +3387,13 @@ snapshots:
       chai: 5.3.3
       tinyrainbow: 1.2.0
 
-  '@vitest/mocker@2.1.9(vite@5.4.21(lightningcss@1.33.0)(sass@1.107.1))':
+  '@vitest/mocker@2.1.9(vite@5.4.21(lightningcss@1.33.0)(sass@1.108.2))':
     dependencies:
       '@vitest/spy': 2.1.9
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 5.4.21(lightningcss@1.33.0)(sass@1.107.1)
+      vite: 5.4.21(lightningcss@1.33.0)(sass@1.108.2)
 
   '@vitest/pretty-format@2.1.9':
     dependencies:
@@ -4504,7 +4504,7 @@ snapshots:
 
   rope-sequence@1.3.4: {}
 
-  sass@1.107.1:
+  sass@1.108.2:
     dependencies:
       chokidar: 5.0.0
       immutable: 5.1.9
@@ -4611,7 +4611,7 @@ snapshots:
 
   undici@8.14.1: {}
 
-  unimport@6.5.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1)):
+  unimport@6.5.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2)):
     dependencies:
       acorn: 8.19.0
       escape-string-regexp: 5.0.0
@@ -4625,7 +4625,7 @@ snapshots:
       scule: 1.3.0
       strip-literal: 4.0.0
       tinyglobby: 0.2.17
-      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))
+      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))
       unplugin-utils: 0.3.2
     optionalDependencies:
       rolldown: 1.2.16
@@ -4640,13 +4640,13 @@ snapshots:
       - vite
       - webpack
 
-  unplugin-auto-import@21.1.0(@vueuse/core@15.0.0(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1)):
+  unplugin-auto-import@21.1.0(@vueuse/core@15.0.0(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2)):
     dependencies:
       local-pkg: 1.2.1
       magic-string: 1.4.5
       picomatch: 4.0.7
-      unimport: 6.5.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))
-      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))
+      unimport: 6.5.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))
+      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))
       unplugin-utils: 0.3.2
     optionalDependencies:
       '@vueuse/core': 15.0.0(vue@3.5.44(typescript@5.9.3))
@@ -4668,7 +4668,7 @@ snapshots:
       pathe: 2.0.3
       picomatch: 4.0.7
 
-  unplugin-vue-components@32.1.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))(vue@3.5.44(typescript@5.9.3)):
+  unplugin-vue-components@32.1.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))(vue@3.5.44(typescript@5.9.3)):
     dependencies:
       chokidar: 5.0.0
       local-pkg: 1.2.1
@@ -4677,7 +4677,7 @@ snapshots:
       obug: 2.2.1
       picomatch: 4.0.7
       tinyglobby: 0.2.17
-      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))
+      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))
       unplugin-utils: 0.3.2
       vue: 3.5.44(typescript@5.9.3)
     transitivePeerDependencies:
@@ -4692,7 +4692,7 @@ snapshots:
       - vite
       - webpack
 
-  unplugin@3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1)):
+  unplugin@3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@rolldown/pluginutils': 1.0.1
@@ -4701,15 +4701,15 @@ snapshots:
     optionalDependencies:
       rolldown: 1.2.16
       rollup: 4.70.0
-      vite: 8.3.5(sass@1.107.1)
+      vite: 8.3.5(sass@1.108.2)
 
-  vite-node@2.1.9(lightningcss@1.33.0)(sass@1.107.1)(supports-color@7.2.0):
+  vite-node@2.1.9(lightningcss@1.33.0)(sass@1.108.2)(supports-color@7.2.0):
     dependencies:
       cac: 6.7.14
       debug: 4.4.3(supports-color@7.2.0)
       es-module-lexer: 1.7.0
       pathe: 1.1.2
-      vite: 5.4.21(lightningcss@1.33.0)(sass@1.107.1)
+      vite: 5.4.21(lightningcss@1.33.0)(sass@1.108.2)
     transitivePeerDependencies:
       - '@types/node'
       - less
@@ -4721,7 +4721,7 @@ snapshots:
       - supports-color
       - terser
 
-  vite@5.4.21(lightningcss@1.33.0)(sass@1.107.1):
+  vite@5.4.21(lightningcss@1.33.0)(sass@1.108.2):
     dependencies:
       esbuild: 0.21.5
       postcss: 8.5.32
@@ -4729,9 +4729,9 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
       lightningcss: 1.33.0
-      sass: 1.107.1
+      sass: 1.108.2
 
-  vite@8.3.5(sass@1.107.1):
+  vite@8.3.5(sass@1.108.2):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -4740,12 +4740,12 @@ snapshots:
       tinyglobby: 0.2.17
     optionalDependencies:
       fsevents: 2.3.3
-      sass: 1.107.1
+      sass: 1.108.2
 
-  vitest@2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.107.1)(supports-color@7.2.0):
+  vitest@2.1.9(jsdom@31.0.1)(lightningcss@1.33.0)(sass@1.108.2)(supports-color@7.2.0):
     dependencies:
       '@vitest/expect': 2.1.9
-      '@vitest/mocker': 2.1.9(vite@5.4.21(lightningcss@1.33.0)(sass@1.107.1))
+      '@vitest/mocker': 2.1.9(vite@5.4.21(lightningcss@1.33.0)(sass@1.108.2))
       '@vitest/pretty-format': 2.1.9
       '@vitest/runner': 2.1.9
       '@vitest/snapshot': 2.1.9
@@ -4761,8 +4761,8 @@ snapshots:
       tinyexec: 0.3.2
       tinypool: 1.1.1
       tinyrainbow: 1.2.0
-      vite: 5.4.21(lightningcss@1.33.0)(sass@1.107.1)
-      vite-node: 2.1.9(lightningcss@1.33.0)(sass@1.107.1)(supports-color@7.2.0)
+      vite: 5.4.21(lightningcss@1.33.0)(sass@1.108.2)
+      vite-node: 2.1.9(lightningcss@1.33.0)(sass@1.108.2)(supports-color@7.2.0)
       why-is-node-running: 2.3.0
     optionalDependencies:
       jsdom: 31.0.1
@@ -4804,7 +4804,7 @@ snapshots:
       '@vue/devtools-api': 6.6.4
       vue: 3.5.44(typescript@5.9.3)
 
-  vue-router@5.4.0(@vue/compiler-sfc@3.5.44)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))(vue@3.5.44(typescript@5.9.3)):
+  vue-router@5.4.0(@vue/compiler-sfc@3.5.44)(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.44(typescript@5.9.3)))(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))(vue@3.5.44(typescript@5.9.3)):
     dependencies:
       '@vue-macros/common': 3.1.4(vue@3.5.44(typescript@5.9.3))
       '@vue/devtools-api': 8.2.1
@@ -4820,13 +4820,13 @@ snapshots:
       picomatch: 4.0.7
       scule: 1.3.0
       tinyglobby: 0.2.17
-      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.107.1))
+      unplugin: 3.7.0(rolldown@1.2.16)(rollup@4.70.0)(vite@8.3.5(sass@1.108.2))
       unplugin-utils: 0.3.2
       vue: 3.5.44(typescript@5.9.3)
     optionalDependencies:
       '@vue/compiler-sfc': 3.5.44
       pinia: 4.1.0(@vue/devtools-api@8.2.1)(typescript@5.9.3)(vue@3.5.44(typescript@5.9.3))
-      vite: 8.3.5(sass@1.107.1)
+      vite: 8.3.5(sass@1.108.2)
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rsbuild/core'
