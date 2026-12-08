@@ -345,9 +345,12 @@ function setVars(names: string[], spec: SurfaceSpec | null, prefix: 'menu' | 'to
 function applyBrand(color: string, dark: boolean): void {
   const root = document.documentElement
   if (!color) {
-    for (const name of [...BRAND_VARS, ...EL_PRIMARY_VARS]) root.style.removeProperty(name)
+    for (const name of [...BRAND_VARS, ...EL_PRIMARY_VARS, '--on-brand']) root.style.removeProperty(name)
     return
   }
+  // 品牌色实底上的字：琥珀这类中间亮度用深字，靛蓝、藏蓝用白字。
+  // 悬停时按钮只换底色不换字色，字号又小，猜错就是「深字压深底」。
+  root.style.setProperty('--on-brand', readableOn(color))
   const target = dark ? CARD_DARK : WHITE
   // 深色主题下浅色阶改往卡片底色里混：否则 brand-50 仍是接近白的浅块，
   // 深色页面里会出现一片刺眼的亮斑；同时 700 往白里混，充当浅底上的强调文字。

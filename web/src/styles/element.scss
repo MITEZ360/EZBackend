@@ -106,10 +106,15 @@
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   --el-button-bg-color: var(--brand-600);
   --el-button-border-color: var(--brand-600);
+  /* 品牌底上的字由 --on-brand 决定：靛蓝配白，琥珀配深字。
+     悬停换的是更深一档的底，字色方向不变，所以三态共用同一个值。 */
+  --el-button-text-color: var(--on-brand);
   --el-button-hover-bg-color: var(--brand-700);
   --el-button-hover-border-color: var(--brand-700);
+  --el-button-hover-text-color: var(--on-brand);
   --el-button-active-bg-color: var(--brand-700);
   --el-button-active-border-color: var(--brand-700);
+  --el-button-active-text-color: var(--on-brand);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--brand-600) 22%, transparent);
 
   &:hover {
@@ -117,14 +122,19 @@
   }
 }
 
-/* 浅色主按钮（is-plain）：字色取品牌深一档。
-   Element Plus 默认拿品牌色本身当字色，浅底上只有 2.6:1 —— 靛蓝勉强能用，
-   琥珀这类浅品牌就直接糊成一片。brand-700 在亮色下更深、深色下更浅，
-   两个方向都在拉开对比，且仍然是「品牌色」。 */
+/* 浅色主按钮（is-plain）：平时浅品牌底 + 深一档品牌字。
+   Element Plus 默认就把悬停底色换成品牌实色，字色必须同步翻过来——
+   原来是 brand-700 压在 brand-600 上，同色系叠同色系，字就没了。
+   悬停/按下用 --on-brand（品牌色实底上的字色），不是写死白色：琥珀底配白字
+   照样看不清，这条得跟着品牌色走。 */
 .el-button--primary.is-plain {
   --el-button-text-color: var(--brand-700);
-  --el-button-hover-text-color: var(--brand-700);
-  --el-button-active-text-color: var(--brand-700);
+  --el-button-hover-bg-color: var(--brand-600);
+  --el-button-hover-border-color: var(--brand-600);
+  --el-button-hover-text-color: var(--on-brand);
+  --el-button-active-bg-color: var(--brand-600);
+  --el-button-active-border-color: var(--brand-600);
+  --el-button-active-text-color: var(--on-brand);
 }
 
 /* 默认按钮：卡片底 + 细边 */

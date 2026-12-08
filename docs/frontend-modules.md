@@ -303,6 +303,7 @@ ls web/dist/assets | grep -iE "news|recharge|apikey|cluster|workflow"
 | 层 | 位置 | 谁改 |
 |---|---|---|
 | 品牌色阶 `--brand-50…700` | `tokens.scss` 给默认值，运行时由 `theme.ts` 按基色派生 | 用户在主题抽屉选色 |
+| `--on-brand`（品牌实底上的字） | `tokens.scss` 默认白字，`theme.ts` 按基色亮度改写成深字 | 跟随主题色，不手改 |
 | 中性色 `--ink-*`、`--bg-*`、`--line*` | `tokens.scss`，深色块整体翻转 | 深色模式开关 |
 | 外壳 `--side-*` `--menu-*` `--top-*` | `tokens.scss` 默认 = 跟随表面 | 侧栏/顶栏风格 |
 | 语义色 `--ok/--warn/--danger` | 同上，深色块给深底浅字一套 | 无需用户操作 |
@@ -341,6 +342,13 @@ ls web/dist/assets | grep -iE "news|recharge|apikey|cluster|workflow"
 （亮 `#e6eaf0` / 暗 `#0b0f15`），外壳块额外描一条按亮度选色的细线
 （`surfaceEdge`）。不这么做，「跟随界面」的白色侧栏与白色卡片在 42px 高的
 缩略图里连成一片，用户会以为选它就没有侧栏——图上看不见的结构，等于没画。
+
+按钮字色只有两条规矩：**品牌实底上的字一律用 `var(--on-brand)`**（实心主按钮、
+浅色主按钮悬停/按下后的底），**浅底上的品牌字用 `var(--brand-700)`**。
+`--on-brand` 由主题色亮度算出（琥珀配深字、靛蓝配白字），不要写死 `#fff`：
+浅品牌色配白字只有 2.9:1，悬停一换底色就糊。曾经把 `is-plain` 的悬停字色也写成
+`brand-700`，悬停底色恰好是同色系的 `brand-600`，结果「设为系统默认」四个字
+浮起来就没了。
 
 ### 11.3 加新页面时
 
