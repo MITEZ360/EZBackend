@@ -57,6 +57,26 @@ func CallAs(
 	return w, env
 }
 
+// CallWith 同 Call，但允许在发请求前改请求（带 Cookie、自定义头等）。
+//
+// 刷新令牌这类接口既接受请求体也接受 HttpOnly Cookie，两条通路都必须能测到；
+// 没有这个入口就只能验一半。
+func CallWith(
+	t *testing.T,
+	handler gin.HandlerFunc,
+	identity *authn.Identity,
+	method, target, body string,
+	params gin.Params,
+	tweak func(*http.Request),
+) (*httptest.ResponseRecorder, Envelope) {
+	t.Helper()
+	req := httptest.NewRequest(method, target, bytes.NewReader(payload(body)))
+	if tweak != nil {
+		tweak(req)
+	}
+	return call(t, handler, identity, req, params)
+}
+
 // CallFile 以 multipart 表单提交单个文件（导入类接口用）。
 func CallFile(
 	t *testing.T,
