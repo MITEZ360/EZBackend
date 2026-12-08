@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { ArrowDown, Delete, Download, MoreFilled, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
@@ -9,6 +9,8 @@ import { deptApi, roleApi } from '@/api/system'
 import type { DeptNode, MembershipLevel, RoleBrief, UserRow } from '@/api/types'
 import { fmtDate, fmtTime, fromNow, saveBlob } from '@/utils/format'
 import { hasModule } from '@/utils/modules'
+import { confirmFieldRules, passwordFieldRules } from '@/utils/password'
+import ResetPasswordDialog from '@/modules/user/components/ResetPasswordDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 
 // 会员是可选能力（模块 membership）。按模块在不在判断，而不是按"是不是精简版"
@@ -122,31 +124,23 @@ const form = reactive<UserForm>({
   remark: '',
 })
 
+// 口令规则与重置密码弹窗共用同一份定义（utils/password.ts），
+// 以前两处各写一条正则，改策略时漏改一处就会出现「这边放行、那边拦下」。
+const pwdMessages = computed(() => ({
+  required: t('请输入初始密码'),
+  weak: t('密码需 8-64 位且包含大小写字母与数字'),
+  confirmRequired: t('请再次输入初始密码'),
+  confirmMismatch: t('两次输入的密码不一致'),
+}))
+
 const rules = computed<FormRules>(() => ({
   username: [
     { required: true, message: t('请输入用户名'), trigger: 'blur' },
     { min: 2, max: 32, message: t('用户名 2-32 位'), trigger: 'blur' },
     { pattern: /^[a-zA-Z][a-zA-Z0-9_]{1,31}$/, message: t('以字母开头，仅含字母、数字、下划线'), trigger: 'blur' },
   ],
-  password: [
-    { required: true, message: t('请输入初始密码'), trigger: 'blur' },
-    { min: 8, max: 64, message: t('密码长度 8-64 位'), trigger: 'blur' },
-    {
-      pattern: /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/,
-      message: t('需同时包含大小写字母与数字'),
-      trigger: 'blur',
-    },
-  ],
-  confirmPassword: [
-    {
-      validator: (_rule, value, callback) => {
-        if (!value) return callback(new Error(t('请再次输入初始密码')))
-        if (value !== form.password) return callback(new Error(t('两次输入的密码不一致')))
-        callback()
-      },
-      trigger: 'blur',
-    },
-  ],
+  ...passwordFieldRules(pwdMessages.value),
+  ...confirmFieldRules('confirmPassword', () => form.password, pwdMessages.value),
   nickname: [{ required: true, message: t('请输入昵称'), trigger: 'blur' }],
   email: [{ type: 'email', message: t('邮箱格式不正确'), trigger: 'blur' }],
   phone: [{ pattern: /^1[3-9]\d{9}$/, message: t('手机号格式不正确'), trigger: 'blur' }],
@@ -364,71 +358,15 @@ async function toggleStatus(row: UserRow) {
 }
 
 /* ------------------------------------------------------ 重置密码弹窗 */
-// 密码要输两遍：管理员手输一次性口令，输错没有任何回显，只能再重置一次。
-// 用 el-dialog + el-form 而不是 ElMessageBox.prompt —— prompt 只能放一个输入框，
-// 无法容纳「确认新密码」，也放不下策略说明与提交态。
+// 弹窗本体在 ../components/ResetPasswordDialog.vue：那段逻辑原本内联在这里，
+// 只能靠起服务点浏览器验证，「确认按钮点了没反应」这类问题人工很难复现。
+// 抽成组件后有了单测，页面这边只剩「选中谁」和「开窗」。
 const pwdVisible = ref(false)
 const pwdTarget = ref<UserRow | null>(null)
-const pwdFormRef = ref<FormInstance>()
-const pwdSubmitting = ref(false)
-const pwdForm = reactive({ password: '', confirm: '' })
-
-// 与后端默认策略（security.password_strength=2）对齐：8-64 位、含大小写与数字。
-const PWD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,64}$/
-
-const pwdRules = computed<FormRules>(() => ({
-  password: [
-    { required: true, message: t('请输入新密码'), trigger: 'blur' },
-    { pattern: PWD_PATTERN, message: t('密码需 8-64 位且包含大小写字母与数字'), trigger: 'blur' },
-  ],
-  confirm: [
-    { required: true, message: t('请再次输入新密码'), trigger: 'blur' },
-    {
-      // 一致性只能跨字段比：两次输入都要等值才算通过。
-      validator: (_rule, value, callback) => {
-        if (!value) return callback(new Error(t('请再次输入新密码')))
-        if (value !== pwdForm.password) return callback(new Error(t('两次输入的密码不一致')))
-        callback()
-      },
-      trigger: 'blur',
-    },
-  ],
-}))
-
-// 先输确认再改新密码时，确认框的结论要跟着变，否则会留下过期的「一致」。
-watch(
-  () => pwdForm.password,
-  () => {
-    if (pwdForm.confirm) pwdFormRef.value?.validateField('confirm').catch(() => {})
-  },
-)
 
 function resetPassword(row: UserRow) {
   pwdTarget.value = row
-  pwdForm.password = ''
-  pwdForm.confirm = ''
   pwdVisible.value = true
-  nextTick(() => pwdFormRef.value?.clearValidate())
-}
-
-async function submitPwd() {
-  if (pwdSubmitting.value) return
-  const f = pwdFormRef.value
-  if (!f) return
-  const ok = await f.validate().catch(() => false)
-  if (!ok) return
-  const target = pwdTarget.value
-  if (!target) return
-  pwdSubmitting.value = true
-  try {
-    await userApi.resetPassword(target.id, pwdForm.password)
-    ElMessage.success(t('密码已重置'))
-    pwdVisible.value = false
-  } finally {
-    // 失败时保持弹窗打开：策略不符（弱密码）要能原地改，
-    // 否则关掉再重开等于把刚输的两遍密码丢掉。
-    pwdSubmitting.value = false
-  }
 }
 
 async function removeUser(row: UserRow) {
@@ -901,54 +839,8 @@ onMounted(async () => {
       </template>
     </el-dialog>
 
-    <!-- 重置密码：两遍输入 -->
-    <el-dialog
-      v-model="pwdVisible"
-      :title="$t('重置密码')"
-      width="460px"
-      append-to-body
-      :close-on-click-modal="false"
-      @closed="pwdForm.password = ''; pwdForm.confirm = ''"
-    >
-      <p class="pwd-tip">
-        {{ $t('为用户「{name}」设置新密码，需包含大小写字母与数字，至少 8 位。', { name: pwdTarget?.nickname || '' }) }}
-      </p>
-      <el-form
-        ref="pwdFormRef"
-        :model="pwdForm"
-        :rules="pwdRules"
-        label-position="top"
-        @submit.prevent="submitPwd"
-      >
-        <el-form-item :label="$t('新密码')" prop="password">
-          <el-input
-            v-model="pwdForm.password"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            :placeholder="$t('8-64 位，含大小写与数字')"
-          />
-        </el-form-item>
-        <el-form-item :label="$t('确认新密码')" prop="confirm">
-          <el-input
-            v-model="pwdForm.confirm"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            :placeholder="$t('请再次输入新密码')"
-            @keyup.enter="submitPwd"
-          />
-        </el-form-item>
-      </el-form>
-      <p class="pwd-hint">{{ $t('重置后该用户所有会话立即失效，需用新密码重新登录。') }}</p>
-
-      <template #footer>
-        <el-button @click="pwdVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="pwdSubmitting" @click="submitPwd">
-          {{ $t('确认重置') }}
-        </el-button>
-      </template>
-    </el-dialog>
+    <!-- 重置密码：两遍输入（组件自带校验与提交态） -->
+    <ResetPasswordDialog v-model="pwdVisible" :target="pwdTarget" @done="load" />
 
     <!-- 导入结果 -->
     <el-dialog
@@ -1188,21 +1080,6 @@ onMounted(async () => {
 .switch-hint {
   margin-left: 10px;
   font-size: 12px;
-  color: var(--ink-400);
-}
-
-/* ------------------------------------------------------------ 重置密码 */
-.pwd-tip {
-  margin: 0 0 14px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--ink-600);
-}
-
-.pwd-hint {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
   color: var(--ink-400);
 }
 
