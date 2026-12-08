@@ -21,6 +21,8 @@ type Service struct {
 	log   *zap.Logger
 	ch    chan *model.OperationLog
 	done  chan struct{}
+	// stopped 在 worker 真正退出（已落盘）后关闭，供 Close 等待
+	stopped chan struct{}
 }
 
 // NewService 创建审计服务并启动异步写入协程。
@@ -28,7 +30,8 @@ func NewService(db *gorm.DB, c cache.Cache, log *zap.Logger) *Service {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	s := &Service{db: db, cache: c, log: log, ch: make(chan *model.OperationLog, 1024), done: make(chan struct{})}
+	s := &Service{db: db, cache: c, log: log, ch: make(chan *model.OperationLog, 1024),
+		done: make(chan struct{}), stopped: make(chan struct{})}
 	go s.worker()
 	return s
 }
@@ -43,6 +46,7 @@ func (s *Service) Push(entry *model.OperationLog) {
 }
 
 func (s *Service) worker() {
+	defer close(s.stopped)
 	batch := make([]*model.OperationLog, 0, 100)
 	tk := time.NewTicker(time.Second)
 	defer tk.Stop()
@@ -58,8 +62,20 @@ func (s *Service) worker() {
 	for {
 		select {
 		case <-s.done:
-			flush()
-			return
+			// 退出前把队列里剩下的都收进批次再写：队列非空时直接 return，
+			// 那些已经 Push 成功的日志就永远不会落库，等于审计凭空少一段。
+			for {
+				select {
+				case e := <-s.ch:
+					batch = append(batch, e)
+					if len(batch) >= 100 {
+						flush()
+					}
+				default:
+					flush()
+					return
+				}
+			}
 		case e := <-s.ch:
 			batch = append(batch, e)
 			if len(batch) >= 100 {
@@ -71,13 +87,16 @@ func (s *Service) worker() {
 	}
 }
 
-// Close 停止接收并落盘剩余日志。
+// Close 停止接收、落盘剩余日志，并等到落盘完成再返回。
+//
+// 调用方（main 的关停流程）需要「返回即已持久化」，否则进程随后退出会截断写入。
 func (s *Service) Close() {
 	select {
 	case <-s.done:
 	default:
 		close(s.done)
 	}
+	<-s.stopped
 }
 
 // LoginLogs 登录日志分页。
@@ -174,7 +193,11 @@ func (s *Service) Online(ctx context.Context, p *query.Params) ([]*OnlineSession
 
 // Kick 强制下线指定会话。
 func (s *Service) Kick(ctx context.Context, sessionID string) error {
-	res := s.db.WithContext(ctx).Model(&model.Session{}).Where("id = ?", sessionID).Update("revoked", true)
+	// 带上 revoked = false：已下线的会话再踢一次应返回 404（"不存在或已下线"），
+	// 而不是被 SQL 当成"更新了 1 行"静默成功。
+	res := s.db.WithContext(ctx).Model(&model.Session{}).
+		Where("id = ? AND revoked = ?", sessionID, false).
+		Update("revoked", true)
 	if res.Error != nil {
 		return res.Error
 	}

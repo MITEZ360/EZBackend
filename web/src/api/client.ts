@@ -94,6 +94,8 @@ http.interceptors.request.use((cfg: RetriableConfig) => {
 let refreshing: Promise<boolean> | null = null
 /** 已经用它发起过刷新的 accessToken，避免刷新完成后晚到的 401 触发二次轮换 */
 let refreshedFrom = ''
+/** 上一轮刷新的结果。刷新失败后晚到的 401 会走到这里，必须沿用失败结论 */
+let refreshedOK = false
 
 async function refreshToken(): Promise<boolean> {
   const rt = tokenStore.refresh()
@@ -132,11 +134,18 @@ http.interceptors.response.use(
       const seenToken = cfg._token ?? ''
       if (!refreshing && seenToken !== refreshedFrom) {
         refreshedFrom = seenToken
-        refreshing = refreshToken().finally(() => {
-          refreshing = null
-        })
+        refreshing = refreshToken()
+          .then((ok) => {
+            refreshedOK = ok
+            return ok
+          })
+          .finally(() => {
+            refreshing = null
+          })
       }
-      const ok = refreshing ? await refreshing : true
+      // 不能默认 true：刷新失败后晚到的 401 会被当成“已刷新过”拿去重放，
+      // 重放必然再 401，然后卡在过期令牌上退不出登录。
+      const ok = refreshing ? await refreshing : refreshedOK
       if (ok) {
         cfg.headers.Authorization = `Bearer ${tokenStore.access()}`
         return http.request(cfg)

@@ -125,14 +125,19 @@ func toIdentity(c *cachedAuth) *authn.Identity {
 	return id
 }
 
+// version 返回权限缓存版本号。
+//
+// 键不存在时返回 0，而不是 1：Incr 从空开始第一次就返回 1，如果这里也读成 1，
+// 进程起来后第一次 Invalidate 就是把版本从 1 改成 1 —— 缓存 key 不变，
+// 改完权限要等 5 分钟 TTL 才生效。返回 0 则第一次失效正好换掉全部旧 key。
 func (l *Loader) version(ctx context.Context) int64 {
 	b, err := l.c.Get(ctx, cacheVersionKey)
 	if err != nil {
-		return 1
+		return 0
 	}
 	var v int64
-	if _, err := fmt.Sscanf(string(b), "%d", &v); err != nil || v == 0 {
-		return 1
+	if _, err := fmt.Sscanf(string(b), "%d", &v); err != nil {
+		return 0
 	}
 	return v
 }

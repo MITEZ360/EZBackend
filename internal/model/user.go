@@ -103,7 +103,10 @@ type Menu struct {
 	Icon      string  `gorm:"size:64" json:"icon,omitempty"`
 	Perm      string  `gorm:"size:96;index" json:"perm,omitempty"`
 	Sort      int     `gorm:"default:0" json:"sort"`
-	Visible   bool    `gorm:"default:true" json:"visible"`
+	// Visible 刻意不带 default 标签：GORM 会把「带 default 的零值字段」在插入时
+	// 替换成默认值，于是显式的 visible=false 被悄悄改成 true —— 隐藏菜单建不出来。
+	// 默认可见由 menu.Service.Create 负责（未传 visible 时置 true）。
+	Visible   bool    `json:"visible"`
 	KeepAlive bool    `gorm:"default:false" json:"keepAlive"`
 	Status    int8    `json:"status"`
 	Children  []*Menu `gorm:"-" json:"children,omitempty"`

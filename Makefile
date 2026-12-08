@@ -80,6 +80,15 @@ test: ## 运行全部测试（含 race 检测与集成测试）
 test-unit: ## 仅跑单元测试（不含 test/ 集成，毫秒级）
 	go test -count=1 $$(go list ./... | grep -v '/test$$')
 
+.PHONY: test-web
+test-web: ## 前端单元测试（Vitest + jsdom，不联网、不连库）
+	@command -v $(PNPM) >/dev/null 2>&1 || { echo "缺少 pnpm：npm i -g pnpm"; exit 1; }
+	cd $(WEB_DIR) && $(PNPM) exec vitest run
+
+.PHONY: test-web-cover
+test-web-cover: ## 前端单元测试 + 覆盖率报告（web/coverage）
+	cd $(WEB_DIR) && $(PNPM) test:cover
+
 .PHONY: test-integration
 test-integration: ## 仅跑 test/ 下的集成测试
 	go test -count=1 ./test/...
@@ -105,8 +114,13 @@ check-arch: ## 架构约束检查（import 边界 / 方言白名单 / pkg 签名
 	python3 scripts/check_architecture.py
 
 .PHONY: cover
-cover: ## 生成覆盖率报告
+cover: ## 后端覆盖率（含 test/ 集成；coverage.out）
 	go test -count=1 -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out | tail -1
+
+.PHONY: cover-unit
+cover-unit: ## 后端单元测试覆盖率（不含 test/，与 make verify 同口径）
+	go test -count=1 -coverprofile=coverage.out $$(go list ./... | grep -v '/test$$')
 	go tool cover -func=coverage.out | tail -1
 
 .PHONY: bench
@@ -244,10 +258,10 @@ compose-logs: ## 查看编排日志
 	docker compose -f deploy/docker-compose.yml logs -f tenon
 
 .PHONY: verify
-verify: vet check-arch check-web-deps check-dist test-unit ## 快速校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 单元测试
+verify: vet check-arch check-web-deps check-dist test-unit test-web ## 快速校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 前后端单元测试
 
 .PHONY: verify-full
-verify-full: vet check-arch check-web-deps check-dist test ## 完整校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 全量测试（含 race + 集成）
+verify-full: vet check-arch check-web-deps check-dist test test-web ## 完整校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 全量测试（含 race + 集成）
 
 .PHONY: clean
 clean: ## 清理构建产物

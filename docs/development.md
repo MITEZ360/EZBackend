@@ -628,9 +628,47 @@ make test-dialect       # 临时起 MySQL+PG 容器跑跨方言契约测试（�
 
 | 层 | 位置 | 时机 | 命令 |
 | --- | --- | --- | --- |
-| 单元 | `internal/**/*_test.go`、`pkg/**/*_test.go` | 每次改动 | `make test-unit` |
+| 后端单元 | `internal/**/*_test.go`、`pkg/**/*_test.go` | 每次改动 | `make test-unit` |
+| 前端单元 | `web/tests/**/*.spec.ts` | 每次改动 | `make test-web` |
 | 集成 / 启动自检 | `test/*_test.go` | 提交前、发版前 | `make test-integration` |
 | 端到端 / 压测 | `test/e2e_test.go`、`test/bench_test.go` | 里程碑 | `make verify-full` |
+
+### 8.1 单元测试的写法约定
+
+单测的用途是「每次改动都知道有没有碰坏已有行为」，不是刷覆盖率数字。
+所以先定约束，再谈覆盖：
+
+1. **不依赖外部世界**：不起服务、不连 Redis、不连对象存储、不发 HTTP。
+   后端用 `glebarez/sqlite` 开 `t.TempDir()` 下的临时库（见
+   `internal/modules/menu/service_test.go`）；前端在 `web/tests/setup.ts` 里
+   把 axios 适配器换成「默认拒绝联网」，需要请求的用例显式挂假适配器
+   （见 `web/tests/api/client.spec.ts`）。
+2. **断言写在行为上**：断言「点了确认必须调一次接口」，而不是「`pwdSubmitting`
+   变过 true」。前者改实现仍然有效，后者一重构就红。
+3. **一个用例只验一件事**，用例名写清「输入 -> 期望」，失败时不必读代码。
+4. **新功能必须带测试**。提交前 `make verify` 会跑前后端单元测试，红的就是
+   要么改代码要么改断言，不允许绕过。
+5. **接口层也要测**：handler 只做绑定与序列化，但状态码、`c.Param`、必填校验
+   错了前端就只能看到 200 + 空数据。`internal/apitest` 提供不监听端口的 gin
+   测试装置（`apitest.Call`），直接调处理器。
+
+**成因记录**：早先「重置密码弹窗点确认没反应」是靠人肉开浏览器发现的。
+根因之一是「能不能提交」只依赖 Element Plus 的表单规则，规则没生效就静默返回。
+现在组件自己判一次口令合法性，并有 `web/tests/components/ResetPasswordDialog.spec.ts`
+钉住「两次不一致不发请求 / 提交失败不关窗 / 提交中不重复发」。
+
+**覆盖率口径**：`make cover-unit` 是后端单元口径（排除 `test/`），
+`make test-web-cover` 出前端报告（`web/coverage/index.html`）。
+不设硬阈值——阈值容易被「为了让门禁变绿而写的空断言」兑掉；
+看的是「新增模块有没有对应测试」。
+
+**版本锁定**：`vitest` / `@vitest/coverage-v8` 钉在 `2.1.9`（不带 `^`）。
+项目用的是 Vite 8，而 Vitest 2 的 `vite` 依赖是 `^5.0.0`，`node_modules` 里会多一套
+嵌套打包器——多出来的只是开发依赖，不进产物、不影响 `make build`。
+升到 Vitest 5 可以消掉这套重复依赖，但它的覆盖率写文件走 file URL，
+在本机沙箱的文件系统垫片下会 `instanceof` 失败（`make test-web-cover` 报
+`Right-hand side of 'instanceof' is not callable`）。覆盖率可用优先于依赖体积，
+所以先不升；将来升级要先确认这一点。
 
 **启动自检**：`bootstrap.New` 装配完成后会探测数据库连通性、缓存读写、存储可用性
 （关键项，失败即拒绝启动），并检查迁移版本与种子状态（非关键，只告警）。
@@ -664,6 +702,7 @@ TENON_TEST_PG_DSN='postgres://u:p@127.0.0.1:5432/tenon?sslmode=disable' \
 - [ ] 删除操作用软删除，并对"有下级/有引用"做拦截
 - [ ] 前端按钮用 `can()` 控制，后端仍然校验
 - [ ] 至少一个有权限用例 + 一个无权限用例
+- [ ] 新功能带单元测试（后端 `*_test.go` / 前端 `web/tests/*.spec.ts`），`make verify` 全绿
 - [ ] `gofmt`、`go vet` 干净
 
 ---

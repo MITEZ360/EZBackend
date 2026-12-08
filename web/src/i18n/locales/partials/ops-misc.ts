@@ -383,6 +383,7 @@ export default {
   '确认下发': "Push",
   '请先选择要重启的节点': "Select at least one node first",
   '重启指令已下发': "Restart dispatched",
+  '指令已下发，涉及 {n} 个节点': "Command dispatched to {n} nodes",
   '重启指令已下发，涉及 {n} 个节点': "Restart dispatched to {n} nodes",
   '{n} 个节点': "{n} nodes",
   '全部在线节点（{n} 个）': "all online nodes ({n})",
