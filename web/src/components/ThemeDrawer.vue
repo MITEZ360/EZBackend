@@ -9,6 +9,7 @@ import {
   DEFAULT_THEME,
   PRESET_COLORS,
   surfaceColor,
+  surfaceEdge,
   type RadiusStyle,
   type SurfaceStyle,
 } from '@/utils/theme'
@@ -31,7 +32,7 @@ const { t } = useI18n()
 const prefs = computed(() => theme.prefs)
 
 const SURFACES: { value: SurfaceStyle; label: string }[] = [
-  { value: 'light', label: '随界面' },
+  { value: 'light', label: '跟随界面' },
   { value: 'dark', label: '深色' },
   { value: 'brand', label: '主题色' },
   { value: 'custom', label: '自定义' },
@@ -75,7 +76,24 @@ function swatch(style: SurfaceStyle, custom: string): string {
   return surfaceColor(style, custom, theme.brandColor, prefs.value.dark)
 }
 
-const pageBg = computed(() => (prefs.value.dark ? '#12161c' : '#f7f8fa'))
+/** 缩略图上外壳块与页面之间的分界线：白色外壳画黑线，深色外壳画白线 */
+function edge(style: SurfaceStyle, custom: string): string {
+  return surfaceEdge(swatch(style, custom))
+}
+
+/** 外壳块的行内样式：底色 + 分界线颜色，一处给两个缩略图共用 */
+function shellStyle(style: SurfaceStyle, custom: string): Record<string, string> {
+  return { background: swatch(style, custom), '--edge': edge(style, custom) }
+}
+
+/**
+ * 缩略图里的页面区底色。
+ *
+ * 比真实页面底色再沉一档：真实页面是 #f7f8fa，和白色卡片只差 3%，缩到 42px 高的
+ * 缩略图里就是一片白，「跟随界面」的白色外壳根本看不出来。这是示意图，宁可
+ * 把层次画明显一点，也不要画成用户看不出结构的样子。
+ */
+const pageBg = computed(() => (prefs.value.dark ? '#0b0f15' : '#e6eaf0'))
 const cardBg = computed(() => (prefs.value.dark ? '#1a1f27' : '#ffffff'))
 
 /** 取色器需要双向绑定：空值表示「跟随环境 / 出厂色」 */
@@ -153,7 +171,7 @@ const headerBg = computed<string>({
             @click="set({ menu: opt.value })"
           >
             <span class="mock">
-              <i class="mock-side" :style="{ background: swatch(opt.value, prefs.menuBg) }" />
+              <i class="mock-side" :style="shellStyle(opt.value, prefs.menuBg)" />
               <i class="mock-body" :style="{ background: pageBg }">
                 <i class="mock-card" :style="{ background: cardBg }" />
               </i>
@@ -161,6 +179,7 @@ const headerBg = computed<string>({
             <em>{{ $t(opt.label) }}</em>
           </button>
         </div>
+        <p class="td-note">{{ $t('跟随界面：外壳不上色，亮色下与卡片同白、深色下自动转深，只留一条细线分界') }}</p>
         <div v-if="prefs.menu === 'custom'" class="td-row">
           <span>{{ $t('自定义侧栏底色') }}</span>
           <el-color-picker v-model="menuBg" size="small" />
@@ -178,7 +197,7 @@ const headerBg = computed<string>({
             @click="set({ header: opt.value })"
           >
             <span class="mock">
-              <i class="mock-top" :style="{ background: swatch(opt.value, prefs.headerBg) }" />
+              <i class="mock-top" :style="shellStyle(opt.value, prefs.headerBg)" />
               <i class="mock-body" :style="{ background: pageBg }">
                 <i class="mock-card" :style="{ background: cardBg }" />
               </i>
@@ -186,6 +205,7 @@ const headerBg = computed<string>({
             <em>{{ $t(opt.label) }}</em>
           </button>
         </div>
+        <p class="td-note">{{ $t('侧栏与顶栏可以各设一套；主题色会随基色变，自定义可单独指定底色') }}</p>
         <div v-if="prefs.header === 'custom'" class="td-row">
           <span>{{ $t('自定义顶栏底色') }}</span>
           <el-color-picker v-model="headerBg" size="small" />
@@ -420,17 +440,22 @@ const headerBg = computed<string>({
 }
 
 /* 白色侧栏/顶栏与页面底色只差几个色阶，缩略图里几乎看不出边界，
-   加一条发丝线说明「这一块是外壳」。深色底上这条线也自然消失。 */
+   加一条发丝线说明「这一块是外壳」。线的颜色按外壳亮度选（--edge，由
+   surfaceEdge 算），深色底上自动换成白线，两种底色都看得见。 */
 .mock-side {
   inset: 0 auto 0 0;
   width: 13px;
-  box-shadow: 1px 0 0 rgba(16, 24, 40, 0.1);
+  /* 两侧都描一道线：白色侧栏与白色卡片同色时，只靠右侧那条线仍像是「图没画到边」，
+     加内描边之后它才读得出是一整块外壳 */
+  box-shadow: 1px 0 0 var(--edge, rgba(16, 24, 40, 0.1)),
+    inset 0 0 0 1px var(--edge, rgba(16, 24, 40, 0.1));
 }
 
 .mock-top {
   inset: 0 0 auto 0;
   height: 11px;
-  box-shadow: 0 1px 0 rgba(16, 24, 40, 0.1);
+  box-shadow: 0 1px 0 var(--edge, rgba(16, 24, 40, 0.1)),
+    inset 0 0 0 1px var(--edge, rgba(16, 24, 40, 0.1));
 }
 
 .mock-body {
@@ -546,6 +571,13 @@ const headerBg = computed<string>({
 .td-hint {
   font-size: 12px;
   line-height: 1.6;
+  color: var(--ink-400);
+}
+
+/* 选项底下的解释：比说明文字再轻一档，不抢缩略图的注意力 */
+.td-note {
+  font-size: 11.5px;
+  line-height: 1.55;
   color: var(--ink-400);
 }
 

@@ -80,7 +80,12 @@ const base = {
   '主题色': 'Accent color',
   '自定义主题色': 'Custom accent color',
   '跟随环境': 'Follow environment',
-  '随界面': 'Auto',
+  '随界面': 'Follow interface',
+  '跟随界面': 'Follow interface',
+  '跟随界面：外壳不上色，亮色下与卡片同白、深色下自动转深，只留一条细线分界':
+    'Follow interface: no extra tint on the shell — white on light, dark on dark, separated by a hairline',
+  '侧栏与顶栏可以各设一套；主题色会随基色变，自定义可单独指定底色':
+    'Sidebar and top bar are configured separately; accent follows your base color, custom lets you pick any shade',
   '深色': 'Dark',
   '自定义': 'Custom',
   '侧栏与菜单': 'Sidebar & menu',

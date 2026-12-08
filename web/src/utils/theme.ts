@@ -292,6 +292,17 @@ export function surfaceColor(
   return dark ? '#1a1f27' : '#ffffff'
 }
 
+/**
+ * 缩略图里外壳块的分界细线颜色。
+ *
+ * 缩略图只有一百多像素宽，「随界面」的白色侧栏与页面底色只差 2~3%，没有这条线
+ * 就看不出侧栏在哪——图上看不见的东西，用户会以为选它就是「没有侧栏」。
+ * 按表面亮度选黑线或白线，跟侧栏文字用的是同一套判断。
+ */
+export function surfaceEdge(color: string): string {
+  return relLuminance(color) > 0.5 ? 'rgba(16, 24, 40, 0.22)' : 'rgba(255, 255, 255, 0.22)'
+}
+
 function setVars(names: string[], spec: SurfaceSpec | null, prefix: 'menu' | 'top'): void {
   const root = document.documentElement
   const map: Record<string, string> = spec
