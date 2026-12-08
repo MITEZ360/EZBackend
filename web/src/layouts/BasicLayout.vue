@@ -3,9 +3,10 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
-import { ArrowDown, Expand, Fold, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowDown, Expand, Fold, Setting, SwitchButton, User } from '@element-plus/icons-vue'
 import SideMenuItem from '@/components/SideMenuItem.vue'
 import MessageBell from '@/components/MessageBell.vue'
+import ThemeDrawer from '@/components/ThemeDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useEnvironmentStore } from '@/stores/environment'
 import { membershipApi } from '@/api/membership'
@@ -44,6 +45,8 @@ function onSwitchEnv(id: string) {
 }
 
 const mini = ref(localStorage.getItem('tenon.side.mini') === '1')
+/** 主题面板：外观设置常改常看，做成右侧抽屉而不是独立页面 */
+const themeOpen = ref(false)
 
 // 会员徽章：会员模块不在本产品里就不请求；模块在但未启用时也静默忽略。
 const membership = ref<MembershipSnapshot | null>(null)
@@ -209,6 +212,9 @@ watch(
               </el-dropdown-menu>
             </template>
           </el-dropdown>
+          <button class="icon-btn" :title="t('主题设置')" :aria-label="t('主题设置')" @click="themeOpen = true">
+            <el-icon :size="17"><Setting /></el-icon>
+          </button>
           <MessageBell />
           <span class="divider" />
           <el-dropdown trigger="click" placement="bottom-end" @command="onCommand">
@@ -245,6 +251,8 @@ watch(
         </div>
       </header>
 
+      <ThemeDrawer v-model="themeOpen" />
+
       <div ref="contentRef" class="content">
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
@@ -271,8 +279,8 @@ watch(
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border-right: 1px solid var(--line);
+  background: var(--side-bg);
+  border-right: 1px solid var(--side-border);
   transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
 
@@ -304,8 +312,8 @@ watch(
   font-size: 15px;
   font-weight: 700;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #4338ca);
-  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.32);
+  background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--brand-600) 32%, transparent);
 }
 
 .brand-text {
@@ -319,14 +327,14 @@ watch(
   font-size: 14.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
-  color: var(--ink-900);
+  color: var(--side-fg);
 }
 
 .brand-sub {
   font-size: 10px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--ink-400);
+  color: var(--side-fg-dim);
 }
 
 .side-nav {
@@ -347,9 +355,9 @@ watch(
   align-items: center;
   gap: 7px;
   padding: 13px 18px;
-  border-top: 1px solid var(--line-soft);
+  border-top: 1px solid var(--side-foot-border);
   font-size: 11.5px;
-  color: var(--ink-400);
+  color: var(--side-fg-dim);
   white-space: nowrap;
 }
 
@@ -378,8 +386,8 @@ watch(
   align-items: center;
   gap: 12px;
   padding: 0 20px;
-  background: #fff;
-  border-bottom: 1px solid var(--line);
+  background: var(--top-bg);
+  border-bottom: 1px solid var(--top-border);
 }
 
 .icon-btn {
@@ -390,13 +398,13 @@ watch(
   border: none;
   border-radius: var(--r-md);
   background: transparent;
-  color: var(--ink-500);
+  color: var(--top-fg-mid);
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease;
 
   &:hover {
-    background: var(--ink-100);
-    color: var(--ink-900);
+    background: var(--top-hover-bg);
+    color: var(--top-fg);
   }
 }
 
@@ -405,14 +413,14 @@ watch(
   align-items: center;
   gap: 7px;
   font-size: 13px;
-  color: var(--ink-400);
+  color: var(--top-fg-dim);
 
   .sep {
-    color: var(--ink-300);
+    opacity: 0.72;
   }
 
   .current {
-    color: var(--ink-900);
+    color: var(--top-fg);
     font-weight: 500;
   }
 }
@@ -502,7 +510,7 @@ watch(
 .divider {
   width: 1px;
   height: 18px;
-  background: var(--line);
+  background: var(--top-divider);
   margin: 0 6px;
 }
 
@@ -522,7 +530,7 @@ watch(
   }
 
   &:hover {
-    background: var(--ink-100);
+    background: var(--top-hover-bg);
   }
 }
 
@@ -535,7 +543,7 @@ watch(
   font-size: 12px;
   font-weight: 600;
   color: #fff;
-  background: linear-gradient(135deg, #6366f1, #4338ca);
+  background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
 }
 
 .user-meta {
@@ -550,7 +558,7 @@ watch(
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--ink-800);
+  color: var(--top-fg);
 }
 
 .member-badge {
@@ -568,11 +576,11 @@ watch(
 
 .user-role {
   font-size: 10.5px;
-  color: var(--ink-400);
+  color: var(--top-fg-dim);
 }
 
 .caret {
-  color: var(--ink-400);
+  color: var(--top-fg-dim);
   margin-left: 2px;
 }
 

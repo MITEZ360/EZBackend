@@ -141,7 +141,7 @@ onMounted(() => {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink-900);
-  background: #fff;
+  background: var(--bg-card);
   border: 1.5px solid var(--line);
   border-radius: var(--r-md);
   outline: none;

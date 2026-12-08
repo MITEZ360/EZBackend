@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { environmentApi } from '@/api/system'
-import { applyEnvTheme } from '@/utils/envTheme'
+import { useThemeStore } from '@/stores/theme'
 import type { EnvPublic, EnvRow } from '@/api/types'
 
 /**
@@ -30,14 +30,15 @@ export const useEnvironmentStore = defineStore('environment', () => {
 
   async function loadCurrent(force = false) {
     if (currentLoaded.value && !force) return
+    const theme = useThemeStore()
     try {
       current.value = await environmentApi.current()
       currentLoaded.value = true
-      // 主题色只在拿到本环境配色后应用一次，之后切环境要整页跳转，不会热更新。
-      applyEnvTheme(current.value.color)
+      // 环境色只作用于徽标与色带，并在用户没选主题色时充当品牌色兜底。
+      theme.setEnvColor(current.value.color)
     } catch {
       // 公开接口失败不影响使用：徽标留空，配色用默认品牌色。
-      applyEnvTheme('')
+      theme.setEnvColor('')
     }
   }
 

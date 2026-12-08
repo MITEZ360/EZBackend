@@ -59,6 +59,35 @@ const base = {
   '确定退出登录？': 'Sign out now?',
   '切换语言': 'Switch language',
 
+  // Theme
+  '主题设置': 'Appearance',
+  '外观只影响你的账号，登录其它浏览器也会同步': 'Saved to your account and applied on every browser you sign in from',
+  '恢复默认': 'Reset',
+  '主题色': 'Accent color',
+  '自定义主题色': 'Custom accent color',
+  '跟随环境': 'Follow environment',
+  '随界面': 'Auto',
+  '深色': 'Dark',
+  '自定义': 'Custom',
+  '侧栏与菜单': 'Sidebar & menu',
+  '顶栏': 'Top bar',
+  '自定义侧栏底色': 'Custom sidebar color',
+  '自定义顶栏底色': 'Custom top bar color',
+  '圆角': 'Corner radius',
+  '紧凑': 'Compact',
+  '标准': 'Default',
+  '大': 'Large',
+  '显示': 'Display',
+  '深色模式': 'Dark mode',
+  '界面与表格整体转为深色': 'Switch the whole console, tables included, to dark',
+  '灰色模式': 'Greyscale',
+  '整站去色，志哀等场景使用': 'Remove all color, e.g. for days of mourning',
+  '色弱模式': 'Color-weak mode',
+  '反转色相，辅助色弱用户分辨颜色': 'Invert hues to help color-weak users tell colors apart',
+  '配色只在这里维护：所有页面的色阶都由所选基色派生，不需要逐页调样式。':
+    'Colors live here only: every page derives its palette from the accent you pick.',
+
+
   // 登录
   '登录': 'Sign in',
   '用户名': 'Username',

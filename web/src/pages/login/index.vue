@@ -404,7 +404,7 @@ onMounted(() => {
   grid-template-columns: 1.15fr 0.85fr;
   height: 100vh;
   height: 100dvh;
-  background: #fff;
+  background: var(--bg-card);
 }
 
 /* ---------------------------------------------------------- 品牌区 */
@@ -560,7 +560,7 @@ onMounted(() => {
   display: grid;
   place-items: center;
   padding: 40px;
-  background: #fff;
+  background: var(--bg-card);
 }
 
 .form-inner {
@@ -801,7 +801,7 @@ onMounted(() => {
   padding: 9px 14px;
   border: 1px solid var(--ink-100);
   border-radius: 8px;
-  background: #fff;
+  background: var(--bg-card);
   font-size: 13px;
   color: var(--ink-700);
   cursor: pointer;

@@ -770,7 +770,7 @@ async function changePassword() {
     padding: 6px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: #fff;
+    background: var(--bg-card);
   }
 }
 

@@ -17,8 +17,12 @@ type User struct {
 	Status   int8   `gorm:"index" json:"status"`
 	IsSuper  bool   `gorm:"default:false" json:"isSuper"`
 	// Locale/Timezone 是用户级展示偏好；空值表示跟随系统默认。
-	Locale      string     `gorm:"size:16;default:'zh-CN'" json:"locale,omitempty"`
-	Timezone    string     `gorm:"size:64;default:'Asia/Shanghai'" json:"timezone,omitempty"`
+	Locale   string `gorm:"size:16;default:'zh-CN'" json:"locale,omitempty"`
+	Timezone string `gorm:"size:64;default:'Asia/Shanghai'" json:"timezone,omitempty"`
+	// Theme 是外观偏好（基色/侧栏/顶栏/圆角/深色等）的 JSON 文本。
+	// 整份存一列而不是逐项建列：样式选项会增加，每加一项改表结构不值当；
+	// 取值的合法性由服务端 normalizeTheme 与前端白名单共同保证。
+	Theme       string     `gorm:"size:512" json:"theme,omitempty"`
 	Remark      string     `gorm:"size:255" json:"remark,omitempty"`
 	LastLoginAt *time.Time `json:"lastLoginAt,omitempty"`
 	LastLoginIP string     `gorm:"size:64" json:"lastLoginIp,omitempty"`

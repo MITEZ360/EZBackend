@@ -479,7 +479,7 @@ tenon -config configs/config.yaml migrate up</pre>
   padding: 16px 18px;
   border: 1px solid var(--ink-100);
   border-radius: 10px;
-  background: #fff;
+  background: var(--bg-card);
 
   span {
     display: block;
@@ -514,7 +514,7 @@ tenon -config configs/config.yaml migrate up</pre>
   border: 1px solid var(--ink-100);
   border-radius: 10px;
   overflow: hidden;
-  background: #fff;
+  background: var(--bg-card);
 }
 
 .file-name {
@@ -557,7 +557,7 @@ tenon -config configs/config.yaml migrate up</pre>
     margin: 8px 0;
     padding: 10px 12px;
     border-radius: 6px;
-    background: #fff;
+    background: var(--bg-card);
     border: 1px solid var(--ink-100);
     color: var(--ink-700);
     overflow-x: auto;
@@ -581,7 +581,7 @@ tenon -config configs/config.yaml migrate up</pre>
   padding: 16px 18px;
   border: 1px solid var(--ink-100);
   border-radius: 10px;
-  background: #fff;
+  background: var(--bg-card);
 
   strong { font-size: 16px; color: var(--ink-800); }
   .dim { margin-top: 4px; }

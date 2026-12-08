@@ -172,6 +172,6 @@ function clear() {
 
 .dot.active {
   border-color: var(--ink-800);
-  box-shadow: 0 0 0 2px #fff inset;
+  box-shadow: 0 0 0 2px var(--bg-card) inset;
 }
 </style>

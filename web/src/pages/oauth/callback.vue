@@ -74,7 +74,7 @@ onMounted(async () => {
   padding: 40px 32px;
   border: 1px solid var(--ink-100);
   border-radius: 14px;
-  background: #fff;
+  background: var(--bg-card);
   text-align: center;
   box-shadow: 0 12px 40px rgba(15, 23, 42, 0.06);
 }
@@ -131,7 +131,7 @@ p {
   padding: 7px 16px;
   border: 1px solid var(--brand-600);
   border-radius: 7px;
-  background: #fff;
+  background: var(--bg-card);
   color: var(--brand-600);
   font-size: 13px;
   cursor: pointer;

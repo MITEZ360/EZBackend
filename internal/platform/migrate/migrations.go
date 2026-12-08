@@ -472,5 +472,26 @@ func (r *Runner) definitions() []definition {
 				return db.WithContext(ctx).Migrator().DropTable(&model.RoutePolicy{})
 			},
 		},
+		{
+			Version: 20,
+			Name:    "user_theme",
+			// 外观偏好（主题色、侧栏/顶栏风格、圆角、深色模式）以 JSON 文本
+			// 存在用户表上，跨设备登录时保持一致。存量用户留空，前端回落到
+			// 本机缓存与出厂配色，不需要回填。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.User{}) || m.HasColumn(&model.User{}, "Theme") {
+					return nil
+				}
+				return m.AddColumn(&model.User{}, "Theme")
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.User{}) || !m.HasColumn(&model.User{}, "Theme") {
+					return nil
+				}
+				return m.DropColumn(&model.User{}, "Theme")
+			},
+		},
 	}
 }

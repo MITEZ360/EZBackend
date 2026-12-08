@@ -1,0 +1,475 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useThemeStore } from '@/stores/theme'
+import {
+  DEFAULT_THEME,
+  PRESET_COLORS,
+  surfaceColor,
+  themeEquals,
+  type RadiusStyle,
+  type SurfaceStyle,
+} from '@/utils/theme'
+
+/**
+ * 主题面板。
+ *
+ * 交互参照 vue-vben-admin / vue-element-admin 的「设置抽屉」：改动即时生效、
+ * 不设保存按钮；缩略图直接画出色块，不靠文字描述颜色。唯一需要停顿的是
+ * 服务端同步，它在后台合并 600ms 内的连续调整，用户无感。
+ */
+const open = defineModel<boolean>({ default: false })
+const theme = useThemeStore()
+
+const prefs = computed(() => theme.prefs)
+
+const SURFACES: { value: SurfaceStyle; label: string }[] = [
+  { value: 'light', label: '随界面' },
+  { value: 'dark', label: '深色' },
+  { value: 'brand', label: '主题色' },
+  { value: 'custom', label: '自定义' },
+]
+
+const RADII: { value: RadiusStyle; label: string }[] = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'default', label: '标准' },
+  { value: 'large', label: '大' },
+]
+
+const isDefault = computed(() => themeEquals(prefs.value, DEFAULT_THEME))
+
+function set(patch: Parameters<typeof theme.update>[0]) {
+  theme.update(patch)
+}
+
+/** 缩略图里「侧栏 / 顶栏」的实际颜色，随主题与基色一起变 */
+function swatch(style: SurfaceStyle, custom: string): string {
+  return surfaceColor(style, custom, theme.brandColor, prefs.value.dark)
+}
+
+const pageBg = computed(() => (prefs.value.dark ? '#12161c' : '#f7f8fa'))
+const cardBg = computed(() => (prefs.value.dark ? '#1a1f27' : '#ffffff'))
+
+/** 取色器需要双向绑定：空值表示「跟随环境 / 出厂色」 */
+const customColor = computed<string>({
+  get: () => prefs.value.color || PRESET_COLORS[0].value,
+  set: (value) => set({ color: value ?? '' }),
+})
+
+const menuBg = computed<string>({
+  get: () => prefs.value.menuBg,
+  set: (value) => set({ menuBg: value ?? DEFAULT_THEME.menuBg }),
+})
+
+const headerBg = computed<string>({
+  get: () => prefs.value.headerBg,
+  set: (value) => set({ headerBg: value ?? DEFAULT_THEME.headerBg }),
+})
+</script>
+
+<template>
+  <el-drawer v-model="open" :size="336" :with-header="false" class="theme-drawer">
+    <div class="td">
+      <header class="td-head">
+        <div>
+          <h3>{{ $t('主题设置') }}</h3>
+          <p>{{ $t('外观只影响你的账号，登录其它浏览器也会同步') }}</p>
+        </div>
+        <el-button link type="primary" :disabled="isDefault" @click="theme.reset()">
+          {{ $t('恢复默认') }}
+        </el-button>
+      </header>
+
+      <section class="td-sec">
+        <div class="td-label">
+          <span>{{ $t('主题色') }}</span>
+          <em>{{ prefs.color ? prefs.color.toUpperCase() : $t('跟随环境') }}</em>
+        </div>
+        <div class="swatches">
+          <button
+            class="sw sw-auto"
+            :class="{ on: !prefs.color }"
+            :title="$t('跟随环境')"
+            @click="set({ color: '' })"
+          >
+            <i class="sw-ring" />
+          </button>
+          <button
+            v-for="c in PRESET_COLORS"
+            :key="c.value"
+            class="sw"
+            :class="{ on: prefs.color === c.value }"
+            :style="{ background: c.value }"
+            :title="c.label"
+            @click="set({ color: c.value })"
+          />
+        </div>
+        <div class="td-row">
+          <span>{{ $t('自定义主题色') }}</span>
+          <el-color-picker
+            v-model="customColor"
+            size="small"
+            :predefine="PRESET_COLORS.map((c) => c.value)"
+          />
+        </div>
+      </section>
+
+      <section class="td-sec">
+        <div class="td-label"><span>{{ $t('侧栏与菜单') }}</span></div>
+        <div class="surfaces">
+          <button
+            v-for="opt in SURFACES"
+            :key="opt.value"
+            class="sv"
+            :class="{ on: prefs.menu === opt.value }"
+            @click="set({ menu: opt.value })"
+          >
+            <span class="mock">
+              <i class="mock-side" :style="{ background: swatch(opt.value, prefs.menuBg) }" />
+              <i class="mock-body" :style="{ background: pageBg }">
+                <i class="mock-card" :style="{ background: cardBg }" />
+              </i>
+            </span>
+            <em>{{ $t(opt.label) }}</em>
+          </button>
+        </div>
+        <div v-if="prefs.menu === 'custom'" class="td-row">
+          <span>{{ $t('自定义侧栏底色') }}</span>
+          <el-color-picker v-model="menuBg" size="small" />
+        </div>
+      </section>
+
+      <section class="td-sec">
+        <div class="td-label"><span>{{ $t('顶栏') }}</span></div>
+        <div class="surfaces">
+          <button
+            v-for="opt in SURFACES"
+            :key="opt.value"
+            class="sv"
+            :class="{ on: prefs.header === opt.value }"
+            @click="set({ header: opt.value })"
+          >
+            <span class="mock">
+              <i class="mock-top" :style="{ background: swatch(opt.value, prefs.headerBg) }" />
+              <i class="mock-body" :style="{ background: pageBg }">
+                <i class="mock-card" :style="{ background: cardBg }" />
+              </i>
+            </span>
+            <em>{{ $t(opt.label) }}</em>
+          </button>
+        </div>
+        <div v-if="prefs.header === 'custom'" class="td-row">
+          <span>{{ $t('自定义顶栏底色') }}</span>
+          <el-color-picker v-model="headerBg" size="small" />
+        </div>
+      </section>
+
+      <section class="td-sec">
+        <div class="td-label"><span>{{ $t('圆角') }}</span></div>
+        <div class="seg">
+          <button
+            v-for="opt in RADII"
+            :key="opt.value"
+            :class="{ on: prefs.radius === opt.value }"
+            @click="set({ radius: opt.value })"
+          >
+            {{ $t(opt.label) }}
+          </button>
+        </div>
+      </section>
+
+      <section class="td-sec">
+        <div class="td-label"><span>{{ $t('显示') }}</span></div>
+        <div class="switch-row">
+          <div>
+            <strong>{{ $t('深色模式') }}</strong>
+            <em>{{ $t('界面与表格整体转为深色') }}</em>
+          </div>
+          <el-switch :model-value="prefs.dark" @change="(v: string | number | boolean) => set({ dark: Boolean(v) })" />
+        </div>
+        <div class="switch-row">
+          <div>
+            <strong>{{ $t('灰色模式') }}</strong>
+            <em>{{ $t('整站去色，志哀等场景使用') }}</em>
+          </div>
+          <el-switch :model-value="prefs.grey" @change="(v: string | number | boolean) => set({ grey: Boolean(v) })" />
+        </div>
+        <div class="switch-row">
+          <div>
+            <strong>{{ $t('色弱模式') }}</strong>
+            <em>{{ $t('反转色相，辅助色弱用户分辨颜色') }}</em>
+          </div>
+          <el-switch :model-value="prefs.weak" @change="(v: string | number | boolean) => set({ weak: Boolean(v) })" />
+        </div>
+      </section>
+
+      <p class="td-foot">
+        {{ $t('配色只在这里维护：所有页面的色阶都由所选基色派生，不需要逐页调样式。') }}
+      </p>
+    </div>
+  </el-drawer>
+</template>
+
+<style scoped lang="scss">
+.td {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.td-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line-soft);
+
+  h3 {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink-900);
+  }
+
+  p {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink-400);
+  }
+}
+
+.td-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.td-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-800);
+
+  em {
+    font-style: normal;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+    color: var(--ink-400);
+  }
+}
+
+/* ------------------------------------------------------------ 主题色 */
+.swatches {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sw {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(16, 24, 40, 0.12) inset;
+  transition: transform 0.12s ease;
+
+  &:hover {
+    transform: scale(1.08);
+  }
+
+  /* 选中：外侧留一圈白 + 一圈主色描边，任何底色上都看得出 */
+  &.on {
+    box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--brand-600);
+  }
+}
+
+.sw-auto {
+  background: conic-gradient(
+    from 180deg,
+    var(--brand-500),
+    var(--ok),
+    var(--warn),
+    var(--danger),
+    var(--brand-500)
+  );
+
+  .sw-ring {
+    position: absolute;
+    inset: 5px;
+    border-radius: var(--r-full);
+    background: var(--bg-card);
+  }
+}
+
+/* -------------------------------------------------------- 外壳缩略图 */
+.surfaces {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.sv {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-card);
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+
+  em {
+    font-style: normal;
+    font-size: 11.5px;
+    color: var(--ink-500);
+  }
+
+  &:hover {
+    border-color: var(--ink-300);
+  }
+
+  &.on {
+    border-color: var(--brand-600);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-600) 16%, transparent);
+
+    em {
+      color: var(--brand-700);
+      font-weight: 600;
+    }
+  }
+}
+
+/* 缩略图：左侧竖条 / 顶部横条 / 页面底 + 一张卡片，四个色块说清结构 */
+.mock {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 42px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line) inset;
+}
+
+.mock-side,
+.mock-top {
+  position: absolute;
+  background: var(--side-bg);
+}
+
+/* 白色侧栏/顶栏与页面底色只差几个色阶，缩略图里几乎看不出边界，
+   加一条发丝线说明「这一块是外壳」。深色底上这条线也自然消失。 */
+.mock-side {
+  inset: 0 auto 0 0;
+  width: 13px;
+  box-shadow: 1px 0 0 rgba(16, 24, 40, 0.1);
+}
+
+.mock-top {
+  inset: 0 0 auto 0;
+  height: 11px;
+  box-shadow: 0 1px 0 rgba(16, 24, 40, 0.1);
+}
+
+.mock-body {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: var(--bg-page);
+}
+
+.mock-side ~ .mock-body {
+  left: 13px;
+}
+
+.mock-top ~ .mock-body {
+  top: 11px;
+}
+
+.mock-card {
+  position: absolute;
+  inset: 8px 6px 6px;
+  border-radius: 2px;
+  background: var(--bg-card);
+}
+
+/* ------------------------------------------------------------ 分段控件 */
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--r-md);
+  background: var(--ink-100);
+
+  button {
+    flex: 1;
+    height: 28px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--ink-600);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+
+    &:hover {
+      color: var(--ink-900);
+    }
+
+    &.on {
+      background: var(--bg-card);
+      color: var(--ink-900);
+      font-weight: 600;
+      box-shadow: var(--sh-xs);
+    }
+  }
+}
+
+.td-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  font-size: 12.5px;
+  color: var(--ink-500);
+}
+
+/* -------------------------------------------------------------- 开关行 */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+
+  strong {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-800);
+  }
+
+  em {
+    display: block;
+    margin-top: 2px;
+    font-style: normal;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: var(--ink-400);
+  }
+}
+
+.td-foot {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-400);
+}
+</style>

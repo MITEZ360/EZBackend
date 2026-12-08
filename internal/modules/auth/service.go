@@ -4,6 +4,7 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,11 +17,11 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/authz"
-	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/i18n"
 	"github.com/MITEZ360/tenon/pkg/utils"
@@ -256,7 +257,7 @@ func (s *Service) buildUserInfo(ctx context.Context, user *model.User) (*UserInf
 		ID: user.ID, Username: user.Username, Nickname: user.Nickname, RealName: user.RealName,
 		Avatar: user.Avatar, Email: user.Email, Phone: user.Phone, DeptID: user.DeptID,
 		IsSuper: user.IsSuper, TOTPEnabled: user.TOTPEnabled,
-		Locale: user.Locale, Timezone: user.Timezone,
+		Locale: user.Locale, Timezone: user.Timezone, Theme: user.Theme,
 		Roles: rp.roles,
 	}
 	if user.LastLoginAt != nil {
@@ -405,9 +406,26 @@ func (s *Service) UpdateProfile(ctx context.Context, userID string, in *UpdatePr
 type UpdatePreferencesInput struct {
 	Locale   string `json:"locale" binding:"omitempty,oneof=zh-CN en" label:"语言"`
 	Timezone string `json:"timezone" binding:"omitempty,max=64" label:"时区"`
+	// Theme 是外观偏好（基色、侧栏/顶栏风格、圆角、深色等）的 JSON 文本。
+	// 只校验「能解析成对象、长度可控」，具体键由前端白名单收敛：
+	// 样式选项会随版本增加，后端不该为每个开关建一列或加一条规则。
+	Theme string `json:"theme" binding:"omitempty,max=512" label:"主题"`
 }
 
-// UpdatePreferences 保存语言与时区偏好；空字符串表示清空并回退系统默认。
+// normalizeTheme 把外观偏好压成规范 JSON（键序稳定，便于比较与排查）。
+func normalizeTheme(raw string) (string, error) {
+	var v map[string]any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil || len(v) == 0 {
+		return "", fmt.Errorf("invalid theme payload")
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// UpdatePreferences 保存语言、时区与外观偏好；空字符串表示清空并回退系统默认。
 func (s *Service) UpdatePreferences(ctx context.Context, userID string, in *UpdatePreferencesInput) error {
 	updates := map[string]any{}
 	if in.Locale != "" {
@@ -418,6 +436,13 @@ func (s *Service) UpdatePreferences(ctx context.Context, userID string, in *Upda
 			return errs.BadRequest("时区无效")
 		}
 		updates["timezone"] = in.Timezone
+	}
+	if in.Theme != "" {
+		theme, err := normalizeTheme(in.Theme)
+		if err != nil {
+			return errs.BadRequest("主题偏好格式无效")
+		}
+		updates["theme"] = theme
 	}
 	if len(updates) == 0 {
 		return nil

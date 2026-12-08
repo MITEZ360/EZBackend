@@ -4,6 +4,7 @@ import { authApi, type LoginPayload } from '@/api/auth'
 import { tokenStore } from '@/api/client'
 import { normalizeLocale, setLocale, translate } from '@/i18n'
 import { setDisplayTimezone } from '@/utils/format'
+import { useThemeStore } from '@/stores/theme'
 import type { MenuNode, UserInfo } from '@/api/types'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -28,10 +29,11 @@ export const useAuthStore = defineStore('auth', () => {
     return Boolean(user.value?.roles?.includes(role))
   }
 
-  /** 服务端偏好优先，未设置时沿用本地已选语言 */
+  /** 服务端偏好优先，未设置时沿用本地已选语言 / 本机已存主题 */
   function applyPreferences(u: UserInfo | null) {
     if (u?.locale) setLocale(normalizeLocale(u.locale))
     setDisplayTimezone(u?.timezone)
+    useThemeStore().adoptFromServer(u?.theme)
   }
 
   async function login(payload: LoginPayload) {

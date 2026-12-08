@@ -39,9 +39,38 @@
   --warn-deep: #b54708;
   --warn-bg: #fffaeb;
   --danger: #f04438;
-  --danger-deep: var(--danger-deep);
+  --danger-deep: #b42318;
   --danger-bg: #fef3f2;
   --danger-border: #fecdca;
+
+  /* 外壳表面：侧栏 / 顶栏 / 菜单项。
+     主题面板（web/src/utils/theme.ts）只改这一组变量的取值，
+     组件样式一律引用变量，不再写死 #fff 或 --ink-*。 */
+  --side-bg: var(--bg-card);
+  --side-border: var(--line);
+  --side-fg: var(--ink-900);
+  --side-fg-dim: var(--ink-400);
+  --side-foot-border: var(--line-soft);
+
+  --menu-fg: var(--ink-600);
+  --menu-fg-hover: var(--ink-900);
+  --menu-hover-bg: var(--ink-100);
+  --menu-active-bg: var(--brand-50);
+  --menu-active-fg: var(--brand-700);
+
+  --top-bg: var(--bg-card);
+  --top-border: var(--line);
+  --top-fg: var(--ink-900);
+  --top-fg-mid: var(--ink-500);
+  --top-fg-dim: var(--ink-400);
+  --top-hover-bg: var(--ink-100);
+  --top-divider: var(--line);
+
+  /* 表格与遮罩底色：深色主题要整体翻转，给令牌比散在组件里可靠 */
+  --table-head-bg: #f6f7f9;
+  --table-row-hover: #f8f9ff;
+  --table-cell-line: #eef0f3;
+  --mask-bg: rgba(255, 255, 255, 0.9);
 
   /* 圆角：小控件 8、卡片 12、浮层 14 */
   --r-xs: 4px;
@@ -67,3 +96,68 @@
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
+
+/* ==========================================================================
+   深色主题
+   只重定义令牌，组件样式不需要知道深浅——原本写死浅色的地方已经改成
+   引用令牌（见 element.scss 与 layouts）。品牌色阶由 theme.ts 在切主题时
+   改写行内变量，这里的默认值只负责「JS 还没跑」的那一帧。
+   ========================================================================== */
+[data-theme='dark'] {
+  /* 灰阶整体翻转：900 最亮、50 最暗，语义（越深越重要）保持不变 */
+  --ink-900: #eef1f6;
+  --ink-800: #dde3ec;
+  --ink-700: #c3ccd9;
+  --ink-600: #9fabbb;
+  --ink-500: #8592a3;
+  --ink-400: #6b7787;
+  --ink-300: #4a5464;
+  --ink-200: #353d4a;
+  --ink-100: #262d38;
+  --ink-50: #1e2430;
+
+  --line: #2b323e;
+  --line-soft: #242b36;
+  --bg-page: #12161c;
+  --bg-card: #1a1f27;
+  --bg-subtle: #1e242d;
+
+  --ok: #32d583;
+  --ok-deep: #75e0a7;
+  --ok-bg: #10281c;
+  --warn: #fdb022;
+  --warn-deep: #fec84b;
+  --warn-bg: #2a1f08;
+  --danger: #f97066;
+  --danger-deep: #fda29b;
+  --danger-bg: #2d1416;
+  --danger-border: #55232a;
+
+  /* 深色下阴影几乎不可见，只能靠更大的黑度拉层次 */
+  --sh-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --sh-sm: 0 1px 3px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --sh-md: 0 4px 8px -2px rgba(0, 0, 0, 0.5), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
+  --sh-lg: 0 12px 32px -8px rgba(0, 0, 0, 0.6);
+  --sh-xl: 0 24px 56px -12px rgba(0, 0, 0, 0.7);
+
+  --table-head-bg: #202731;
+  --table-row-hover: #232b37;
+  --table-cell-line: #262e3a;
+  --mask-bg: rgba(9, 12, 17, 0.72);
+}
+
+/* 视觉辅助：志哀与色弱。滤镜挂在 body 上而不是 #app，
+   否则 teleport 到 body 的弹窗不在滤镜范围内，会出现「页面灰、弹窗彩」。 */
+body {
+  transition: filter 0.2s ease;
+}
+
+[data-theme-grey='1'] body,
+.theme-grey body {
+  filter: grayscale(1);
+}
+
+.theme-weak body {
+  filter: invert(0.8);
+}
+

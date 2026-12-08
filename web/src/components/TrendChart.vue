@@ -226,13 +226,13 @@ function shortDate(d: string) {
 }
 
 .dot-login {
-  fill: #fff;
+  fill: var(--bg-card);
   stroke: var(--brand-500);
   stroke-width: 2;
 }
 
 .dot-ops {
-  fill: #fff;
+  fill: var(--bg-card);
   stroke: var(--ok);
   stroke-width: 2;
 }

@@ -177,6 +177,7 @@ X-API-Key: ak_s_8fQ2mN...
 | POST | `/auth/logout` | 登出（撤销当前会话） | 登录 |
 | GET | `/auth/profile` | 个人资料 + 菜单树 + 权限点 | 登录 |
 | PUT | `/auth/profile` | 修改个人资料 | 登录 |
+| PUT | `/auth/preferences` | 展示偏好：`locale` / `timezone` / `theme`（外观 JSON，≤512 字符，只校验可解析为对象），只传要改的字段 | 登录 |
 | PUT | `/auth/password` | 修改密码（其他设备下线） | 登录 |
 | POST | `/auth/totp/setup` | 生成 TOTP 密钥、`otpauth` 链接与二维码（PNG data URI） | 登录 |
 | POST | `/auth/totp/enable` | 校验动态码并启用，返回 10 个一次性恢复码 | 登录 |

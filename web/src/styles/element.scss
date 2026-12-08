@@ -42,12 +42,12 @@
   /* 填充 */
   --el-fill-color: var(--ink-100);
   --el-fill-color-light: var(--ink-50);
-  --el-fill-color-lighter: #fcfcfd;
-  --el-fill-color-blank: #ffffff;
+  --el-fill-color-lighter: var(--bg-subtle);
+  --el-fill-color-blank: var(--bg-card);
 
-  --el-bg-color: #ffffff;
+  --el-bg-color: var(--bg-card);
   --el-bg-color-page: var(--bg-page);
-  --el-bg-color-overlay: #ffffff;
+  --el-bg-color-overlay: var(--bg-card);
 
   --el-border-radius-base: var(--r-md);
   --el-border-radius-small: var(--r-sm);
@@ -60,10 +60,9 @@
   --el-box-shadow: var(--sh-md);
   --el-box-shadow-dark: var(--sh-lg);
 
-  /* 表格/区域 loading 遮罩底色，取 Element Plus 默认值 rgba(255,255,255,.9)。
-     此前误设为深色 rgba(16,24,40,.45)，列表刷新时整片发黑。
-     弹窗遮罩走 --el-overlay-color-lighter，与此无关。 */
-  --el-mask-color: rgba(255, 255, 255, 0.9);
+  /* 表格/区域 loading 遮罩底色，默认半透明白。深色主题由令牌翻转，
+     此前误设为深色 rgba(16,24,40,.45)，列表刷新时整片发黑。 */
+  --el-mask-color: var(--mask-bg);
   --el-disabled-bg-color: var(--ink-50);
   --el-disabled-text-color: var(--ink-400);
 }
@@ -109,16 +108,16 @@
   --el-button-hover-border-color: var(--brand-700);
   --el-button-active-bg-color: var(--brand-700);
   --el-button-active-border-color: var(--brand-700);
-  box-shadow: 0 1px 2px rgba(79, 70, 229, 0.22);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--brand-600) 22%, transparent);
 
   &:hover {
-    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 28%, transparent);
   }
 }
 
-/* 默认按钮：白底细边 */
+/* 默认按钮：卡片底 + 细边 */
 .el-button--default:not(.is-link):not(.is-text) {
-  --el-button-bg-color: #ffffff;
+  --el-button-bg-color: var(--bg-card);
   --el-button-border-color: var(--ink-200);
   --el-button-text-color: var(--ink-700);
   --el-button-hover-bg-color: var(--ink-50);
@@ -134,7 +133,7 @@
 .el-input__wrapper,
 .el-textarea__inner {
   border-radius: var(--r-md);
-  background-color: #ffffff;
+  background-color: var(--bg-card);
   box-shadow: 0 0 0 1px var(--ink-200) inset;
   transition: box-shadow 0.16s ease;
 }
@@ -154,7 +153,7 @@
 
   &.is-focus {
     box-shadow: 0 0 0 1px var(--brand-600) inset,
-      0 0 0 3px rgba(79, 70, 229, 0.12);
+      0 0 0 3px color-mix(in srgb, var(--brand-600) 14%, transparent);
   }
 }
 
@@ -176,7 +175,7 @@
 
   &:focus {
     box-shadow: 0 0 0 1px var(--brand-600) inset,
-      0 0 0 3px rgba(79, 70, 229, 0.12);
+      0 0 0 3px color-mix(in srgb, var(--brand-600) 14%, transparent);
   }
 }
 
@@ -194,7 +193,7 @@
 
   &.is-focused {
     box-shadow: 0 0 0 1px var(--brand-600) inset,
-      0 0 0 3px rgba(79, 70, 229, 0.12);
+      0 0 0 3px color-mix(in srgb, var(--brand-600) 14%, transparent);
   }
 }
 
@@ -202,10 +201,10 @@
 .el-table {
   --el-table-border-color: var(--line-soft);
   --el-table-border: 1px solid var(--line-soft);
-  --el-table-header-bg-color: #f6f7f9;
+  --el-table-header-bg-color: var(--table-head-bg);
   --el-table-header-text-color: var(--ink-500);
   --el-table-text-color: var(--ink-700);
-  --el-table-row-hover-bg-color: #f8f9ff;
+  --el-table-row-hover-bg-color: var(--table-row-hover);
   --el-table-bg-color: transparent;
   /* 行底色必须是实色：固定列用 background: inherit 继承行底色，
      透明会让横向滚动时下层列的文字从固定列底下透出来。 */
@@ -223,7 +222,7 @@
 
   td.el-table__cell {
     padding: 13px 0;
-    border-bottom: 1px solid #eef0f3;
+    border-bottom: 1px solid var(--table-cell-line);
   }
 
   /* 去掉外框与右侧竖线 */
@@ -481,6 +480,8 @@
 }
 
 /* ---------------------------------------------------------------- 菜单 */
+/* 颜色全部走 --menu-* / --side-* 令牌：主题面板换侧栏底色时只改变量，
+   不动这里。折叠态的子菜单弹层 teleport 到 body，同样继承根节点变量。 */
 .el-menu {
   border-right: none;
   background: transparent;
@@ -493,18 +494,18 @@
     padding-left: 12px !important;
     border-radius: var(--r-md);
     font-size: 13.5px;
-    color: var(--ink-600);
+    color: var(--menu-fg);
     transition: background-color 0.14s ease, color 0.14s ease;
 
     &:hover {
-      background: var(--ink-100);
-      color: var(--ink-900);
+      background: var(--menu-hover-bg);
+      color: var(--menu-fg-hover);
     }
   }
 
   .el-menu-item.is-active {
-    background: var(--brand-50);
-    color: var(--brand-700);
+    background: var(--menu-active-bg);
+    color: var(--menu-active-fg);
     font-weight: 500;
 
     &::before {
@@ -513,7 +514,7 @@
   }
 
   .el-sub-menu.is-active > .el-sub-menu__title {
-    color: var(--ink-900);
+    color: var(--menu-fg-hover);
   }
 
   /* 展开箭头默认贴在 base-level-padding(20px) 处，再叠加条目自身的 10px 外边距，
@@ -582,6 +583,14 @@
       flex-shrink: 0;
     }
   }
+}
+
+/* 折叠态弹出的子菜单：面板是 teleport 的，落在 .side 之外，
+   背景必须显式给 --side-bg。否则弹层用的是 popper 自己的卡片底色，
+   侧栏改成深色后会出现「白底白字」。描边与投影仍由 popper 提供。 */
+.el-menu--popup {
+  background: var(--side-bg);
+  padding: 4px;
 }
 
 /* ---------------------------------------------------------------- 分页 */

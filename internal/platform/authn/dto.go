@@ -17,18 +17,20 @@ type ClientMeta struct {
 
 // UserInfo 登录用户视图。字段与 JSON 结构即前端登录态，改动需前后端同步。
 type UserInfo struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	Nickname    string `json:"nickname"`
-	RealName    string `json:"realName,omitempty"`
-	Avatar      string `json:"avatar,omitempty"`
-	Email       string `json:"email,omitempty"`
-	Phone       string `json:"phone,omitempty"`
-	DeptID      string `json:"deptId,omitempty"`
-	DeptName    string `json:"deptName,omitempty"`
-	IsSuper     bool   `json:"isSuper"`
-	Locale      string `json:"locale,omitempty"`
-	Timezone    string `json:"timezone,omitempty"`
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Nickname string `json:"nickname"`
+	RealName string `json:"realName,omitempty"`
+	Avatar   string `json:"avatar,omitempty"`
+	Email    string `json:"email,omitempty"`
+	Phone    string `json:"phone,omitempty"`
+	DeptID   string `json:"deptId,omitempty"`
+	DeptName string `json:"deptName,omitempty"`
+	IsSuper  bool   `json:"isSuper"`
+	Locale   string `json:"locale,omitempty"`
+	Timezone string `json:"timezone,omitempty"`
+	// Theme 外观偏好 JSON 文本，前端登录后据此对齐主题（跨设备一致）。
+	Theme       string `json:"theme,omitempty"`
 	TOTPEnabled bool   `json:"totpEnabled"`
 	// RecoveryCodesLeft 剩余可用恢复码数量，仅在个人中心返回。
 	RecoveryCodesLeft int      `json:"recoveryCodesLeft,omitempty"`
