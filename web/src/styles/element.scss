@@ -100,8 +100,10 @@
 
 /* 主按钮：实色 + 极轻投影，不做渐变。
    投影只给实心按钮 —— 文字按钮（is-link / is-text）是透明底，投影会在文字周围
-   洇出一圈浅色方块，看起来像三个小按钮挤在一起。 */
-.el-button--primary:not(.is-link):not(.is-text) {
+   洇出一圈浅色方块，看起来像三个小按钮挤在一起。
+   必须排除 is-plain：浅色主按钮的字色本身就是品牌色，若这里把底色也写成品牌色，
+   就变成「品牌字 + 品牌底」= 字看不见，只有悬停换底色才显形。 */
+.el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   --el-button-bg-color: var(--brand-600);
   --el-button-border-color: var(--brand-600);
   --el-button-hover-bg-color: var(--brand-700);
@@ -113,6 +115,16 @@
   &:hover {
     box-shadow: 0 2px 6px color-mix(in srgb, var(--brand-600) 28%, transparent);
   }
+}
+
+/* 浅色主按钮（is-plain）：字色取品牌深一档。
+   Element Plus 默认拿品牌色本身当字色，浅底上只有 2.6:1 —— 靛蓝勉强能用，
+   琥珀这类浅品牌就直接糊成一片。brand-700 在亮色下更深、深色下更浅，
+   两个方向都在拉开对比，且仍然是「品牌色」。 */
+.el-button--primary.is-plain {
+  --el-button-text-color: var(--brand-700);
+  --el-button-hover-text-color: var(--brand-700);
+  --el-button-active-text-color: var(--brand-700);
 }
 
 /* 默认按钮：卡片底 + 细边 */
