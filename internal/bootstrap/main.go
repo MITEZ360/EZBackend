@@ -13,9 +13,12 @@ import (
 // Main 是所有产品共用的启动入口。
 //
 // 每个产品的 cmd/<产品>/main.go 只做两件事：导入自己的模块清单包、
-// 把发行版名传进来。启动流程（参数、子命令、运行形态、装配、运行）
+// 把发行版名与产品代码传进来。启动流程（参数、子命令、运行形态、装配、运行）
 // 只有这一个实现，产品之间不会各自漂移。
-func Main(distName string) {
+//
+// product 是构建期传给前端的同一个标识（如 tenon-base），启动自检用它
+// 核对二进制里嵌的前端产物；显示名 distName 仍用于日志。
+func Main(distName, product string) {
 	var (
 		configPath = flag.String("config", "configs/config.yaml", "配置文件路径")
 		showVer    = flag.Bool("version", false, "打印版本信息")
@@ -64,7 +67,7 @@ func Main(distName string) {
 	}
 	// 发行版名称与模块集都是编译期决定的，启动时先亮明身份，便于核对跑的是哪个产品。
 	fmt.Printf("%s %s %s（配置文件 %s）\n", version.Name, distName, version.Version, *configPath)
-	app, err := New(*configPath)
+	app, err := New(*configPath, product)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "启动失败: %v\n", err)
 		os.Exit(1)

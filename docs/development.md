@@ -303,14 +303,17 @@ func setup(c *modulekit.Context) error {
 
 ## 5. 接入发行版
 
-发行版清单有两个文件，按模块的定位选一个：
+发行版清单在 `internal/distribution/<产品>/<产品>.go`，一个产品一份：
 
 | 文件 | 收录范围 | 适用 |
 | --- | --- | --- |
-| `internal/distribution/default.go` | 默认发行版（`make build`） | 通用后台能力：登录、RBAC、组织、运维控制台 |
+| `internal/distribution/tenon/tenon.go` | 默认发行版（`bin/tenon`） | 全量能力：后台 + 资讯 + 会员 + 开放接口 |
+| `internal/distribution/base/base.go` | Base 发行版（`bin/tenon-base`） | 只含后台管理基础能力 |
+| `internal/distribution/content/content.go` | 内容资讯发行版（`bin/tenon-content`） | 后台 + 资讯 |
+| `internal/distribution/gov/gov.go` | 治理面发行版（`bin/tenon-gov`） | 服务治理三件套 + 后台 |
 | `internal/distribution/catalog/catalog.go` | 全部可装配模块（仅工具读取） | 演示业务/行业模块：资讯中心这类默认不装的 |
 
-通用能力加进 `default.go`，一行空白导入：
+通用能力加进对应产品包，一行空白导入：
 
 ```go
 _ "github.com/MITEZ360/tenon/internal/modules/customer"
@@ -334,10 +337,15 @@ make modules      # 看模块与依赖，+ 为默认产品不含
 make check-dist   # 校验四个产品的依赖闭包
 ```
 
-产品包就是清单：`internal/distribution/<产品>/*.go` 里只有空白导入加一个
-`const Name`，配套 `cmd/<产品>/main.go` 调用 `bootstrap.Main(产品.Name)`。
-清单入库、可 review、`go build ./...` 一次覆盖全部产品，没有生成文件、
-没有构建标签。它依赖 `Spec.Pkg` 定位模块代码，所以 `module.go` 里必须填 `Pkg`。
+产品包就是清单：`internal/distribution/<产品>/*.go` 里只有空白导入加
+`const Name` / `const Product`，配套 `cmd/<产品>/main.go` 调用
+`bootstrap.Main(产品.Name, 产品.Product)`。清单入库、可 review、`go build ./...`
+一次覆盖全部产品，没有生成文件、没有构建标签。它依赖 `Spec.Pkg` 定位模块代码，
+所以 `module.go` 里必须填 `Pkg`。
+
+`Product` 是构建期传给前端的同一个标识（如 `tenon-base`）。`make dist-<产品>`
+把它注入 `web/dist/modules.json`，二进制启动时拿这份清单与 `modulekit.Names()`
+比对，不一致直接拒绝启动——防止"页面是 A 产品、后端是 B 产品"的组合出厂。
 
 
 ### 5.1 接入一个新的外部依赖
@@ -432,6 +440,20 @@ make web-dev
 ```
 
 改完前端只需 `make web` 重新产出 dist；`make build` 会先构建前端再编译 Go。
+
+### 构建一致性与运行期清单
+
+前端产物和二进制必须是同一套模块，判定分两层：
+
+1. **构建期**：`make dist-<产品>` 先按该产品的 `-print-modules` 裁前端，再编译。
+   Vite 插件把 `{product, modules}` 写进 `dist/modules.json`，随页面一起嵌入。
+   启动自检比对产品名与模块集合，不一致拒绝启动（`internal/bootstrap/webcheck.go`）。
+2. **运行期**：`modules.enabled` / `micro.modules` 可以在已编入的模块里再裁。
+   前端挂载前请求 `/api/v1/public/modules`，`hasModule()` 以返回集合为准；
+   路由守卫按"路由名 → 模块名"直接落 404，软调用按同一集合跳过。
+
+四个产品共用 `web/dist`，构建流程由 `scripts/build_product.py` 用文件锁串行化：
+`make -j dist` 时也不会出现 A 产品嵌入 B 产品页面的情况。
 
 ### 已实现页面
 
@@ -1000,6 +1022,8 @@ git push origin main --tags
 | 同一份数字在两台机器上分隔符不同 | `Number.toLocaleString()` 不传参按浏览器语言格式化 | `fmtNumber` 固定 locale |
 | 接口快照对比失去作用 | 接口改为分页后，快照请求只拿到第一页 20 条 | 快照请求显式带 `page_size=500` |
 | 攻击者故意输错别人的用户名就能锁死该账号 | 锁定按账号判定，任何来源都能触发，且每补一次失败就重置 TTL | 锁定键改为 `(账号, 来源)`；账号全域计数只用于提升挑战难度 |
+| Base 版页面去调 `/membership/me`，后端返回 404 | 二进制嵌的是全量前端：`VITE_MODULES` 为空，`hasModule()` 把空清单解释成"全量"，守卫全部放行 | `make web` 全量构建显式注入默认产品（`cmd/tenon`）的模块清单；`dist/modules.json` 随产物嵌入，启动时与编译期模块集合比对，不一致拒绝启动 |
+| `make -j dist` 产出的二进制页面与发行版不符 | 四个产品共用 `web/dist`，"裁前端 → 编译 → 恢复"没有互斥，A 产品可能嵌入 B 产品的页面 | 用 `scripts/build_product.py` 的 fcntl 文件锁把整段串行化；锁随进程退出自动释放，不留脏锁 |
 
 ---
 

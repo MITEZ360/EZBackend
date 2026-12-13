@@ -74,6 +74,9 @@ type Policy struct {
 	// 200rps 兜底。声明在这里而不是在中间件里维护路径表——后者漏一行就静默
 	// 降级成全局限流，而且没有任何报错。
 	PublicWrite bool
+	// Group 是路由所属分组（public / authed / open），由注册表在登记时填充。
+	// 同一档位在不同分组语义不同：开放的 self 只认密钥，没有用户会话。
+	Group string
 }
 
 // Anon 声明"必须放开"的匿名接口，reason 说明原因（登录入口、支付回调等）。
@@ -190,7 +193,7 @@ func (r *Registry) add(rt Route) {
 		m = map[string]Policy{}
 		r.byMethod[rt.Method] = m
 	}
-	m[rt.Path] = Policy{Kind: rt.Kind, Perm: rt.Perm, Reason: rt.Reason, Fixed: rt.Fixed, PublicWrite: rt.PublicWrite}
+	m[rt.Path] = Policy{Kind: rt.Kind, Perm: rt.Perm, Reason: rt.Reason, Fixed: rt.Fixed, PublicWrite: rt.PublicWrite, Group: rt.Group}
 	if rt.PublicWrite {
 		r.publicWrite[rt.Path] = struct{}{}
 	}
@@ -339,6 +342,7 @@ func (r *Router) use(method, path string, pol Policy, h []gin.HandlerFunc) {
 	// 鉴权不再作为处理器挂进链路：所有请求先过统一的 AuthGate，由它按
 	// 「覆盖 ?? 代码默认」解析当前策略，再决定要不要身份、要哪个权限点。
 	// 这样后台改了档位可以立刻生效，不必重建引擎。
+	pol.Group = r.group
 	r.g.Handle(method, path, h...)
 	r.reg.add(Route{
 		Method: method, Path: full, Group: r.group, Kind: pol.Kind,

@@ -564,6 +564,7 @@ X-API-Key: ak_s_8fQ2mN...
 | GET | `/public/configs` | 所有 `public=true` 的参数；`ui.theme.default` 为系统默认外观（管理员配置，登录页也读它） |
 | GET | `/public/dicts/:code` | 指定字典的字典项 |
 | GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、版本（不含其他环境，避免暴露内网地址） |
+| GET | `/public/modules` | 本次启动实际启用的模块集合（含常驻与依赖补齐）与发行版标识，前端挂载前据此裁剪页面与软调用 |
 | GET | `/public/notices` | 最新公告 |
 
 ### 4.17 运维端点（非 `/api` 前缀）

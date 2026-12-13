@@ -101,9 +101,10 @@ web/src/modules/registry.ts  ──▶  router（MODULE_ROUTES / MODULE_PUBLIC_R
 
 ```bash
 make dist-base
-  └─ make web PRODUCT=tenon-base
-       ├─ FRONT_MODULES := go run ./cmd/tenon-base -print-modules
-       └─ VITE_MODULES="$FRONT_MODULES" pnpm build
+  └─ scripts/build_product.py            # fcntl 文件锁：四个产品共用 web/dist，必须串行
+       └─ make web PRODUCT=tenon-base
+            ├─ FRONT_MODULES := go run ./cmd/tenon-base -print-modules
+            └─ VITE_MODULES="$FRONT_MODULES" VITE_PRODUCT=tenon-base pnpm build
 ```
 
 `-print-modules` 输出的是**该产品注册的全部模块**——因为清单就是编译进二进制的
@@ -113,7 +114,27 @@ make dist-base
 把未启用模块的 `index.ts` 替换成空模块，其内部的动态 `import()` 不再展开，
 对应页面 chunk 不进入 `dist`。这不是运行期开关，产物里真的没有这些文件。
 
-`VITE_MODULES` 未设置时全部启用，`pnpm dev` 与默认 `make build` 走这条路径。
+同一插件在 `generateBundle` 阶段把 `{product, modules}` 写成 `dist/modules.json`。
+`web/embed.go` 会把它和页面一起嵌进二进制，后端启动时由
+`internal/bootstrap/webcheck.go` 与 `modulekit.Names()` 比对：
+
+| 情况 | 结果 |
+| --- | --- |
+| 产品名不一致（A 产品嵌了 B 产品的页面） | 拒绝启动 |
+| 模块集合不一致（全量前端嵌进精简二进制） | 拒绝启动 |
+| 缺 `modules.json`，`app.env=prod` | 拒绝启动 |
+| 缺 `modules.json`，开发环境 | 告警后继续（`pnpm dev` / 旧 dist） |
+
+`make web` 全量构建也会显式注入**默认产品**（`cmd/tenon`）的模块清单，不再用空清单
+表示全量：空清单在前端被解释成"什么都在"，一旦这份产物被嵌进精简发行版，就会
+悄悄放出所有页面。用默认产品而不是全部可装配模块，是因为 `make run` / `make build`
+跑的正是 `cmd/tenon`，两者清单必须相等才能通过启动自检。
+
+**运行期还要再裁一次。** `modules.enabled` / `micro.modules` 可以在已编入的
+模块里再关掉一部分。前端在挂载前请求 `GET /api/v1/public/modules`，由后端返回
+实际启用集合（已含常驻模块与依赖补齐）；`hasModule()` 以它为准，构建期清单
+只在请求失败时作为降级。路由守卫会按"路由名 → 模块名"的映射直接落 404，
+避免用户从地址栏进入一个后端没启用的页面。
 
 ## 4. 什么该放进模块，什么不该
 
@@ -164,7 +185,9 @@ rm -rf internal/modules/<name> web/src/modules/<name>
 `hasModule('membership')` 关闭——按模块在不在判断，而不是按"是不是 Base"判断，
 后者在 Gov、Content 这类同样是精简版的发行版上会判错。
 
-`hasModule()` 的依据是构建注入的 `VITE_MODULES`，与后端装配同一份清单。
+`hasModule()` 先看运行期 `/api/v1/public/modules`，拿不到时才回退到构建注入的
+`VITE_MODULES`。只看构建期清单不够：全量二进制可以用 `modules.enabled` 裁模块，
+构建期清单里"有"不代表这台服务器"开着"。
 若某天需要彻底消除共享接口文件，得先把这些横切引用改成按模块提供的可选能力，
 成本远高于收益。
 

@@ -69,6 +69,12 @@ type Context struct {
 	MigrationMode string
 	// Instance 本实例标识，集群注册与日志排查使用。
 	Instance string
+	// Modules 本次启动实际启用的模块（含常驻模块与自动补齐的依赖），顺序与
+	// 装配顺序一致。与"编译期模块集"不是一回事：全量二进制也可以用
+	// modules.enabled 裁掉一部分，前端必须按这里的集合决定显示与调用。
+	Modules []string
+	// Product 发行版代码（如 tenon-base），与前端产物清单里的 product 同源。
+	Product string
 	// Routes 返回已注册路由的快照，装配完成后才可调用。
 	Routes func() []Route
 	// Policy 返回每条路由的鉴权声明，装配完成后才可调用。路由管理页据此

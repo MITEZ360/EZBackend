@@ -36,3 +36,6 @@ import (
 
 // Name 是本产品的展示名。
 const Name = "Base"
+
+// Product 是本产品的构建标识，构建脚本与前端产物清单使用同一个值。
+const Product = "tenon-base"

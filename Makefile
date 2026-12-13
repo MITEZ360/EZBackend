@@ -156,10 +156,12 @@ web-deps: ## 安装前端依赖
 	cd $(WEB_DIR) && $(PNPM) install
 
 .PHONY: web
-# 前端裁剪清单由产品二进制自己报，不在这里再写一份：
+# 前端清单只有一个来源：产品二进制自己报的模块集。
 #   go run ./cmd/tenon-base -print-modules  →  base 产品编译进来的模块名
-# 因此前端清单与后端清单物理上不可能不一致。PRODUCT 为空表示全量构建。
-FRONT_MODULES = $(if $(strip $(PRODUCT)),$(shell go run ./cmd/$(PRODUCT) -print-modules),)
+# PRODUCT 为空时按默认产品（cmd/tenon）的清单构建：它才是 `make run` /
+# `make build` 实际运行的二进制。若这里用"全部可装配模块"，默认二进制启动
+# 自检会发现前端多出 cnauth/recharge 页面而拒绝启动。
+FRONT_MODULES = $(if $(strip $(PRODUCT)),$(shell go run ./cmd/$(PRODUCT) -print-modules),$(shell go run ./cmd/tenon -print-modules))
 
 # 全部可装配模块名，供前端校验"这个前端模块在后端真的存在"。
 # 只算一次：$(shell) 在赋值时求值，下面的两个目标共用结果。
@@ -177,10 +179,10 @@ backend-model: ## 导出后端模块结构（菜单/权限点）供前端校验
 web: backend-model ## 构建前端产物到 web/dist（PRODUCT 非空时按该产品的模块集裁剪页面）
 	@command -v $(PNPM) >/dev/null 2>&1 || { echo "缺少 pnpm：npm i -g pnpm"; exit 1; }
 	cd $(WEB_DIR) && $(PNPM) install --frozen-lockfile
-	@test -n "$(FRONT_MODULES)" && echo "前端按产品 $(PRODUCT) 裁剪：$(FRONT_MODULES)" || echo "前端按全量构建"
-	@# 页面调用的接口，其模块必须在装配清单里。清单为空表示全量构建，只校验声明本身。
+	@test -n "$(strip $(PRODUCT))" && echo "前端按产品 $(PRODUCT) 裁剪：$(FRONT_MODULES)" || echo "前端按默认产品全量构建：$(words $(FRONT_MODULES)) 个模块"
+	@# 页面调用的接口，其模块必须在装配清单里。全量构建也会给出完整清单。
 	cd $(WEB_DIR) && MODULES="$(FRONT_MODULES)" MODULE_NAMES="$(ALL_MODULES)" BACKEND_MODEL="$(abspath $(BACKEND_MODEL))" node scripts/check-module-deps.mjs
-	cd $(WEB_DIR) && VITE_MODULES="$(FRONT_MODULES)" $(PNPM) build
+	cd $(WEB_DIR) && VITE_MODULES="$(FRONT_MODULES)" VITE_PRODUCT="$(PRODUCT)" $(PNPM) build
 
 .PHONY: check-web-deps
 check-web-deps: backend-model ## 校验前端模块名/菜单路径/权限点/接口依赖与后端一致
@@ -237,15 +239,12 @@ dist: $(addprefix dist-,$(PRODUCTS)) ## 构建全部产品（各自裁剪前端�
 
 # 通用产品构建规则：make dist-base / dist-gov / dist-content / dist-tenon。
 # 产品由 distribution 包与 cmd 入口定义，这里只做"前端按该产品裁剪 → 打包 → 恢复全量"。
+#
+# web/dist 是四个产品共用的构建目录，而 go build 会把当时目录里的内容嵌进二进制。
+# 因此这一整段必须串行：拿锁 → 裁前端 → 编译 → 恢复全量，中间不能让另一个产品插进来。
+# 锁在 scripts/build_product.py 里用 fcntl.flock 实现：进程退出自动释放，不留脏锁。
 dist-%: ## 构建指定产品：make dist-base
-	@cmd=$(if $(filter tenon,$*),tenon,tenon-$*); \
-	test -d internal/distribution/$* || { echo "未知产品 $*，可用：$(PRODUCTS)"; exit 1; }; \
-	$(MAKE) --no-print-directory web PRODUCT=$$cmd || exit 1; \
-	mkdir -p $(BIN_DIR); \
-	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$$cmd ./cmd/$$cmd || exit 1; \
-	echo "已生成 $(BIN_DIR)/$$cmd  $$(du -h $(BIN_DIR)/$$cmd | cut -f1)"
-	@# web/dist 是全部产品共用的构建目录：恢复全量前端，避免目录停在裁剪状态。
-	@$(MAKE) --no-print-directory web >/dev/null && echo "web/dist 已恢复为全量前端"
+	@python3 scripts/build_product.py --product $* --cmd $(if $(filter tenon,$*),tenon,tenon-$*) --ldflags "$(LDFLAGS)"
 
 .PHONY: run
 run: ## 本地运行（默认配置）

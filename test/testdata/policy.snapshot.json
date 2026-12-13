@@ -1448,6 +1448,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/public/modules",
+    "module": "config",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/public/notices",
     "module": "notice",
     "kind": "anon",

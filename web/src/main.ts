@@ -11,6 +11,8 @@ import { useAuthStore } from './stores/auth'
 import { useThemeStore } from './stores/theme'
 import { permDirective } from './directives/perm'
 import { installTelemetry, reportError } from './utils/telemetry'
+import { setRuntimeModules } from './utils/modules'
+import { publicModulesApi } from './api/system'
 
 import 'element-plus/dist/index.css'
 import './styles/index.scss'
@@ -49,4 +51,30 @@ app.use(router)
 app.use(ElementPlus)
 app.directive('perm', permDirective)
 
-app.mount('#app')
+/**
+ * 挂载前取一次运行期模块清单。
+ *
+ * 为什么必须等它：全量二进制也能用 modules.enabled 裁模块，构建期清单只说明
+ * "页面有没有打进产物"，不说明"这台服务器开没开"。不等这一步，页面会先按
+ * 构建期清单渲染，再对后端没有的接口打一轮 404。
+ *
+ * 失败或超时不阻塞启动：保留构建期清单作为降级，登录页照常可用。
+ */
+async function loadRuntimeModules(): Promise<void> {
+  try {
+    const info = await Promise.race([
+      publicModulesApi.list(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    ])
+    if (info) setRuntimeModules(info.modules)
+  } catch {
+    // 后端不可达时保持构建期清单；后续请求会各自报错，不在这里静默吞掉。
+  }
+}
+
+async function bootstrap(): Promise<void> {
+  await loadRuntimeModules()
+  app.mount('#app')
+}
+
+void bootstrap()

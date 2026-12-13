@@ -46,4 +46,6 @@ web/*.tsbuildinfo
 web/dist/*
 # 构建中间产物：后端模块结构导出（菜单/权限点），供前端校验读取
 web/.cache/
+# 产品构建锁：串行化共用 web/dist 的"裁前端 → 编译 → 恢复"流程
+web/.build.lock
 !web/dist/.gitkeep

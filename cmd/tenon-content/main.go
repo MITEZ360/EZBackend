@@ -7,4 +7,4 @@ import (
 	"github.com/MITEZ360/tenon/internal/distribution/content"
 )
 
-func main() { bootstrap.Main(content.Name) }
+func main() { bootstrap.Main(content.Name, content.Product) }

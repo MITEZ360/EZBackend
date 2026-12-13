@@ -7,4 +7,4 @@ import (
 	"github.com/MITEZ360/tenon/internal/distribution/gov"
 )
 
-func main() { bootstrap.Main(gov.Name) }
+func main() { bootstrap.Main(gov.Name, gov.Product) }

@@ -52,3 +52,6 @@ import (
 
 // Name 是本产品的展示名，出现在启动横幅与 -version 输出里。
 const Name = "Default"
+
+// Product 是本产品的构建标识，构建脚本与前端产物清单使用同一个值。
+const Product = "tenon"

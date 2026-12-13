@@ -21,7 +21,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 log "编译二进制"
-GOTOOLCHAIN=local go build -o "$BIN" ./cmd/tenon
+# 必须走发行版构建，而不是直接 go build：二进制启动时会拿嵌入的
+# dist/modules.json 与编译期模块集合比对，直接用全量 web/dist 编译 tenon
+# 会因为多出 cnauth/recharge 而拒绝启动。make dist-tenon 会先按产品裁前端。
+make --no-print-directory dist-tenon
+cp "$ROOT/bin/tenon" "$BIN"
 
 # 主服务配置（端口 9000，独立数据与上传目录，避免污染开发库）
 MAIN_CFG="$WORK/config-main.yaml"

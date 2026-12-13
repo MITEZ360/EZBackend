@@ -69,6 +69,22 @@ type FrontendBatch struct {
 // 匿名可调：登录页也可能白屏，要求登录等于把最需要的那类错误挡在门外。
 // 代价是公开写入口，因此由 SensitiveRateLimit 单独限流，并在本函数内做
 // 数量与长度约束。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary ReceiveFrontendEvents
+// @Tags 运维
+// @Accept json
+// @Produce json
+// @Param body body map[string]interface{} false "请求参数"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Router /api/v1/frontend/events [post]
+// KE:SWAGGER-END
 func (h *Handler) ReceiveFrontendEvents(c *gin.Context) {
 	// 只接受 JSON：sendBeacon 可能被跨站页面利用（CSRF 式塞垃圾），
 	// 要求 Content-Type 能把「普通表单」这类顺手请求挡在解析之前。

@@ -89,8 +89,9 @@ check("新增来源", st == 200 and src.get("code") == code_src, f"{st} {r}")
 src_id = src.get("id")
 
 print("== 开放端元数据 ==")
+# meta 声明为 public：端侧启动即需要分类与来源，不登录也应可读。
 st, _ = call("GET", "/api/open/v1/news/meta")
-check("无密钥访问 401", st == 401, str(st))
+check("匿名可读元数据", st == 200, str(st))
 
 st, r = call("POST", "/api/v1/api-keys", {
     "name": "回归密钥" + suffix, "kind": "service",

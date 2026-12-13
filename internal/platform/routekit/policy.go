@@ -156,9 +156,13 @@ func (r *Resolver) SetOverrides(list []Override) int {
 			continue
 		}
 		pol := Policy{Kind: o.Kind, Perm: o.Perm, Reason: o.Reason}
-		// 指向同一条路由的覆盖保留代码里的理由文本，页面才能解释清楚。
-		if def, ok := r.reg.Lookup(o.Method, o.Path); ok && pol.Reason == "" {
-			pol.Reason = def.Reason
+		// 指向同一条路由的覆盖保留代码里的理由文本与分组，页面才能解释清楚，
+		// 鉴权闸门也才知道该按哪个分组判定身份类型。
+		if def, ok := r.reg.Lookup(o.Method, o.Path); ok {
+			pol.Group = def.Group
+			if pol.Reason == "" {
+				pol.Reason = def.Reason
+			}
 		}
 		idx.set(o.Method, o.Path, pol)
 		applied++

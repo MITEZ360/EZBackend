@@ -39,6 +39,25 @@ export const MODULE_PUBLIC_ROUTES: RouteRecordRaw[] = WEB_MODULES.flatMap(
 )
 
 /**
+ * 路由名 → 模块名。
+ *
+ * 运行期裁剪用：全量产物里页面都在，但 modules.enabled 可能没启用某个模块，
+ * 用户直接敲 URL 仍然能进来。守卫靠这张表把"这条路由属于谁"问出来。
+ * 只收具名路由；匿名路由属于应用壳，不受模块开关影响。
+ */
+const ROUTE_MODULE = new Map<string, string>()
+for (const m of WEB_MODULES) {
+  for (const r of [...(m.routes ?? []), ...(m.publicRoutes ?? [])]) {
+    if (typeof r.name === 'string') ROUTE_MODULE.set(r.name, m.name)
+  }
+}
+
+/** 路由名对应的模块名；应用壳路由返回 undefined。 */
+export function moduleOfRoute(name: string | null | undefined): string | undefined {
+  return name ? ROUTE_MODULE.get(name) : undefined
+}
+
+/**
  * 模块词条合并。
  *
  * 词条是全局共享的 key 空间，同名 key 后写覆盖先写；模块之间不应复用

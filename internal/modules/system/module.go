@@ -100,8 +100,11 @@ func setupConfig(c *modulekit.Context) error {
 	h := NewConfigHandler(svc)
 	// 系统默认外观与参数同源：管理员统一配置，用户可在个人设置里覆盖
 	th := NewThemeHandler(svc)
+	// 运行期模块清单：前端在挂载前取一次，按实际启用集合决定页面与软调用。
+	mh := NewModulesHandler(c.Modules, c.Product)
 	c.Public(func(g *routekit.Router) {
 		g.GET("/public/configs", routekit.Anon("登录页与全局静态配置"), h.Public)
+		g.GET("/public/modules", routekit.Anon("前端按运行期启用集合裁剪页面与软调用"), mh.List)
 	})
 	c.Authed(func(g *routekit.Router) {
 		g.GET("/configs", routekit.Perm("system:config:list"), h.List)

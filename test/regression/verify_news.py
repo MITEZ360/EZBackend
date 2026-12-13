@@ -144,8 +144,9 @@ st, r = call("GET", f"/api/open/v1/news/{detail_id}", key=read_key)
 check("详情带正文", st == 200 and len(r["data"]["content"]) > 0, r["data"].get("id"))
 
 print("== 认证与权限 ==")
+# 内容读接口声明为 public：端侧不登录也能浏览；运营可在后台收紧成必须密钥。
 st, r = call("GET", "/api/open/v1/news")
-check("缺密钥 40107", st == 401 and r.get("code") == 40107, r)
+check("匿名可读列表", st == 200 and len(r["data"]["list"]) > 0, r)
 st, r = call("GET", "/api/open/v1/news", key=read_key)
 check("只读密钥可读列表", st == 200, r)
 st, r = call("POST", "/api/open/v1/news/batch", key=read_key,

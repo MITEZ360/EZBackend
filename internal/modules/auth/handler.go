@@ -65,12 +65,21 @@ func (h *Handler) Captcha(c *gin.Context) {
 //
 // 参数用 query 而不是 body：GET 请求可被浏览器缓存策略正确忽略，
 // 也不会把用户名写进服务端访问日志的请求体里。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Verification
 // @Tags 认证
+// @Accept json
 // @Produce json
-// @Param username query string false "用户名"
 // @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
 // @Router /api/v1/auth/verification [get]
+// KE:SWAGGER-END
 func (h *Handler) Verification(c *gin.Context) {
 	v := h.svc.Verification(c.Request.Context(), c.Query("username"), ClientMeta{IP: utils.ClientIP(c, h.trustProxy)})
 	response.OK(c, v)

@@ -66,5 +66,5 @@ func main() {
 
 	fmt.Println()
 	fmt.Println("新增产品：复制 internal/distribution/base 为新包，改导入清单，")
-	fmt.Println("再加一个 cmd/<产品>/main.go 调用 bootstrap.Main。")
+	fmt.Println("再加一个 cmd/<产品>/main.go 调用 bootstrap.Main(产品.Name, 产品.Product)。")
 }

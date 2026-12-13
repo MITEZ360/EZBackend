@@ -2,11 +2,13 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +100,39 @@ func TestModulePruning(t *testing.T) {
 	// 基础模块公开路由仍在
 	if !has("/api/v1/auth/login") || !has("/api/v1/public/configs") {
 		t.Error("基础模块（auth/config）公开路由必须常驻")
+	}
+
+	// 3. 运行期模块清单必须等于实际启用集合：前端靠它裁剪页面与软调用。
+	resp, err = http.Get(srv.URL + "/api/v1/public/modules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/v1/public/modules = %d, want 200", resp.StatusCode)
+	}
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			Product string   `json:"product"`
+			Modules []string `json:"modules"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		t.Fatalf("解析模块清单失败: %v", err)
+	}
+	want := make([]string, 0, len(app.Modules))
+	for name := range app.Modules {
+		want = append(want, name)
+	}
+	got := append([]string(nil), env.Data.Modules...)
+	sort.Strings(want)
+	sort.Strings(got)
+	if strings.Join(want, " ") != strings.Join(got, " ") {
+		t.Fatalf("运行期模块清单不符：响应 %v，装配 %v", got, want)
+	}
+	if strings.Contains(strings.Join(got, " "), "user") {
+		t.Error("user 已被 modules.enabled 裁掉，运行期清单不应包含")
 	}
 }
 

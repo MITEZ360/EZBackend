@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -107,5 +108,27 @@ func TestGateAPIKeyOnlyRejectsUserToken(t *testing.T) {
 	})
 	if code != http.StatusUnauthorized {
 		t.Fatalf("仅密钥接口带用户令牌应 401，实际 %d", code)
+	}
+}
+
+// 开放分组里的「登录即可」只能按密钥判：缺密钥要报 40107，而不是 40100。
+// 这组接口面向程序调用方，没有用户会话；报「请先登录」会把调用方引到错误方向。
+func TestGateOpenSelfRequiresAPIKey(t *testing.T) {
+	res := routekit.NewResolver(routekit.NewRegistry())
+	gin.SetMode(gin.TestMode)
+	e := gin.New()
+	open := e.Group("/api/open/v1", AuthGate(GateDeps{Resolver: res}))
+	routekit.NewRouter(open, res.Registry(), routekit.GroupOpen, "apikey").
+		GET("/whoami", routekit.SelfLocked(), okHandler)
+	res.Rebuild()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/open/v1/whoami", nil)
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("缺密钥应 401，实际 %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "40107") {
+		t.Fatalf("缺密钥应返回 40107，实际 %s", w.Body.String())
 	}
 }

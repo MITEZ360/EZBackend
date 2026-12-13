@@ -49,7 +49,14 @@ func AuthGate(d GateDeps) gin.HandlerFunc {
 			c.Next()
 
 		case routekit.KindSelf:
-			if attachAny(c, d) == nil {
+			// 开放分组没有用户会话这一层：面向程序调用方，只认 API 密钥。
+			// 这里若走 attachAny，会把"缺密钥"报成"请先登录"，也允许用户令牌
+			// 冒充机器调用方。
+			if pol.Group == routekit.GroupOpen {
+				if attachKey(c, d) == nil {
+					return
+				}
+			} else if attachAny(c, d) == nil {
 				return
 			}
 			c.Next()

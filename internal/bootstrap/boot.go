@@ -45,7 +45,10 @@ var errGatewayOnly = errors.New("网关形态已装配完成")
 //
 // 字段按装配顺序排列，读下来就是启动顺序。
 type boot struct {
-	cfgPath    string
+	cfgPath string
+	// product 是发行版代码（如 tenon-base），与前端产物清单里的 product 对应。
+	// 为空表示调用方没有指定（测试、临时 go run），启动自检跳过产品名比对。
+	product    string
 	cfg        *config.Config
 	lg         *zap.Logger
 	instanceID string
@@ -83,8 +86,11 @@ type boot struct {
 //  3. 迁移先于种子：表结构不对时写入必然失败；
 //  4. 模块 Setup 按依赖图顺序：被依赖的先 Provide 服务；
 //  5. 引擎最后建：路由在模块挂载时才注册，鉴权审计要在装配收口处做。
-func New(cfgPath string) (*App, error) {
+func New(cfgPath string, product ...string) (*App, error) {
 	b := &boot{cfgPath: cfgPath}
+	if len(product) > 0 {
+		b.product = product[0]
+	}
 
 	steps := []struct {
 		name string
@@ -95,6 +101,7 @@ func New(cfgPath string) (*App, error) {
 		{"初始化日志", b.initLogging},
 		{"打开数据库", b.openDatabase},
 		{"解析模块", b.resolveModules},
+		{"校验前端产物", b.verifyFrontend},
 		{"执行迁移", b.migrate},
 		{"初始化基础设施", b.initInfra},
 		{"装配模块", b.assembleModules},
@@ -353,6 +360,8 @@ func (b *boot) assembleModules() error {
 		Storage: b.store, Mailer: b.mailer, JWT: b.jwt, Captcha: b.captcha, Authz: b.authz,
 		Migration: b.migrationRunner, MigrationMode: b.migrationMode,
 		Instance: resolveInstanceID(b.cfg),
+		Modules:  b.registry.Ordered,
+		Product:  b.product,
 		Restart:  func() { b.app.RequestRestart() },
 		Routes: func() []modulekit.Route {
 			if b.engine == nil {

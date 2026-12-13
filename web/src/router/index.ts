@@ -3,7 +3,8 @@ import { useAuthStore } from '@/stores/auth'
 import { translate } from '@/i18n'
 import { reportPageview, setCurrentPage } from '@/utils/telemetry'
 import type { MenuNode } from '@/api/types'
-import { MODULE_PUBLIC_ROUTES, MODULE_ROUTES } from '@/modules/registry'
+import { MODULE_PUBLIC_ROUTES, MODULE_ROUTES, moduleOfRoute } from '@/modules/registry'
+import { hasModule } from '@/utils/modules'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -92,11 +93,19 @@ router.beforeEach(async (to) => {
     }
   }
 
-  return decideRoute(
+  const decided = decideRoute(
     { path: to.path, name: to.name as string | null | undefined, fullPath: to.fullPath, meta: to.meta },
     { mustChangePassword: auth.mustChangePassword, menus: auth.menus },
     hasToken,
   )
+  if (decided !== true) return decided
+
+  // 运行期裁剪：页面在全量产物里存在，但这台服务器没启用它的模块。
+  // 直接落 404，而不是让用户进去看一堆 404 的接口。
+  const moduleName = moduleOfRoute(to.name as string | null | undefined)
+  if (moduleName && !hasModule(moduleName)) return { name: 'not-found' }
+
+  return true
 })
 
 /** 守卫判定所需的用户态，抽出来是为了让 decideRoute 可以脱离 Pinia 单测。 */
