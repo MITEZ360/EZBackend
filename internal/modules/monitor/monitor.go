@@ -14,6 +14,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/database"
 	"github.com/MITEZ360/tenon/pkg/response"
+	"github.com/MITEZ360/tenon/pkg/telemetry"
 )
 
 // Service 监控业务。
@@ -77,6 +78,10 @@ func (s *Service) System(ctx context.Context) map[string]any {
 	}
 }
 
+// Overview 返回本进程自启动以来的累计调用概览。
+// 多实例聚合请直接抓 /metrics，这里只看当前实例，避免引入 Prometheus 查询依赖。
+func (s *Service) Overview() telemetry.Overview { return telemetry.Snapshot() }
+
 // Handler 监控接口。
 type Handler struct{ svc *Service }
 
@@ -102,6 +107,20 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 // KE:SWAGGER-END
 func (h *Handler) System(c *gin.Context) {
 	response.OK(c, h.svc.System(c.Request.Context()))
+}
+
+// Overview 本实例累计调用概览。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary Overview
+// @Tags 运维
+// @Accept json
+// @Produce json
+// @Success 200 {object} map[string]interface{}
+// @Security BearerAuth
+// @Router /api/v1/monitor/overview [get]
+// KE:SWAGGER-END
+func (h *Handler) Overview(c *gin.Context) {
+	response.OK(c, h.svc.Overview())
 }
 
 // Routes 路由清单。

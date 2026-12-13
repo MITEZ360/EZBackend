@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/MITEZ360/tenon/pkg/telemetry"
 )
 
 func TestGetJSON(t *testing.T) {
@@ -114,5 +116,37 @@ func TestTracePropagation(t *testing.T) {
 	}
 	if got != "trace-123" {
 		t.Fatalf("链路标识未透传: %q", got)
+	}
+}
+
+func TestOutboundMetrics(t *testing.T) {
+	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ok.Close()
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer bad.Close()
+
+	before := telemetry.Snapshot().Outbound
+	c1 := New(Options{Service: "metrics-ok", Direct: ok.URL, Timeout: time.Second})
+	if err := c1.Get(context.Background(), "/ok", nil); err != nil {
+		t.Fatalf("成功请求失败: %v", err)
+	}
+	c2 := New(Options{Service: "metrics-bad", Direct: bad.URL, Timeout: time.Second})
+	if err := c2.Get(context.Background(), "/bad", nil); err == nil {
+		t.Fatal("500 应返回错误")
+	}
+
+	after := telemetry.Snapshot().Outbound
+	if got := after.Total - before.Total; got != 2 {
+		t.Fatalf("出站总数应 +2，实际 +%d", got)
+	}
+	if got := after.Success - before.Success; got != 1 {
+		t.Fatalf("出站成功数应 +1，实际 +%d", got)
+	}
+	if got := after.Failure - before.Failure; got != 1 {
+		t.Fatalf("出站失败数应 +1，实际 +%d", got)
 	}
 }

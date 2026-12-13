@@ -4,13 +4,14 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { monitorApi } from '@/api/ops'
-import type { RouteInfo, SystemInfo } from '@/api/types'
+import type { MonitorOverview, RouteInfo, SystemInfo } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { fmtDuration, fmtTime } from '@/utils/format'
 
 const { t } = useI18n()
 const auth = useAuthStore()
 const info = ref<SystemInfo | null>(null)
+const overview = ref<MonitorOverview | null>(null)
 const routes = ref<RouteInfo[]>([])
 const loading = ref(false)
 const autoRefresh = ref(true)
@@ -24,6 +25,8 @@ async function load() {
     const [sys, rt] = await Promise.all([monitorApi.system(), monitorApi.routes()])
     info.value = sys
     routes.value = rt ?? []
+    // 概览是新增的旁路信息：它自己失败时不能把整个监控页拖成空白。
+    overview.value = await monitorApi.overview().catch(() => null)
     lastUpdated.value = new Date()
   } finally {
     loading.value = false
@@ -150,6 +153,27 @@ onUnmounted(() => {
         <span class="sc-foot">{{ methodSummary }}</span>
       </div>
     </div>
+
+    <template v-if="overview">
+      <div class="stat-row">
+        <div class="stat-card">
+          <span class="sc-label">{{ $t('API 调用') }}</span>
+          <div class="sc-value">{{ $t('成功率 {rate}', { rate: `${overview.http.successRate.toFixed(1)}%` }) }}</div>
+          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.http.p95Ms.toFixed(0) }) }} · {{ overview.http.total }}</span>
+        </div>
+        <div class="stat-card">
+          <span class="sc-label">{{ $t('数据库调用') }}</span>
+          <div class="sc-value">{{ $t('成功率 {rate}', { rate: `${overview.db.successRate.toFixed(1)}%` }) }}</div>
+          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.db.p95Ms.toFixed(0) }) }} · {{ overview.db.total }}</span>
+        </div>
+        <div class="stat-card">
+          <span class="sc-label">{{ $t('外部调用') }}</span>
+          <div class="sc-value">{{ $t('成功率 {rate}', { rate: `${overview.outbound.successRate.toFixed(1)}%` }) }}</div>
+          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.outbound.p95Ms.toFixed(0) }) }} · {{ overview.outbound.total }}</span>
+        </div>
+      </div>
+      <p class="page-desc">{{ $t('本实例累计 · 重启后重新计数；多实例聚合请查看 Prometheus') }}</p>
+    </template>
 
     <div v-if="info" class="info-grid">
       <div class="card panel">

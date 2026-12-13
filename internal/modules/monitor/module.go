@@ -37,6 +37,7 @@ func setup(c *modulekit.Context) error {
 	h := NewHandler(NewService(c.DB, c.Cache, c.Config, routes, c.Restart))
 	c.Authed(func(g *routekit.Router) {
 		g.GET("/monitor/system", routekit.Perm("ops:monitor:view"), h.System)
+		g.GET("/monitor/overview", routekit.Perm("ops:monitor:view"), h.Overview)
 		g.GET("/monitor/routes", routekit.Perm("ops:monitor:view"), h.Routes)
 		g.POST("/monitor/restart", routekit.Perm("ops:monitor:restart"), h.Restart)
 	})

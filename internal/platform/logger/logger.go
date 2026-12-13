@@ -4,9 +4,11 @@ package logger
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -16,6 +18,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/pkg/telemetry"
 )
 
 // Options 日志构建参数。
@@ -187,33 +190,48 @@ func (g *gormLogger) Error(_ context.Context, msg string, args ...any) {
 	}
 }
 
-func (g *gormLogger) Trace(_ context.Context, begin time.Time, fc func() (string, int64), err error) {
+func (g *gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	elapsed := time.Since(begin)
+	sql, rows := fc()
+
+	// 指标与日志级别无关：silent 模式下也要知道库调用快不快、有没有失败。
+	result := "success"
+	if err != nil {
+		result = "error"
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			result = "not_found"
+		}
+	}
+	telemetry.ObserveDB(sqlOperation(sql), result, elapsed)
+
 	if g.level <= gormlogger.Silent {
 		return
 	}
-	elapsed := time.Since(begin)
-	sql, rows := fc()
-	switch {
-	case err != nil && err != gorm.ErrRecordNotFound && g.level >= gormlogger.Error:
-		g.zap.Error("SQL 执行失败",
-			zap.Error(err),
-			zap.Duration("elapsed", elapsed),
-			zap.Int64("rows", rows),
-			zap.String("sql", sql),
-		)
-	case elapsed > g.slow && g.level >= gormlogger.Warn:
-		g.zap.Warn("慢 SQL",
-			zap.Duration("elapsed", elapsed),
-			zap.Int64("rows", rows),
-			zap.String("sql", sql),
-		)
-	case g.level >= gormlogger.Info:
-		g.zap.Debug("SQL",
-			zap.Duration("elapsed", elapsed),
-			zap.Int64("rows", rows),
-			zap.String("sql", sql),
-		)
+	fields := []zap.Field{
+		zap.String("trace_id", telemetry.TraceID(ctx)),
+		zap.Duration("elapsed", elapsed),
+		zap.Int64("rows", rows),
+		zap.String("sql", sql),
 	}
+	switch {
+	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound) && g.level >= gormlogger.Error:
+		g.zap.Error("SQL 执行失败", append(fields, zap.Error(err))...)
+	case elapsed > g.slow && g.level >= gormlogger.Warn:
+		g.zap.Warn("慢 SQL", fields...)
+	case g.level >= gormlogger.Info:
+		g.zap.Debug("SQL", fields...)
+	}
+}
+
+// sqlOperation 只取语句动词做标签。完整 SQL 放进标签会打爆 Prometheus 基数。
+func sqlOperation(sql string) string {
+	s := strings.TrimSpace(strings.ToLower(sql))
+	for _, op := range []string{"select", "insert", "update", "delete"} {
+		if strings.HasPrefix(s, op) {
+			return op
+		}
+	}
+	return "other"
 }
 
 // StackField 返回当前调用栈字符串，供 panic 日志使用。

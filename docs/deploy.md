@@ -225,12 +225,27 @@ scrape_configs:
 
 | 指标 | 类型 | 说明 |
 | --- | --- | --- |
-| `http_requests_total` | counter | 按 method/path/status 维度 |
-| `http_request_duration_seconds` | histogram | 分位数延迟 |
-| `http_inflight_requests` | gauge | 在途请求数 |
-| `business_operations_total` | counter | 关键业务动作计数 |
+| `tenon_http_requests_total` | counter | 按 `method` / `route` / `status` 维度，算 API 成功率与失败率 |
+| `tenon_http_request_duration_seconds` | histogram | API 分位数延迟 |
+| `tenon_http_inflight_requests` | gauge | 在途请求数 |
+| `tenon_business_operations_total` | counter | 关键业务动作计数 |
+| `tenon_db_queries_total` | counter | 按 `operation` / `result` 维度，`not_found` 算正常 |
+| `tenon_db_query_duration_seconds` | histogram | 数据库分位数延迟 |
+| `tenon_outbound_requests_total` | counter | 按 `target` / `result` 维度，外部调用成功率与失败率 |
+| `tenon_outbound_request_duration_seconds` | histogram | 出站调用分位数延迟 |
 
-常用告警：
+标签不含 SQL 文本与完整 URL，避免基数爆炸。管理端「服务监控」页的概览接口
+`GET /api/v1/monitor/overview` 只读当前实例的自启动累计值；多实例聚合请用
+`/metrics` 抓到 Prometheus 后计算，例如 5 分钟失败率：
+
+```promql
+sum(rate(tenon_http_requests_total{status=~"5.."}[5m]))
+/
+sum(rate(tenon_http_requests_total[5m]))
+```
+
+数据库、出站调用同理，把指标名与结果标签换成 `result!="success"` /
+`result="error"` 即可。常用告警：
 
 ```promql
 # P99 延迟 > 500ms

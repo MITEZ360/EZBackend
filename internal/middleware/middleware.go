@@ -18,6 +18,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/lifecycle"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/response"
+	"github.com/MITEZ360/tenon/pkg/telemetry"
 	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
@@ -38,6 +39,9 @@ func Trace() gin.HandlerFunc {
 		}
 		c.Set("trace_id", traceID)
 		c.Header("X-Trace-Id", traceID)
+		// 只写 gin.Context 会让数据库日志与下游调用拿不到 trace_id；
+		// 同时放进 request context，GORM 日志适配器才能串起同一条链路。
+		c.Request = c.Request.WithContext(telemetry.WithTraceID(c.Request.Context(), traceID))
 		c.Next()
 	}
 }

@@ -491,6 +491,7 @@ X-API-Key: ak_s_8fQ2mN...
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
 | GET | `/monitor/system` | 运行时/内存/GC/连接池/缓存/路由数 | `ops:monitor:view` |
+| GET | `/monitor/overview` | 本实例累计的 API/数据库/出站调用成功率、失败数与 P95 | `ops:monitor:view` |
 | GET | `/monitor/routes` | 全部注册路由 | `ops:monitor:view` |
 | GET | `/routes` | 接口清单：运行时鉴权方式（含来源 `default`/`override`、是否写死）+ 作用/备注/请求示例，支持分页、关键字、方法与分级筛选 | `ops:route:list` |
 | GET | `/routes/policies` | 鉴权配置全量视图：当前值、代码默认值、可改性、失效的覆盖行 | `ops:route:list` |

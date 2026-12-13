@@ -178,6 +178,19 @@
     "type Body struct",
     "type PageData struct"
   ],
+  "pkg/telemetry/telemetry.go": [
+    "func DecInflight() { httpInflight.Dec() }",
+    "func IncInflight() { httpInflight.Inc() }",
+    "func ObserveBusiness(module, result string)",
+    "func ObserveDB(operation, result string, d time.Duration)",
+    "func ObserveHTTP(method, route, status string, d time.Duration)",
+    "func ObserveOutbound(target, result string, d time.Duration)",
+    "func Snapshot() Overview",
+    "func TraceID(ctx context.Context) string",
+    "func WithTraceID(ctx context.Context, id string) context.Context",
+    "type Overview struct",
+    "type Summary struct"
+  ],
   "pkg/utils/ua.go": [
     "func ParseUA(ua string) (browser, os string)"
   ],

@@ -12,6 +12,7 @@ import type {
   JobRow,
   ListQuery,
   LoginLogRow,
+  MonitorOverview,
   OnlineSessionRow,
   OperationLogRow,
   PageResult,
@@ -97,6 +98,7 @@ export const cacheApi = {
 /* ------------------------------------------------------------------ 监控 */
 export const monitorApi = {
   system: () => api.get<SystemInfo>('/monitor/system'),
+  overview: () => api.get<MonitorOverview>('/monitor/overview'),
   routes: () => api.get<RouteInfo[]>('/monitor/routes'),
   restart: () => api.post<void>('/monitor/restart'),
 }

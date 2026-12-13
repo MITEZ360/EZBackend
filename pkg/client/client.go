@@ -17,6 +17,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/MITEZ360/tenon/pkg/discovery"
+	"github.com/MITEZ360/tenon/pkg/telemetry"
 )
 
 // Options 客户端参数。
@@ -188,8 +189,13 @@ func retryable(err error) bool {
 
 // once 执行一次实际调用。
 func (c *Client) once(ctx context.Context, method, path string, payload []byte, out any) error {
+	start := time.Now()
+	result := "success"
+	defer func() { telemetry.ObserveOutbound(c.opts.Service, result, time.Since(start)) }()
+
 	base, instanceID, err := c.pick(ctx)
 	if err != nil {
+		result = "network_error"
 		return err
 	}
 	url := strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
@@ -199,6 +205,7 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
+		result = "network_error"
 		return fmt.Errorf("构造请求失败: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
@@ -219,24 +226,30 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		result = "network_error"
 		c.balancer.Fail(instanceID)
 		return fmt.Errorf("请求 %s %s 失败: %w", method, url, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
+		result = "network_error"
 		c.balancer.Fail(instanceID)
 		return fmt.Errorf("读取响应失败: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if resp.StatusCode >= 500 {
+			result = "http_5xx"
 			c.balancer.Fail(instanceID)
+		} else {
+			result = "http_4xx"
 		}
 		return &Error{Service: c.opts.Service, Status: resp.StatusCode, Body: string(data)}
 	}
 	c.balancer.Success(instanceID)
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
+			result = "decode_error"
 			return fmt.Errorf("解析响应失败: %w", err)
 		}
 	}
@@ -269,16 +282,12 @@ func withScheme(addr string) string {
 	return "http://" + addr
 }
 
-type traceKey struct{}
-
 // WithTraceID 将链路标识写入上下文，调用下游时自动透传。
+// 实际实现放在 telemetry，保证中间件与数据库日志读的是同一个 key。
 func WithTraceID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, traceKey{}, id)
+	return telemetry.WithTraceID(ctx, id)
 }
 
 func traceID(ctx context.Context) string {
-	if v, ok := ctx.Value(traceKey{}).(string); ok {
-		return v
-	}
-	return ""
+	return telemetry.TraceID(ctx)
 }

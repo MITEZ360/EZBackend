@@ -341,6 +341,21 @@ export interface SystemInfo {
   http: { routes: number; port: number }
 }
 
+export interface MonitorSummary {
+  total: number
+  success: number
+  failure: number
+  successRate: number
+  p95Ms: number
+}
+
+export interface MonitorOverview {
+  http: MonitorSummary
+  db: MonitorSummary
+  outbound: MonitorSummary
+  inflight: number
+}
+
 export interface RouteInfo {
   method: string
   path: string
