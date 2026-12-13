@@ -214,5 +214,5 @@
 | P1-2 | 模块可拔插契约与启动自检 | P1 | ✅ 已实现 | `Module` 契约 + 注册表 + `modules.enabled` 白名单，依赖自动补齐、未知模块 fail-fast；全量 159 路由零回归 |
 | P1-3 | 测试分层与启动自检 | P1 | ✅ 已实现 | `test-unit`/`test-integration`/`verify`/`verify-full` 四档；`bootstrap.New` 关键依赖 fail-fast + 自检报告 |
 | P1-4 | 跨方言契约验证 | P1 | ✅ 已实现 | `test/dialect_test.go` 同套断言跑 MySQL/PG，`make test-dialect` 起停容器；已在真实 MySQL 8.0 + PG 16 实测通过 |
-| P2-1 | 决策日志与踩坑录 | P2 | ✅ 已实现 | `docs/decisions.md` 14 条 ADR + `development.md` 踩坑录 11 条 |
+| P2-1 | 决策日志与踩坑录 | P2 | ✅ 已实现 | `docs/decisions.md` 51 条 ADR + `development.md` 踩坑录 25 条 + 六类错误归纳 |
 | P2-2 | 内容中台能力参考 | P2 | ☐ 未实现 | 仅当业务需要，不排期（Tenon 定位是通用后台框架，非 CMS） |

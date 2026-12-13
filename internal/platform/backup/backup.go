@@ -40,18 +40,18 @@ type FileEntry struct {
 
 // Meta 备份产物元信息，与备份文件同名、后缀 .meta.json。
 type Meta struct {
-	Name        string            `json:"name"`
-	Driver      string            `json:"driver"`
-	CreatedAt   string            `json:"createdAt"`
-	Size        int64             `json:"size"`
-	Compressed  bool              `json:"compressed"`
-	SHA256      string            `json:"sha256"`
-	Tables      []string          `json:"tables,omitempty"`
-	UserCount   int64             `json:"userCount,omitempty"`
-	Files       int               `json:"files"`                 // 归档内文件资产数量
-	FileBytes   int64             `json:"fileBytes"`             // 文件资产总字节
-	StorageRoot string            `json:"storageRoot,omitempty"` // 备份时的本地存储根目录
-	StorageMode string            `json:"storageMode"`           // local / s3 / 其它
+	Name        string      `json:"name"`
+	Driver      string      `json:"driver"`
+	CreatedAt   string      `json:"createdAt"`
+	Size        int64       `json:"size"`
+	Compressed  bool        `json:"compressed"`
+	SHA256      string      `json:"sha256"`
+	Tables      []string    `json:"tables,omitempty"`
+	UserCount   int64       `json:"userCount,omitempty"`
+	Files       int         `json:"files"`                 // 归档内文件资产数量
+	FileBytes   int64       `json:"fileBytes"`             // 文件资产总字节
+	StorageRoot string      `json:"storageRoot,omitempty"` // 备份时的本地存储根目录
+	StorageMode string      `json:"storageMode"`           // local / s3 / 其它
 	FileList    []FileEntry `json:"fileList,omitempty"`    // 文件清单（含 SHA-256）
 }
 
@@ -382,7 +382,7 @@ func packBackup(dbFile, final string, compress bool, dbName string, entries []Fi
 	}
 	// 归档内清单，便于脱离 .meta.json 也能自检
 	manifest := struct {
-		Database string            `json:"database"`
+		Database string      `json:"database"`
 		Files    []FileEntry `json:"files"`
 	}{Database: dbName, Files: entries}
 	if mb, e := json.Marshal(manifest); e == nil {
@@ -1080,7 +1080,7 @@ func (s *Service) PruneDryRun() (*PruneResult, error) {
 func backupTime(name string) (time.Time, error) {
 	parts := strings.Split(name, "-")
 	for _, p := range parts {
-		if len(p) == 15 && strings.Contains(p, "T") == false {
+		if len(p) == 15 && !strings.Contains(p, "T") {
 			if t, e := time.ParseInLocation("20060102-150405", p, time.Local); e == nil {
 				return t, nil
 			}

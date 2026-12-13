@@ -27,13 +27,37 @@ export const useMessageStore = defineStore('message', () => {
     }
   }
 
+  // 页面隐藏时暂停轮询：后台标签页的定时器会被浏览器节流，请求仍在发，
+  // 十几个标签页开着就是持续的无意义流量。不放在 usePolling 里是因为这是
+  // store（没有组件生命周期），启停由布局手动控制。
+  function onVisibility() {
+    if (document.hidden) {
+      if (timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
+      }
+      return
+    }
+    void refresh()
+    if (timer === undefined && interval > 0) {
+      timer = window.setInterval(() => void refresh(), interval)
+    }
+  }
+
+  let interval = 0
+
   function start(intervalMs = 60000) {
     stop()
+    interval = intervalMs
     void refresh()
-    timer = window.setInterval(() => void refresh(), intervalMs)
+    if (!document.hidden) {
+      timer = window.setInterval(() => void refresh(), intervalMs)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
   }
 
   function stop() {
+    document.removeEventListener('visibilitychange', onVisibility)
     if (timer !== undefined) {
       window.clearInterval(timer)
       timer = undefined

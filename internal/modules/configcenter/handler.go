@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/MITEZ360/tenon/internal/middleware"
+	"github.com/MITEZ360/tenon/internal/platform/httpx"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/response"
 )
@@ -36,7 +37,7 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 func (h *Handler) List(c *gin.Context) {
 	groups, deploy, err := h.svc.List(c.Request.Context())
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, configErr(err, "读取配置失败"))
 		return
 	}
@@ -65,8 +66,7 @@ func (h *Handler) Save(c *gin.Context) {
 	var body struct {
 		Items []Update `json:"items"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		response.Fail(c, errs.BindError(err))
+	if !httpx.BindJSON(c, &body) {
 		return
 	}
 	operator := c.GetString("username")
@@ -75,7 +75,7 @@ func (h *Handler) Save(c *gin.Context) {
 	}
 	res, err := h.svc.Save(c.Request.Context(), body.Items, operator)
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, configErr(err, "保存配置失败"))
 		return
 	}
@@ -104,7 +104,7 @@ func (h *Handler) Save(c *gin.Context) {
 func (h *Handler) Reload(c *gin.Context) {
 	res, err := h.svc.Reload(c.Request.Context())
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, configErr(err, "重新加载配置失败"))
 		return
 	}

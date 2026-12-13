@@ -140,13 +140,64 @@ func TestOutboundMetrics(t *testing.T) {
 	}
 
 	after := telemetry.Snapshot().Outbound
-	if got := after.Total - before.Total; got != 2 {
+	if got := after.Count - before.Count; got != 2 {
 		t.Fatalf("出站总数应 +2，实际 +%d", got)
 	}
-	if got := after.Success - before.Success; got != 1 {
+	if got := after.Successes - before.Successes; got != 1 {
 		t.Fatalf("出站成功数应 +1，实际 +%d", got)
 	}
-	if got := after.Failure - before.Failure; got != 1 {
+	if got := after.Failures - before.Failures; got != 1 {
 		t.Fatalf("出站失败数应 +1，实际 +%d", got)
+	}
+}
+
+// TestOutboundTraceparent 下游调用必须带 W3C traceparent：这是跨系统
+// 唯一被 APM / Collector 识别的关联字段，只发自定义头等于链路在边界断掉。
+func TestOutboundTraceparent(t *testing.T) {
+	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("traceparent")
+		_, _ = w.Write([]byte(`{"code":0}`))
+	}))
+	defer srv.Close()
+
+	c := New(Options{Service: "demo", Direct: srv.URL, Timeout: time.Second})
+	const spanID = "b7ad6b7169203331"
+	ctx := telemetry.WithSpan(context.Background(), traceID, spanID, "00")
+	var out map[string]any
+	if err := c.Get(ctx, "/ping", &out); err != nil {
+		t.Fatalf("请求失败: %v", err)
+	}
+
+	parts := strings.Split(got, "-")
+	if len(parts) != 4 || parts[0] != "00" || parts[1] != traceID || parts[3] != "00" {
+		t.Fatalf("traceparent 格式不对: %q", got)
+	}
+	// W3C 的 parent-id 是「发起这次调用的 span」，必须复用当前请求的 span，
+	// 不能每次新生成——否则下游看到的父子关系是假的。
+	if parts[2] != spanID {
+		t.Fatalf("parent-id 应为当前 span %s，实际 %q", spanID, parts[2])
+	}
+}
+
+// TestOutboundSkipsNonStandardTrace 非 32 位十六进制的内部链路号不发 traceparent：
+// 下游会判为无效并重启追踪，比不发更糟。
+func TestOutboundSkipsNonStandardTrace(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("traceparent")
+		_, _ = w.Write([]byte(`{"code":0}`))
+	}))
+	defer srv.Close()
+
+	c := New(Options{Service: "demo", Direct: srv.URL, Timeout: time.Second})
+	ctx := telemetry.WithTraceID(context.Background(), "gw-20261213-abc")
+	var out map[string]any
+	if err := c.Get(ctx, "/ping", &out); err != nil {
+		t.Fatalf("请求失败: %v", err)
+	}
+	if got != "" {
+		t.Fatalf("非标准链路号不应发 traceparent，实际 %q", got)
 	}
 }

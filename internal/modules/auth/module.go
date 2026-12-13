@@ -33,9 +33,14 @@ func setup(c *modulekit.Context) error {
 	// 自助注册/短信登录（cnauth）要在凭据校验后签发同一套会话与登录日志，
 	// 供给服务实例而不是复制一份令牌逻辑。
 	c.Provide(modulekit.TokenAuth, svc)
+	// 用户模块重置口令/重置两步验证时要作废目标用户全部会话。会话缓存由本
+	// 模块持有，只能由本模块清理，因此提供一个只暴露「作废」的最小契约。
+	c.Provide(modulekit.TokenSessionAdmin, svc)
 
 	c.Public(func(g *routekit.Router) {
 		g.GET("/auth/captcha", routekit.Anon("登录前需要图形验证码"), h.Captcha)
+		// 失败后由前端主动调用：返回是否需要验证码，以及一次性的 PoW 挑战
+		g.GET("/auth/verification", routekit.Anon("登录失败后查询需要的人机校验"), h.Verification)
 		g.POST("/auth/login", routekit.Anon("登录入口"), h.Login)
 		g.POST("/auth/refresh", routekit.Anon("访问令牌过期后用刷新令牌换取新令牌"), h.Refresh)
 		g.GET("/public/config", routekit.Anon("登录页需要站点名称、Logo 等品牌配置"), h.PublicConfig)

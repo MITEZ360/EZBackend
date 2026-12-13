@@ -493,5 +493,26 @@ func (r *Runner) definitions() []definition {
 				return m.DropColumn(&model.User{}, "Theme")
 			},
 		},
+		{
+			Version: 21,
+			Name:    "user_password_reset",
+			// 「必须先改密」标记。存量用户默认 false：他们能登录说明口令是自己
+			// 一直用的，没有理由强制改。新置位只发生在管理员重置、管理员建号、
+			// prod 一次性初始口令三条路径上。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.User{}) || m.HasColumn(&model.User{}, "PasswordReset") {
+					return nil
+				}
+				return m.AddColumn(&model.User{}, "PasswordReset")
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.User{}) || !m.HasColumn(&model.User{}, "PasswordReset") {
+					return nil
+				}
+				return m.DropColumn(&model.User{}, "PasswordReset")
+			},
+		},
 	}
 }

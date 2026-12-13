@@ -201,6 +201,9 @@ func TestContentDailyQuota(t *testing.T) {
 	e := newEnv(t)
 	e.mustLogin("admin", "Admin@123456")
 	seedContentMeta(t, e, "wire")
+	// 配额只在密钥通道上生效：读接口默认公开，公开档位不解析密钥，自然
+	// 也不记账。先切档位再谈配额，否则测的是一个不存在的通道。
+	requireKeyOnOpenRead(t, e)
 	plain := issueKeyWith(t, e, map[string]any{
 		"scopes": []string{"news:read"}, "dailyQuota": 2,
 	})

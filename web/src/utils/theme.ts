@@ -11,6 +11,8 @@
  * 环境色始终保留给页头徽标与顶部色带 —— 换主题不该丢掉「这是哪个环境」的提示。
  */
 
+import { getItem, removeItem, setJSON } from '@/utils/storage'
+
 export type SurfaceStyle = 'light' | 'dark' | 'brand' | 'custom'
 export type RadiusStyle = 'compact' | 'default' | 'large'
 
@@ -155,16 +157,16 @@ export function themeEquals(a: ThemePrefs, b: ThemePrefs): boolean {
 
 /** 读本机缓存的个人偏好；没有则返回 null，表示没自定义过、跟随系统默认 */
 export function readTheme(): ThemePrefs | null {
-  return parseThemeJSON(localStorage.getItem(THEME_KEY))
+  return parseThemeJSON(getItem(THEME_KEY))
 }
 
 export function writeTheme(prefs: ThemePrefs): void {
-  localStorage.setItem(THEME_KEY, JSON.stringify(prefs))
+  setJSON(THEME_KEY, prefs)
 }
 
 /** 清除个人偏好（恢复系统默认） */
 export function clearTheme(): void {
-  localStorage.removeItem(THEME_KEY)
+  removeItem(THEME_KEY)
 }
 
 /**
@@ -176,12 +178,12 @@ export function clearTheme(): void {
 export const SYSTEM_KEY = 'tenon.theme.system'
 
 export function readSystemTheme(): ThemePrefs | null {
-  return parseThemeJSON(localStorage.getItem(SYSTEM_KEY))
+  return parseThemeJSON(getItem(SYSTEM_KEY))
 }
 
 export function writeSystemTheme(prefs: ThemePrefs | null): void {
-  if (prefs) localStorage.setItem(SYSTEM_KEY, JSON.stringify(prefs))
-  else localStorage.removeItem(SYSTEM_KEY)
+  if (prefs) setJSON(SYSTEM_KEY, prefs)
+  else removeItem(SYSTEM_KEY)
 }
 
 /* -------------------------------------------------------------------- 应用 */

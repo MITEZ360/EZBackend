@@ -48,6 +48,9 @@ func setup(c *modulekit.Context) error {
 		g.DELETE("/logs/login", routekit.Perm("ops:loginlog:list"), h.ClearLoginLogs)
 		g.GET("/logs/operation", routekit.Perm("ops:oplog:list"), h.OperationLogs)
 		g.GET("/logs/operation/:id", routekit.Perm("ops:oplog:list"), h.OperationLogDetail)
+		// 链路视图独立成段而不是挂在 /logs/operation/ 下：gin 不允许 /:id 与
+		// /trace/:traceId 共存于同一路径段，硬拼会在启动时 panic。
+		g.GET("/logs/trace/:traceId", routekit.Perm("ops:oplog:list"), h.OperationTrace)
 		g.DELETE("/logs/operation", routekit.Perm("ops:oplog:list"), h.ClearOperationLogs)
 		g.GET("/online/sessions", routekit.Perm("ops:online:list"), h.Online)
 		g.DELETE("/online/sessions/:id", routekit.Perm("ops:online:list"), h.Kick)

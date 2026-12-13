@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLocale } from '@/i18n'
 import {
+  copyText,
   fmtBytes,
   fmtDate,
   fmtDuration,
+  fmtNumber,
   fmtTime,
   fromNow,
   saveBlob,
@@ -141,5 +143,37 @@ describe('saveBlob：下载后要释放对象 URL', () => {
     expect(revoke).toHaveBeenCalledWith('blob:fake')
     // 不能留在 DOM 里：每次导出都挂一个隐藏 <a> 会越积越多
     expect(document.querySelectorAll('a[download]').length).toBe(0)
+  })
+})
+
+// 数字千分位与剪贴板是这轮从各页面收敛出来的公用实现：
+// 前者固定 locale，后者在非安全上下文（内网 HTTP）下必须有回退，
+// 否则用户点"复制"没有任何反应。
+
+describe('数字与剪贴板', () => {
+  it('fmtNumber 固定 zh-CN 分组，不受浏览器 locale 影响', () => {
+    expect(fmtNumber(1234567)).toBe('1,234,567')
+    expect(fmtNumber(0)).toBe('0')
+    // 空值显示占位符而不是 NaN
+    expect(fmtNumber(undefined)).toBe('-')
+    expect(fmtNumber(null)).toBe('-')
+  })
+
+  it('copyText 在 Clipboard API 可用时直接写入', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+
+    await expect(copyText('abc')).resolves.toBe(true)
+    expect(writeText).toHaveBeenCalledWith('abc')
+  })
+
+  it('copyText 在 Clipboard API 缺失时回退 execCommand', async () => {
+    // 内网 HTTP 部署下 navigator.clipboard 是 undefined
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    const exec = vi.fn().mockReturnValue(true)
+    document.execCommand = exec
+
+    await expect(copyText('abc')).resolves.toBe(true)
+    expect(exec).toHaveBeenCalledWith('copy')
   })
 })

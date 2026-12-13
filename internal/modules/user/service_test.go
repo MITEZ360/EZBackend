@@ -45,7 +45,33 @@ func newUserService(t *testing.T) (*Service, *gorm.DB) {
 	cfg.Security.PasswordMinLen = 8
 	// 与后端出厂默认一致：至少字母+数字，够用来覆盖强度分支。
 	cfg.Security.PasswordStrength = 2
-	return NewService(db, cfg, zap.NewNop(), authz.NewLoader(db, c, zap.NewNop()), nil), db
+	svc := NewService(db, cfg, zap.NewNop(), authz.NewLoader(db, c, zap.NewNop()), nil)
+	// 生产环境这一步由 auth 模块的契约提供；单测里用等价替身，保证「改库 +
+	// 清缓存」这两件事在测试中同样成对发生，否则测出来的是半个实现。
+	svc.SetSessions(testSessionAdmin{db: db, cache: c})
+	return svc, db
+}
+
+// testSessionAdmin 是 modulekit.SessionAdmin 的测试替身。
+type testSessionAdmin struct {
+	db    *gorm.DB
+	cache cache.Cache
+}
+
+func (a testSessionAdmin) RevokeUserSessions(ctx context.Context, userID string) error {
+	var ids []string
+	if err := a.db.WithContext(ctx).Model(&model.Session{}).
+		Where("user_id = ? AND revoked = ?", userID, false).Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if err := a.db.WithContext(ctx).Model(&model.Session{}).
+		Where("user_id = ?", userID).Update("revoked", true).Error; err != nil {
+		return err
+	}
+	for _, id := range ids {
+		_ = a.cache.Delete(ctx, "sess:"+id)
+	}
+	return nil
 }
 
 func mustInsert(t *testing.T, db *gorm.DB, v any) {
@@ -140,8 +166,10 @@ func TestMaskPhone(t *testing.T) {
 	cases := map[string]string{
 		"13800001111": "138****1111",
 		"1234567":     "123****4567",
-		"123456":      "123456", // 不足 7 位原样返回，避免切片越界
-		"":            "",
+		// 不足 7 位无法保留首尾，全星号而不是原样返回：原样返回等于把这个字段
+		// 的完整内容展示在列表里，脱敏就成了摆设。长度仍然暴露，但那是次要信息。
+		"123456": "******",
+		"":       "",
 	}
 	for in, want := range cases {
 		if got := maskPhone(in); got != want {
@@ -838,9 +866,9 @@ func TestMembershipFilter(t *testing.T) {
 		"disabled": 1,
 		// 「非会员」= member 的补集（未开通 + 已过期 + 等级被停用），
 		// 两个筛选取并集正好等于全量，运营做「会员/非会员」拆分时不会漏人。
-		"none":     3,
-		"all":      4,
-		"":         4,
+		"none": 3,
+		"all":  4,
+		"":     4,
 		// 未知枚举按未筛选处理，不能拼出空结果集让用户以为数据丢了。
 		"whatever": 4,
 	}

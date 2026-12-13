@@ -14,6 +14,8 @@ export const useAuthStore = defineStore('auth', () => {
   const loaded = ref(false)
 
   const isSuper = computed(() => Boolean(user.value?.isSuper) || perms.value.has('*'))
+  /** 必须先改初始口令；后端闸门是权威，这里只负责把用户领到改密页 */
+  const mustChangePassword = computed(() => Boolean(user.value?.passwordReset))
   const displayName = computed(() => user.value?.nickname || user.value?.username || translate('未登录'))
   const initial = computed(() => (displayName.value || '?').slice(0, 1).toUpperCase())
 
@@ -77,5 +79,8 @@ export const useAuthStore = defineStore('auth', () => {
     applyPreferences(user.value)
   }
 
-  return { user, menus, perms, loaded, isSuper, displayName, initial, can, hasRole, login, loadProfile, logout, reset, savePreferences }
+  return {
+    user, menus, perms, loaded, isSuper, mustChangePassword, displayName, initial,
+    can, hasRole, login, loadProfile, logout, reset, savePreferences,
+  }
 })

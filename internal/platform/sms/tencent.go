@@ -1,14 +1,12 @@
 package sms
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/pkg/httpc"
 )
 
 const (
@@ -32,7 +31,7 @@ const (
 type tencentSender struct {
 	cfg      config.SMS
 	log      *zap.Logger
-	client   *http.Client
+	client   *httpc.Client
 	sdkAppID string
 }
 
@@ -131,7 +130,7 @@ func newTencent(cfg config.SMS, log *zap.Logger) (Sender, error) {
 	return &tencentSender{
 		cfg:      cfg,
 		log:      log,
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   httpc.New("sms.tencent", 10*time.Second),
 		sdkAppID: tencentSDKAppID(cfg),
 	}, nil
 }
@@ -162,26 +161,18 @@ func (t *tencentSender) Send(ctx context.Context, phone, code string) error {
 	authorization := "TC3-HMAC-SHA256 Credential=" + t.cfg.AccessKeyID + "/" + date +
 		"/sms/tc3_request, SignedHeaders=content-type;host, Signature=" + signature
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tencentEndpoint, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("sms tencent: build request: %w", err)
-	}
-	req.Header.Set("Authorization", authorization)
-	req.Header.Set("Content-Type", tencentContentType)
-	req.Header.Set("X-TC-Action", tencentAction)
-	req.Header.Set("X-TC-Timestamp", timestamp)
-	req.Header.Set("X-TC-Version", tencentVersion)
-	req.Header.Set("X-TC-Region", t.cfg.Region)
+	header := http.Header{}
+	header.Set("Authorization", authorization)
+	header.Set("Content-Type", tencentContentType)
+	header.Set("X-TC-Action", tencentAction)
+	header.Set("X-TC-Timestamp", timestamp)
+	header.Set("X-TC-Version", tencentVersion)
+	header.Set("X-TC-Region", t.cfg.Region)
 
-	resp, err := t.client.Do(req)
+	// 统一出站客户端：链路注入与耗时指标在这里完成，不再各自 new http.Client。
+	raw, _, err := t.client.Do(ctx, http.MethodPost, tencentEndpoint, header, body)
 	if err != nil {
-		return fmt.Errorf("sms tencent: do request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return fmt.Errorf("sms tencent: read response: %w", err)
+		return fmt.Errorf("sms tencent: %w", err)
 	}
 	var out struct {
 		Response struct {

@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { newsSourceApi } from '@/api/news'
 import type { NewsSource } from '@/api/types'
-import { fmtTime } from '@/utils/format'
+import { fmtNumber, fmtTime } from '@/utils/format'
 import IconField from '@/components/IconField.vue'
 
 const { t } = useI18n()
@@ -223,7 +223,7 @@ const KIND_LABEL = computed<Record<string, string>>(() => ({
 
         <el-table-column :label="$t('累计导入')" width="110" align="right">
           <template #default="{ row }">
-            <span class="mono">{{ row.totalIngested.toLocaleString() }}</span>
+            <span class="mono">{{ fmtNumber(row.totalIngested) }}</span>
           </template>
         </el-table-column>
 

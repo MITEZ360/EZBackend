@@ -82,7 +82,8 @@ func TestUUIDFormats(t *testing.T) {
 	if got := UUID(); !pattern.MatchString(got) {
 		t.Fatalf("UUID 格式不对: %s", got)
 	}
-	if UUID() == UUID() {
+	first, second := UUID(), UUID()
+	if first == second {
 		t.Fatal("两次 UUID 不应相同")
 	}
 	v7 := UUIDv7()
@@ -121,7 +122,27 @@ func TestOrderNoLayout(t *testing.T) {
 	if !re.MatchString(got) {
 		t.Fatalf("单号格式不对: %s", got)
 	}
-	if OrderNo("PO") == OrderNo("PO") {
+	no1, no2 := OrderNo("PO"), OrderNo("PO")
+	if no1 == no2 {
 		t.Fatal("同一秒内两次单号不应相同")
+	}
+}
+
+// TestNodeFromSegments 拓扑段必须影响节点号：多机房同名主机（都叫 app-01）
+// 若算出同一个节点号，雪花 ID 会重复，这是会写脏数据的问题。
+func TestNodeFromSegments(t *testing.T) {
+	first, second := NodeFromSegments(), NodeFromSegments()
+	if first != second {
+		t.Fatal("同一输入应稳定")
+	}
+	if NodeFromSegments("dc1") == NodeFromSegments("dc2") {
+		t.Fatal("不同机房不应得到同一节点号")
+	}
+	if NodeFromSegments("dc1", "az1") == NodeFromSegments("dc1", "az2") {
+		t.Fatal("同机房不同可用区不应得到同一节点号")
+	}
+	n := NodeFromSegments("dc9", "az9")
+	if n < 0 || n >= 1024 {
+		t.Fatalf("节点号应在 0-1023，实际 %d", n)
 	}
 }

@@ -145,6 +145,13 @@
     "type Split struct",
     "type Store struct"
   ],
+  "pkg/httpc/httpc.go": [
+    "func (c *Client) Do(ctx context.Context, method, url string, header http.Header, body []byte) ([]byte, int, error)",
+    "func (c *Client) Label() string { return c.label }",
+    "func New(label string, timeout time.Duration) *Client",
+    "func NewWithClient(label string, hc *http.Client) *Client",
+    "type Client struct"
+  ],
   "pkg/i18n/i18n.go": [
     "func FromAcceptLanguage(header string) string",
     "func FromContext(ctx context.Context) string",
@@ -174,20 +181,40 @@
     "func OKMsg(c *gin.Context, data any, msg string)",
     "func Page(list any, total int64, page, pageSize int) *PageData",
     "func PageOK(c *gin.Context, list any, total int64, page, pageSize int)",
+    "func PageOKWith(c *gin.Context, list any, total int64, page, pageSize int, extra map[string]any)",
     "func TraceID(c *gin.Context) string",
     "type Body struct",
     "type PageData struct"
   ],
   "pkg/telemetry/telemetry.go": [
-    "func DecInflight() { httpInflight.Dec() }",
-    "func IncInflight() { httpInflight.Inc() }",
+    "func (c DBPoolCollector) Collect(ch chan<- prometheus.Metric)",
+    "func (c DBPoolCollector) Describe(ch chan<- *prometheus.Desc)",
+    "func DecInflight() { httpActive.Dec() }",
+    "func IncInflight() { httpActive.Inc() }",
+    "func InjectTrace(ctx context.Context, h http.Header)",
+    "func IsTraceID(s string) bool",
+    "func MetricValue(name string) float64",
+    "func NewSpanID() string",
+    "func NewTraceID() string",
+    "func ObserveAuthLockout(scope string)",
     "func ObserveBusiness(module, result string)",
-    "func ObserveDB(operation, result string, d time.Duration)",
-    "func ObserveHTTP(method, route, status string, d time.Duration)",
-    "func ObserveOutbound(target, result string, d time.Duration)",
+    "func ObserveDB(operation, errorType string, d time.Duration)",
+    "func ObserveFrontendError(page, kind string)",
+    "func ObserveFrontendEvent(kind, page string)",
+    "func ObserveHTTP(method, route string, status int, d time.Duration)",
+    "func ObserveOutbound(service, method string, status int, errorType string, d time.Duration)",
+    "func ObserveRateLimited(scope string)",
+    "func ObserveWebVital(metric string, value float64)",
+    "func RegisterDBPool(db *sql.DB)",
+    "func SetBuildInfo(version, env, region, zone, instance string)",
+    "func SetDBSystem(name string)",
     "func Snapshot() Overview",
+    "func SpanID(ctx context.Context) string",
+    "func TraceFlags(ctx context.Context) string",
     "func TraceID(ctx context.Context) string",
+    "func WithSpan(ctx context.Context, traceID, spanID, flags string) context.Context",
     "func WithTraceID(ctx context.Context, id string) context.Context",
+    "type DBPoolCollector struct{}",
     "type Overview struct",
     "type Summary struct"
   ],
@@ -195,8 +222,10 @@
     "func ParseUA(ua string) (browser, os string)"
   ],
   "pkg/utils/utils.go": [
+    "const MaskedPlaceholder = \"******\"",
     "func BuildTree[T any](items []T, id func(T) string, parentOf func(T) string, setChildren func(T, []T), isRoot func(string) bool) []T",
     "func ClientIP(c *gin.Context, _ bool) string",
+    "func ClientKey(c *gin.Context, trustProxy bool) string",
     "func Contains(list []string, target string) bool",
     "func DaysAgo(now time.Time, n int) time.Time",
     "func DefaultIsRoot(pid string) bool { return pid == \"\" || pid == \"0\" }",
@@ -204,6 +233,7 @@
     "func Int8Or(p *int8, def int8) int8",
     "func IsAjax(c *gin.Context) bool",
     "func MaskEmail(email string) string",
+    "func MaskIfSet(v string) string",
     "func MaskPhone(phone string) string",
     "func MaskSecret(s string) string",
     "func NoCache(c *gin.Context)",
@@ -212,6 +242,7 @@
     "func SafeFilename(name string) string",
     "func TodayRange(now time.Time) (time.Time, time.Time)",
     "func Truncate(s string, max int) string",
+    "func TruncateRunes(s string, max int) string",
     "func UniqueStrings(list []string) []string"
   ]
 }

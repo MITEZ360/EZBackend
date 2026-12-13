@@ -11,6 +11,7 @@ import { ApiError } from '@/api/client'
 import { hasModule } from '@/utils/modules'
 import { useAuthStore } from '@/stores/auth'
 import { useEnvironmentStore } from '@/stores/environment'
+import { solveProof } from '@/utils/pow'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,6 +27,8 @@ const loading = ref(false)
 const errorMsg = ref('')
 
 const captcha = reactive({ enabled: false, id: '', image: '' })
+// PoW 挑战：失败到阈值后由服务端下发，前端静默计算，用户看不到任何额外界面
+const pow = reactive({ required: false, challenge: '', nonce: undefined as number | undefined })
 
 /** 由后端配置下发的第三方登录渠道；未配置时整块不显示 */
 const providers = ref<OAuthProvider[]>([])
@@ -70,6 +73,8 @@ function credentials(extra: { totpCode?: string; recoveryCode?: string }) {
     password: form.password,
     captchaId: captcha.enabled ? captcha.id : undefined,
     captchaCode: captcha.enabled ? form.captchaCode : undefined,
+    powChallenge: pow.challenge || undefined,
+    powNonce: pow.nonce,
     ...extra,
   }
 }
@@ -107,6 +112,36 @@ function handleFailure(err: unknown) {
   errorMsg.value = t('登录失败，请稍后重试')
 }
 
+/**
+ * 登录失败后向服务端确认需要哪种人机校验。
+ *
+ * 服务端按失败次数阶梯下发，正常用户一次成功根本走不到这里。
+ * 挑战一次一换：每次失败都要重新取，拿旧挑战重试会被拒。
+ */
+async function refreshVerification() {
+  if (!form.username.trim()) return
+  try {
+    const v = await authApi.verification(form.username.trim())
+    if (v.captchaRequired && !captcha.enabled) await loadCaptcha()
+    if (!v.powRequired || !v.powChallenge) return
+
+    pow.challenge = v.powChallenge
+    pow.nonce = undefined
+    // 计算期间给一句提示：难度随失败次数递增，极端情况下要等一两秒
+    errorMsg.value = t('正在完成人机校验…')
+    const nonce = solveProof(v.powChallenge, v.powDifficulty ?? 16)
+    if (nonce < 0) {
+      pow.challenge = ''
+      errorMsg.value = t('人机校验计算失败，请重试')
+      return
+    }
+    pow.nonce = nonce
+    errorMsg.value = ''
+  } catch {
+    // 查询失败不阻断登录：下一次失败后还会再问一次
+  }
+}
+
 async function submit() {
   errorMsg.value = ''
   const valid = await formRef.value?.validate().catch(() => false)
@@ -118,7 +153,11 @@ async function submit() {
     finish()
   } catch (err) {
     handleFailure(err)
-    if (captcha.enabled && step.value === 'credential') await loadCaptcha()
+    if (step.value === 'credential') {
+      // 先按服务端要求准备下一次尝试的校验，再刷新验证码图片
+      await refreshVerification()
+      if (captcha.enabled) await loadCaptcha()
+    }
   } finally {
     loading.value = false
   }

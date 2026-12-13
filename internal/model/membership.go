@@ -50,10 +50,10 @@ func (l *MembershipLevel) Active() bool {
 
 // BenefitMap 把权益列表展开为键值对，便于业务侧直接读取。
 func (l *MembershipLevel) BenefitMap() map[string]string {
-	out := make(map[string]string, len(l.Benefits))
 	if l == nil {
-		return out
+		return map[string]string{}
 	}
+	out := make(map[string]string, len(l.Benefits))
 	for _, b := range l.Benefits {
 		out[b.Key] = b.Value
 	}

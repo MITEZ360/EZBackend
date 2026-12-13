@@ -99,7 +99,7 @@ type ThemeInput struct {
 
 // Get 当前系统默认外观；未配置时 theme 为空串。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
-// @Summary GetDefaultTheme
+// @Summary Get
 // @Tags 配置
 // @Accept json
 // @Produce json
@@ -125,7 +125,7 @@ func (h *ThemeHandler) Get(c *gin.Context) {
 
 // Save 保存系统默认外观。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
-// @Summary SaveDefaultTheme
+// @Summary Save
 // @Tags 配置
 // @Accept json
 // @Produce json
@@ -156,7 +156,7 @@ func (h *ThemeHandler) Save(c *gin.Context) {
 
 // Reset 清除系统默认外观。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
-// @Summary ResetDefaultTheme
+// @Summary Reset
 // @Tags 配置
 // @Accept json
 // @Produce json

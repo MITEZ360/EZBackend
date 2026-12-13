@@ -174,6 +174,24 @@ func TestContentFullLifecycle(t *testing.T) {
 	}
 }
 
+// requireKeyOnOpenRead 把开放读接口从「默认公开」切成「必须密钥」。
+//
+// 读接口的代码默认是 public（端侧不登录也能浏览），而 gate 的 public 分支
+// 只解析身份、不校验密钥 scope，也不计日配额——这是产品决策，不是缺陷。
+// 任何想验证「密钥通道」的断言都必须先显式改档位，顺带把后台热改这条链路
+// 也测了；直接假设默认值等于把测试焊在某个版本的默认配置上。
+func requireKeyOnOpenRead(t *testing.T, e *env) {
+	t.Helper()
+	code, body := e.jsonCall(http.MethodPut, "/api/v1/routes/policies", map[string]any{
+		"method": http.MethodGet,
+		"path":   "/api/open/v1/news",
+		"kind":   "api_key",
+		"perm":   "news:read",
+		"reason": "端侧内容需要按密钥计量配额",
+	}, e.authHeaders())
+	mustOK(t, code, body, "把开放读接口切成密钥档位")
+}
+
 // TestContentKeyScopes 密钥的 scope 必须真正生效。
 //
 // 写入密钥泄露的后果是内容被污染，读取密钥泄露只是被多看几篇。
@@ -182,6 +200,7 @@ func TestContentKeyScopes(t *testing.T) {
 	e := newEnv(t)
 	e.mustLogin("admin", "Admin@123456")
 	seedContentMeta(t, e, "wire")
+	requireKeyOnOpenRead(t, e)
 
 	readOnly, _ := issueKey(t, e, "news:read")
 	writeOnly, _ := issueKey(t, e, "news:ingest")

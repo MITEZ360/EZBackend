@@ -266,3 +266,40 @@ func TestSecretsFromEnv(t *testing.T) {
 		t.Fatalf("TENON_SECURITY_DATA_ENCRYPT_KEY 未生效: %q", cfg.Security.DataEncryptKey)
 	}
 }
+
+// TestConsistencyFingerprint 指纹只用来比对「多实例的敏感配置是否一致」，
+// 所以要求稳定、短、且对任何一项变化敏感。
+func TestConsistencyFingerprint(t *testing.T) {
+	mk := func(secret, token, key string) *Config {
+		c := &Config{}
+		c.JWT.Secret = secret
+		c.Security.InternalToken = token
+		c.Security.DataEncryptKey = key
+		return c
+	}
+	base := mk("s3cr3t", "tok", "key")
+	got := base.ConsistencyFingerprint()
+	if len(got) != 8 {
+		t.Fatalf("指纹应为 8 位，实际 %q", got)
+	}
+	if mk("s3cr3t", "tok", "key").ConsistencyFingerprint() != got {
+		t.Fatal("相同配置应得到相同指纹")
+	}
+	for _, other := range []*Config{
+		mk("s3cr3t2", "tok", "key"),
+		mk("s3cr3t", "tok2", "key"),
+		mk("s3cr3t", "tok", "key2"),
+	} {
+		if other.ConsistencyFingerprint() == got {
+			t.Fatal("任何一项密钥变化都应改变指纹")
+		}
+	}
+	// 分隔符必须存在：否则 ("ab","c") 与 ("a","bc") 会算出同一个值
+	if mk("ab", "c", "").ConsistencyFingerprint() == mk("a", "bc", "").ConsistencyFingerprint() {
+		t.Fatal("字段拼接不能有歧义")
+	}
+	var nilCfg *Config
+	if nilCfg.ConsistencyFingerprint() != "" {
+		t.Fatal("nil 配置应返回空指纹")
+	}
+}

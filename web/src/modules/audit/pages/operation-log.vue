@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh, Search } from '@element-plus/icons-vue'
 import { logApi } from '@/api/ops'
 import type { OperationLogRow } from '@/api/types'
-import { fmtTime, fromNow } from '@/utils/format'
+import { fmtShortTime, fmtTime, fromNow } from '@/utils/format'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -125,6 +125,32 @@ async function openDetail(row: OperationLogRow) {
   }
 }
 
+/* ------------------------------------------------------------ 链路视图 */
+const traceVisible = ref(false)
+const traceId = ref('')
+const traceRows = ref<OperationLogRow[]>([])
+const traceLoading = ref(false)
+
+/**
+ * 打开链路视图。
+ *
+ * 详情里只看得见「这一次操作」，而一次请求常常留下多条审计（例如批量导入
+ * 会先校验再写入）。按 traceId 拉全序列，才能看清先后与失败点。
+ */
+async function openTrace(id?: string) {
+  if (!id) return
+  traceId.value = id
+  traceVisible.value = true
+  traceLoading.value = true
+  traceRows.value = []
+  try {
+    const res = await logApi.trace(id)
+    traceRows.value = res.list ?? []
+  } finally {
+    traceLoading.value = false
+  }
+}
+
 /** 体量可能很大，格式化失败时原样展示 */
 function pretty(raw?: string) {
   if (!raw) return ''
@@ -135,12 +161,9 @@ function pretty(raw?: string) {
   }
 }
 
-function shortTime(v: string) {
-  const d = new Date(v)
-  if (Number.isNaN(d.getTime())) return fmtTime(v, false)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
+// 走统一格式化入口：页面自己 new Date 会绕开用户时区偏好，
+// 服务器与浏览器时区不同时同一行数据会显示两个时间。
+const shortTime = fmtShortTime
 
 function methodTone(m: string) {
   const map: Record<string, string> = { GET: 'is-get', POST: 'is-post', PUT: 'is-put', DELETE: 'is-del', PATCH: 'is-put' }
@@ -167,7 +190,7 @@ onMounted(load)
         <div class="toolbar-left">
           <el-input
             v-model="query.keyword"
-            :placeholder="$t('搜索账号 / 路径 / 动作')"
+            :placeholder="$t('搜索账号 / 路径 / 动作 / 链路号')"
             :prefix-icon="Search"
             clearable
             style="width: 236px"
@@ -287,7 +310,12 @@ onMounted(load)
           <div><dt>{{ $t('发生时间') }}</dt><dd class="num">{{ fmtTime(detail.createdAt) }}</dd></div>
           <div class="span-2">
             <dt>Trace ID</dt>
-            <dd class="mono">{{ detail.traceId || '—' }}</dd>
+            <dd class="mono">
+              <el-link v-if="detail.traceId" type="primary" @click="openTrace(detail.traceId)">
+                {{ detail.traceId }}
+              </el-link>
+              <span v-else>—</span>
+            </dd>
           </div>
         </dl>
 
@@ -308,6 +336,46 @@ onMounted(load)
           <div class="block-head">{{ $t('响应内容') }}</div>
           <pre class="code-block">{{ pretty(detail.response) || $t('（无响应体）') }}</pre>
         </div>
+      </div>
+    </el-drawer>
+
+    <!-- 同一链路的全部操作：详情回答「这一条做了什么」，这里回答「这个请求都做了什么」 -->
+    <el-drawer v-model="traceVisible" :size="680" append-to-body>
+      <template #header>
+        <div class="d-head">
+          <h3>{{ $t('同一链路') }}</h3>
+          <p><code class="mono">{{ traceId }}</code></p>
+        </div>
+      </template>
+
+      <div v-loading="traceLoading" class="d-body">
+        <el-empty
+          v-if="!traceLoading && traceRows.length === 0"
+          :description="$t('该链路没有其他审计记录（读请求不记录）')"
+        />
+        <el-timeline v-else>
+          <el-timeline-item
+            v-for="row in traceRows"
+            :key="row.id"
+            :timestamp="fmtTime(row.createdAt)"
+            :type="row.status >= 400 ? 'danger' : 'success'"
+            placement="top"
+          >
+            <div class="trace-row">
+              <div class="trace-title">
+                <span class="method" :class="methodTone(row.method ?? '')">{{ row.method }}</span>
+                <code class="mono">{{ row.path }}</code>
+              </div>
+              <div class="trace-meta">
+                <span>{{ row.module }} · {{ row.action }}</span>
+                <span class="num">{{ row.status }} · {{ row.costMs }} ms</span>
+              </div>
+              <el-link v-if="row.id !== detail?.id" type="primary" @click="openDetail(row)">
+                {{ $t('查看详情') }}
+              </el-link>
+            </div>
+          </el-timeline-item>
+        </el-timeline>
       </div>
     </el-drawer>
   </div>
@@ -518,5 +586,29 @@ onMounted(load)
     background: var(--danger-bg);
     border-color: var(--danger-border);
   }
+}
+
+.trace-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trace-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  code {
+    font-size: 12px;
+    color: var(--ink-700);
+  }
+}
+
+.trace-meta {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ink-500);
 }
 </style>

@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Refresh, Search } from '@element-plus/icons-vue'
 import { routeApi } from '@/api/ops'
 import type { RouteEntry } from '@/api/types'
+import { copyText } from '@/utils/format'
 
 const { t } = useI18n()
 
@@ -92,10 +93,9 @@ function openDetail(row: RouteEntry) {
 async function copyExample() {
   const text = current.value?.example ?? ''
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     ElMessage.success(t('示例已复制'))
-  } catch {
+  } else {
     ElMessage.error(t('复制失败，请手动选择文本'))
   }
 }

@@ -39,6 +39,20 @@ export function fmtTime(value?: string | Date | null, withSeconds = true): strin
   return `${date} ${withSeconds ? time : time.slice(0, 5)}`
 }
 
+/**
+ * 短格式 MM-DD HH:mm，用于表格内的时间列。
+ *
+ * 单独提供而不是让页面自己 new Date + padStart：页面那样做会绕开用户的时区
+ * 偏好，服务器与浏览器时区不同时，同一行数据在两个页面显示不同时间。
+ */
+export function fmtShortTime(value?: string | Date | null): string {
+  if (!value) return '-'
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return String(value)
+  const { date, time } = parts(d)
+  return `${date.slice(5)} ${time.slice(0, 5)}`
+}
+
 export function fmtDate(value?: string | Date | null): string {
   if (!value) return '-'
   const d = value instanceof Date ? value : new Date(value)
@@ -90,6 +104,57 @@ export function fmtDuration(seconds?: number | null): string {
   if (seconds < 3600) return `${Math.floor(seconds / 60)} ${translate('分钟')}`
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} ${translate('小时')}`
   return `${Math.floor(seconds / 86400)} ${translate('天')}`
+}
+
+/**
+ * 数字千分位。固定 locale 而不是跟随 navigator.language。
+ *
+ * `Number.toLocaleString()` 不传参时按浏览器语言环境格式化：同一份数据在
+ * 中文 Windows 是 `1,234,567`，在某些 locale 用窄空格分组。内网终端语言环境
+ * 不统一，同一个页面在两台机器上显示不同的数字分隔符，对账时会被当成数据差异。
+ */
+export function fmtNumber(n?: number | null): string {
+  if (n === undefined || n === null || Number.isNaN(n)) return '-'
+  return new Intl.NumberFormat('zh-CN').format(n)
+}
+
+/**
+ * 复制文本到剪贴板，返回是否成功。
+ *
+ * 优先用 Clipboard API，失败或不可用时回退 execCommand：
+ * Clipboard API 只在安全上下文（HTTPS 或 localhost）可用，内网 HTTP 部署下
+ * `navigator.clipboard` 直接是 undefined——页面里四处直接调用的结果是用户点
+ * "复制"没有任何反应。execCommand 已被标记废弃，但它是 HTTP 环境下唯一能用
+ * 的路径，比"静默失败"好。
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // 权限被拒或非安全上下文：继续走回退路径
+  }
+  return legacyCopy(text)
+}
+
+function legacyCopy(text: string): boolean {
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    // 放到视口外，避免页面滚动跳动
+    ta.style.position = 'fixed'
+    ta.style.top = '-1000px'
+    ta.setAttribute('readonly', '')
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
 }
 
 /** 触发浏览器下载 */

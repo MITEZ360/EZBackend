@@ -1,0 +1,25 @@
+# 静态分析配置。
+#
+# 只启用能稳定在 CI 里零告警的一组：errcheck / govet / ineffassign /
+# staticcheck / unused。刻意不开 stylecheck、revive 这类风格类检查——它们
+# 会把「注释首字母大写」「命名缩写」这类偏好也变成构建失败，团队最后只会
+# 学会无脑加 //nolint，检查本身反而失去意义。
+#
+# 不设 issues.exclude-rules：本仓库当前零告警，出现新告警就应该修掉而不是
+# 加白名单。真需要放行时在代码处写 //nolint:xxx // 原因，理由跟着代码走。
+run:
+  timeout: 6m
+  tests: true
+
+linters:
+  disable-all: true
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

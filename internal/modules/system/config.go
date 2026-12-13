@@ -45,7 +45,7 @@ func (s *ConfigService) List(ctx context.Context, p *query.Params) ([]*model.Sys
 	}
 	for _, c := range list {
 		if c.Encrypted && c.Value != "" {
-			c.Value = "******"
+			c.Value = utils.MaskedPlaceholder
 		}
 	}
 	return list, total, nil
@@ -110,7 +110,7 @@ func (s *ConfigService) Create(ctx context.Context, in *Input) (*model.SysConfig
 		return nil, err
 	}
 	s.invalidate(ctx, in.Public)
-	c.Value = maskIf(c.Encrypted, c.Value)
+	c.Value = utils.MaskIfSet(c.Value)
 	return c, nil
 }
 
@@ -123,7 +123,7 @@ func (s *ConfigService) Update(ctx context.Context, id string, in *Input) error 
 	updates := map[string]any{"name": in.Name, "group_name": in.Group, "encrypted": in.Encrypted,
 		"public": in.Public, "remark": in.Remark}
 	// 值为 ****** 表示前端未修改敏感项
-	if in.Value != "******" {
+	if in.Value != utils.MaskedPlaceholder {
 		val := in.Value
 		if in.Encrypted && val != "" {
 			enc, err := crypto.Encrypt(val, s.cfg.Security.DataEncryptKey)
@@ -159,13 +159,6 @@ func (s *ConfigService) invalidate(ctx context.Context, public bool) {
 	if public {
 		_ = s.cache.Delete(ctx, "config:public")
 	}
-}
-
-func maskIf(enc bool, v string) string {
-	if enc && v != "" {
-		return "******"
-	}
-	return v
 }
 
 // NoticeNotifier 由消息中心实现：公告发布后同步投递站内信。

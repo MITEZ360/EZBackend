@@ -13,10 +13,8 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/i18n"
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
-
-// maskSecret 是管理端读回敏感字段时的占位符；保存时遇到该值表示保持原值。
-const maskSecret = "******"
 
 // WechatPayView 管理端微信支付配置。
 type WechatPayView struct {
@@ -139,10 +137,7 @@ func (s *PaymentConfigStore) View(ctx context.Context) (*PaymentConfigView, erro
 }
 
 func maskIfSet(v string) string {
-	if v == "" {
-		return ""
-	}
-	return maskSecret
+	return utils.MaskIfSet(v)
 }
 
 // Save 保存管理端配置。敏感字段传入 ****** 时保持数据库中原值不变。
@@ -161,7 +156,7 @@ func (s *PaymentConfigStore) Save(ctx context.Context, in *PaymentConfigView) er
 	wechat.NotifyURL = in.Wechat.NotifyURL
 	wechat.SignType = in.Wechat.SignType
 	wechat.Sandbox = in.Wechat.Sandbox
-	if in.Wechat.APIKey != maskSecret {
+	if in.Wechat.APIKey != utils.MaskedPlaceholder {
 		wechat.APIKey = in.Wechat.APIKey
 	}
 
@@ -171,10 +166,10 @@ func (s *PaymentConfigStore) Save(ctx context.Context, in *PaymentConfigView) er
 	alipay.NotifyURL = in.Alipay.NotifyURL
 	alipay.ReturnURL = in.Alipay.ReturnURL
 	alipay.Sandbox = in.Alipay.Sandbox
-	if in.Alipay.PrivateKey != maskSecret {
+	if in.Alipay.PrivateKey != utils.MaskedPlaceholder {
 		alipay.PrivateKey = in.Alipay.PrivateKey
 	}
-	if in.Alipay.PublicKey != maskSecret {
+	if in.Alipay.PublicKey != utils.MaskedPlaceholder {
 		alipay.PublicKey = in.Alipay.PublicKey
 	}
 

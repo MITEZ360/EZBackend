@@ -67,6 +67,13 @@ type Policy struct {
 	Reason string
 	// Fixed 为 true 表示后台不得修改这条路由的鉴权方式。
 	Fixed bool
+	// PublicWrite 表示这是「匿名可调但会写数据」的入口。
+	//
+	// 它不是鉴权档位（鉴权仍是 public/anon），而是限流等级：公开写入口是外部
+	// 可以直接触达的攻击面（刷量、塞垃圾），必须走独立额度，不能只靠全站
+	// 200rps 兜底。声明在这里而不是在中间件里维护路径表——后者漏一行就静默
+	// 降级成全局限流，而且没有任何报错。
+	PublicWrite bool
 }
 
 // Anon 声明"必须放开"的匿名接口，reason 说明原因（登录入口、支付回调等）。
@@ -81,6 +88,17 @@ func Anon(reason string) Policy { return Policy{Kind: KindAnon, Reason: reason, 
 // 与 Anon 的区别只在可变性。资讯、公告、商品这类公开内容适合用它——默认让
 // 端侧不登录就能读，运营想收紧时不必改代码。
 func Public(reason string) Policy { return Policy{Kind: KindPublic, Reason: reason} }
+
+// PublicWrite 声明「匿名可调且会写数据」的公开入口（埋点上报、回调、匿名表单）。
+//
+// 与 Public 的区别不在鉴权而在限流：它进 SensitiveRateLimit 的独立额度，
+// 不再占用全站配额。这类端点是刷量与塞垃圾的首选目标，全局限流对它形同虚设。
+// 后台若把它改成要求密钥，仍按独立额度计——从严一侧，不会放宽。
+func PublicWrite(reason string) Policy {
+	p := Public(reason)
+	p.PublicWrite = true
+	return p
+}
 
 // Self 声明"登录即可"接口：只处理调用者本人，不设权限点，后台可改。
 //
@@ -116,8 +134,10 @@ type Route struct {
 	Perm   string `json:"perm,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	// Fixed 为 true 时后台不允许修改鉴权方式。
-	Fixed  bool   `json:"fixed"`
-	Module string `json:"module"`
+	Fixed bool `json:"fixed"`
+	// PublicWrite 标记公开写入口，限流按独立额度处理。
+	PublicWrite bool   `json:"publicWrite,omitempty"`
+	Module      string `json:"module"`
 	// Handler 末级处理器名，如 List / Ingest，便于对照代码。
 	Handler string `json:"handler,omitempty"`
 }
@@ -131,11 +151,17 @@ type Registry struct {
 	index  map[string]int
 	// byMethod 是给鉴权中间件用的两级索引，避免每次请求拼接字符串。
 	byMethod map[string]map[string]Policy
+	// publicWrite 是公开写入口的路径集合，限流中间件每请求查一次。
+	publicWrite map[string]struct{}
 }
 
 // NewRegistry 创建注册表。
 func NewRegistry() *Registry {
-	return &Registry{index: map[string]int{}, byMethod: map[string]map[string]Policy{}}
+	return &Registry{
+		index:       map[string]int{},
+		byMethod:    map[string]map[string]Policy{},
+		publicWrite: map[string]struct{}{},
+	}
 }
 
 func keyOf(method, path string) string { return method + " " + path }
@@ -164,7 +190,21 @@ func (r *Registry) add(rt Route) {
 		m = map[string]Policy{}
 		r.byMethod[rt.Method] = m
 	}
-	m[rt.Path] = Policy{Kind: rt.Kind, Perm: rt.Perm, Reason: rt.Reason, Fixed: rt.Fixed}
+	m[rt.Path] = Policy{Kind: rt.Kind, Perm: rt.Perm, Reason: rt.Reason, Fixed: rt.Fixed, PublicWrite: rt.PublicWrite}
+	if rt.PublicWrite {
+		r.publicWrite[rt.Path] = struct{}{}
+	}
+}
+
+// IsPublicWrite 判断某路径是否声明为公开写入口。
+//
+// 供限流中间件每请求查一次。用读锁而不是快照：路由在装配后不再变动，
+// 但测试会并发建多个引擎，各自持有独立注册表。
+func (r *Registry) IsPublicWrite(path string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.publicWrite[path]
+	return ok
 }
 
 // Defaults 返回代码声明的策略索引（method → path → Policy），供鉴权中间件查默认值。
@@ -302,7 +342,7 @@ func (r *Router) use(method, path string, pol Policy, h []gin.HandlerFunc) {
 	r.g.Handle(method, path, h...)
 	r.reg.add(Route{
 		Method: method, Path: full, Group: r.group, Kind: pol.Kind,
-		Perm: pol.Perm, Reason: pol.Reason, Fixed: pol.Fixed, Module: r.module,
+		Perm: pol.Perm, Reason: pol.Reason, Fixed: pol.Fixed, PublicWrite: pol.PublicWrite, Module: r.module,
 		Handler: handlerName(h[len(h)-1]),
 	})
 }
@@ -345,6 +385,10 @@ func (r *Router) check(pol Policy, path string) error {
 		}
 	default:
 		return fmt.Errorf("%s 的鉴权策略未声明（用 routekit.Anon/Public/Self/Perm/APIKey 之一）", path)
+	}
+	// 公开写入口不能要求身份，否则它就不是「公开」了，独立额度的意义也不存在。
+	if pol.PublicWrite && pol.Kind != KindPublic && pol.Kind != KindAnon {
+		return fmt.Errorf("%s 声明为公开写入口，只能配 Public/PublicWrite（按 IP 限流，没有登录态）", path)
 	}
 	return nil
 }

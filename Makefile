@@ -109,19 +109,42 @@ test-dialect: ## 用临时 MySQL + PostgreSQL 容器跑跨方言契约测试
 test-regression: ## 一键接口回归（临时起服务 + mock OAuth，跑全部脚本后清理）
 	bash test/regression/run_all.sh
 
+.PHONY: lint
+lint: ## 静态分析（golangci-lint：errcheck / govet / staticcheck / unused）
+	@command -v golangci-lint >/dev/null 2>&1 || { echo "缺少 golangci-lint：go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.8"; exit 1; }
+	golangci-lint run --timeout 6m ./...
+
 .PHONY: check-arch
 check-arch: ## 架构约束检查（import 边界 / 方言白名单 / pkg 签名快照）
 	python3 scripts/check_architecture.py
 
+.PHONY: check-docs
+check-docs: ## 校验 README 事实数字（模块/接口/页面）与代码一致
+	python3 scripts/check_docs.py
+
+.PHONY: check-coverage
+check-coverage: ## 覆盖率棘轮：低于基线即失败（先跑 make cover-unit 生成 coverage.unit.out）
+	python3 scripts/check_coverage.py
+
+.PHONY: vuln
+vuln: ## 依赖漏洞扫描（govulncheck，需 go install golang.org/x/vuln/cmd/govulncheck@v1.11.0）
+	@command -v govulncheck >/dev/null 2>&1 || { echo "缺少 govulncheck：go install golang.org/x/vuln/cmd/govulncheck@v1.11.0"; exit 1; }
+	govulncheck ./...
+
+# -coverpkg 必须显式列出：不带它时 coverprofile 只统计被测包自身，test/ 里起完整
+# 应用产生的跨包调用全被记成 0%，bootstrap/router/database 会长期显示「零覆盖」，
+# 让人误判成没测过。代价是编译时 instrument 全部内部包，跑得慢一些。
+COVER_PKGS = ./internal/...,./pkg/...
+
 .PHONY: cover
 cover: ## 后端覆盖率（含 test/ 集成；coverage.out）
-	go test -count=1 -coverprofile=coverage.out ./...
+	go test -count=1 -coverpkg=$(COVER_PKGS) -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out | tail -1
 
 .PHONY: cover-unit
 cover-unit: ## 后端单元测试覆盖率（不含 test/，与 make verify 同口径）
-	go test -count=1 -coverprofile=coverage.out $$(go list ./... | grep -v '/test$$')
-	go tool cover -func=coverage.out | tail -1
+	go test -count=1 -coverpkg=$(COVER_PKGS) -coverprofile=coverage.unit.out $$(go list ./... | grep -v '/test$$')
+	go tool cover -func=coverage.unit.out | tail -1
 
 .PHONY: bench
 bench: ## 运行基准测试
@@ -258,10 +281,11 @@ compose-logs: ## 查看编排日志
 	docker compose -f deploy/docker-compose.yml logs -f tenon
 
 .PHONY: verify
-verify: vet check-arch check-web-deps check-dist test-unit test-web ## 快速校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 前后端单元测试
+verify: lint vet check-arch check-docs check-web-deps check-dist test-unit test-integration test-web ## 快速校验：静态检查 + 架构约束 + 文档数字 + 前端依赖 + 产品闭包 + 单测 + 集成 + 前端测试
+	@echo "快速校验通过。提交前还需要 make verify-full（含 race 全量与覆盖率棘轮）。"
 
 .PHONY: verify-full
-verify-full: vet check-arch check-web-deps check-dist test test-web ## 完整校验：静态检查 + 架构约束 + 前端依赖 + 产品闭包 + 全量测试（含 race + 集成）
+verify-full: lint vet check-arch check-docs check-web-deps check-dist test test-web-cover cover-unit check-coverage ## 完整校验：全部测试（含 race + 集成）+ 覆盖率棘轮
 
 .PHONY: clean
 clean: ## 清理构建产物

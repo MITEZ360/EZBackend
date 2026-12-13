@@ -497,4 +497,20 @@ export default {
   '迁移模式': "Migration mode",
   '计划实例数': "Planned instances",
   '大于 1 时启用无状态自检': "Enables the stateless self-check when greater than 1.",
+  // 强制改密页
+  '修改初始密码': "Change initial password",
+  '当前密码由管理员设定，修改后才能继续使用系统。': "This password was set by an administrator. Change it to continue.",
+  '当前密码': "Current password",
+  '请输入当前密码': "Enter your current password",
+  '请输入新密码': "Enter a new password",
+  '请再次输入新密码': "Re-enter the new password",
+  '确认新密码': "Confirm new password",
+  '确认修改': "Change password",
+  '密码已修改，请重新登录': "Password changed. Please sign in again.",
+  '密码需 8-64 位且包含大小写字母与数字': "8-64 characters with upper case, lower case and digits.",
+  '两次输入的密码不一致': "The two passwords do not match.",
+  // 监控页运行时字段
+  '常驻内存': "Resident memory",
+  'CPU 累计': "CPU time",
+  '打开文件': "Open files",
 }

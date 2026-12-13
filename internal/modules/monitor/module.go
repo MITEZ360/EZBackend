@@ -41,5 +41,17 @@ func setup(c *modulekit.Context) error {
 		g.GET("/monitor/routes", routekit.Perm("ops:monitor:view"), h.Routes)
 		g.POST("/monitor/restart", routekit.Perm("ops:monitor:restart"), h.Restart)
 	})
+
+	// 前端埋点：匿名接收。登录页白屏也要能上报，要求登录等于把最需要
+	// 的那类错误挡在门外。因此它是公开写入口——由 SensitiveRateLimit
+	// 单独限流，handler 内再限制批量大小与字段长度。
+	//
+	// 挂在 public 组而不是 Open 组：Open 组的存在前提是 apikey 模块（没有密钥
+	// 能力就没有"机器调用"这回事），而 base / gov 发行版不带 apikey——埋点会
+	// 整组消失，前端一直往 404 上报且没有任何提示。埋点是前端对后端的调用，
+	// 不是程序对程序，语义上属于 public。
+	c.Public(func(g *routekit.Router) {
+		g.POST("/frontend/events", routekit.PublicWrite("前端埋点上报（错误 / 访问 / Web Vitals），匿名可调"), h.ReceiveFrontendEvents)
+	})
 	return nil
 }

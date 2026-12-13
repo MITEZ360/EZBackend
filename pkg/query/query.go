@@ -26,7 +26,9 @@ func Parse(c *gin.Context) *Params {
 	if p.Page < 1 {
 		p.Page = 1
 	}
-	p.PageSize = atoi(c.Query("page_size"), 20)
+	// 同时接受 page_size 与 pageSize：前者是既有约定，后者是常见驼峰写法，
+	// 对外接口两种都能用，避免调用方按 RFC 或 AIP 习惯写参数时静默拿到默认值。
+	p.PageSize = atoi(firstNotEmpty(c.Query("page_size"), c.Query("pageSize")), 20)
 	if p.PageSize < 1 {
 		p.PageSize = 20
 	}
@@ -201,4 +203,14 @@ func atoi(s string, def int) int {
 		return def
 	}
 	return v
+}
+
+// firstNotEmpty 返回第一个非空字符串。
+func firstNotEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

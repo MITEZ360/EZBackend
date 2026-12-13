@@ -40,6 +40,8 @@ export interface UserInfo {
   timezone?: string
   theme?: string
   totpEnabled?: boolean
+  /** 口令由管理员设定或为一次性初始口令，前端必须先进强制改密页 */
+  passwordReset?: boolean
   /** 剩余可用恢复码数量（仅个人中心接口返回） */
   recoveryCodesLeft?: number
   roles: string[]
@@ -305,13 +307,12 @@ export interface OnlineSessionRow {
 
 /* ------------------------------------------------------------------ 监控 */
 export interface PoolStats {
-  open: number
-  in_use: number
+  openConnections: number
+  inUse: number
   idle: number
-  max_open: number
-  wait_count: number
-  wait_duration: string
-  error?: string
+  maxOpen: number
+  waitCount: number
+  waitDurationSeconds: number
 }
 
 export interface SystemInfo {
@@ -321,30 +322,37 @@ export interface SystemInfo {
     env: string
     mode: string
     startedAt: string
-    uptime: number
+    uptimeSeconds: number
   }
+  /** 数值来源为 go_* / process_* 标准指标，单位写在字段名里 */
   runtime: {
     goVersion: string
     os: string
     arch: string
-    cpu: number
+    /** 核数，不是使用率 */
+    cpuCores: number
     goroutines: number
-    memAllocMB: number
-    memSysMB: number
-    heapMB: number
-    gcCount: number
+    heapAllocBytes: number
+    allocBytes: number
+    sysBytes: number
+    gcCycles: number
+    /** 累计 CPU 秒数，取差值得使用率 */
+    cpuSecondsTotal: number
+    residentMemoryBytes: number
+    openFileDescriptors: number
   }
-  database: { driver: string; version: string; pool: PoolStats }
+  database: { driver: string; version: string; pool: PoolStats; poolError?: string }
   cache: { kind: string }
-  ratelimit: { kind: string }
+  rateLimit: { kind: string }
   storage: { kind: string }
   http: { routes: number; port: number }
 }
 
 export interface MonitorSummary {
-  total: number
-  success: number
-  failure: number
+  /** 直方图 _count 之和，即请求数 */
+  count: number
+  successes: number
+  failures: number
   successRate: number
   p95Ms: number
 }
@@ -353,7 +361,8 @@ export interface MonitorOverview {
   http: MonitorSummary
   db: MonitorSummary
   outbound: MonitorSummary
-  inflight: number
+  /** 对应 http_server_active_requests */
+  activeRequests: number
 }
 
 export interface RouteInfo {
@@ -408,6 +417,8 @@ export interface PolicyRow {
   defaultPerm?: string
   /** 写死的接口：登录入口、凭据维护、授权管理自身 */
   fixed: boolean
+  /** 所在路由组：public / authed / open */
+  group?: string
   module: string
   /** 覆盖行指向的路由已不存在（改名或删除） */
   stale?: boolean
@@ -419,6 +430,12 @@ export interface PolicyRow {
 export interface PolicyPage {
   list: PolicyRow[]
   total: number
+  /** 分页字段与全局分页契约一致（page/pageSize/pages） */
+  page: number
+  pageSize: number
+  pages: number
+  /** 分组枚举带计数，供筛选下拉；基于全量而非当前页 */
+  groups: { name: string; count: number }[]
   fixed: number
   override: number
   stale: number

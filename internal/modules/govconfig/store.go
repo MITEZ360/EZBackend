@@ -15,6 +15,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/gov"
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
 // ConfigStore 是业务配置中心：命名空间、配置项、发布与回滚。
@@ -229,7 +230,7 @@ func (s *ConfigStore) SaveItems(ctx context.Context, namespace string, items []I
 		}
 		value := it.Value
 		if it.Encrypted {
-			if value == "" || value == "******" {
+			if value == "" || value == utils.MaskedPlaceholder {
 				// 保留原值
 				var old model.GovConfigItem
 				if err := s.db.WithContext(ctx).Where("namespace = ? AND key = ?", namespace, key).First(&old).Error; err == nil {

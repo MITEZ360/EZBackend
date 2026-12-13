@@ -162,3 +162,27 @@ func TestRouterGroup(t *testing.T) {
 		t.Fatalf("分组标识丢失: %q", r.Group())
 	}
 }
+
+// 公开写入口不能要求身份：声明成公开写却配权限点，独立额度的前提（无登录态、
+// 按 IP 计）就不成立了。
+func TestPublicWriteRequiresAnonymous(t *testing.T) {
+	_, g, reg := newGroup()
+	expectPanic(t, "公开写入口", func() {
+		NewRouter(g, reg, GroupAuthed, "demo").
+			POST("/write", Policy{Kind: KindPerm, Perm: "a:b", PublicWrite: true}, ok)
+	})
+}
+
+// 声明为公开写入口的路径要能被限流中间件查到；未声明的不在集合里。
+func TestPublicWriteIndexed(t *testing.T) {
+	_, g, reg := newGroup()
+	NewRouter(g, reg, GroupPublic, "demo").POST("/hooks/pay", PublicWrite("支付回调"), ok)
+	NewRouter(g, reg, GroupPublic, "demo").GET("/news", Public("公开内容"), ok)
+
+	if !reg.IsPublicWrite("/api/v1/hooks/pay") {
+		t.Fatal("声明为公开写的路径应被索引")
+	}
+	if reg.IsPublicWrite("/api/v1/news") {
+		t.Fatal("普通公开接口不应进公开写集合")
+	}
+}

@@ -119,20 +119,34 @@ func Health(ctx context.Context, db *gorm.DB) error {
 }
 
 // Stats 返回连接池统计，用于监控面板。
-func Stats(db *gorm.DB) map[string]any {
+// PoolStats 是连接池状态。
+//
+// 字段与指标 db_client_connection_* 同源同义（Collector 读的也是 sql.DB.Stats），
+// 单位写进名字：等待时长给秒（float64），由展示层决定怎么格式化。
+type PoolStats struct {
+	OpenConnections     int     `json:"openConnections"`
+	InUse               int     `json:"inUse"`
+	Idle                int     `json:"idle"`
+	MaxOpen             int     `json:"maxOpen"`
+	WaitCount           int64   `json:"waitCount"`
+	WaitDurationSeconds float64 `json:"waitDurationSeconds"`
+}
+
+// Stats 返回连接池状态；取不到时返回零值并带错误说明。
+func Stats(db *gorm.DB) (PoolStats, error) {
 	sqlDB, err := db.DB()
 	if err != nil {
-		return map[string]any{"error": err.Error()}
+		return PoolStats{}, err
 	}
 	s := sqlDB.Stats()
-	return map[string]any{
-		"open":          s.OpenConnections,
-		"in_use":        s.InUse,
-		"idle":          s.Idle,
-		"max_open":      s.MaxOpenConnections,
-		"wait_count":    s.WaitCount,
-		"wait_duration": s.WaitDuration.String(),
-	}
+	return PoolStats{
+		OpenConnections:     s.OpenConnections,
+		InUse:               s.InUse,
+		Idle:                s.Idle,
+		MaxOpen:             s.MaxOpenConnections,
+		WaitCount:           s.WaitCount,
+		WaitDurationSeconds: s.WaitDuration.Seconds(),
+	}, nil
 }
 
 // Paginate 是通用的分页 Scope。
@@ -149,3 +163,21 @@ func Paginate(page, size int) func(*gorm.DB) *gorm.DB {
 }
 
 var _ gormlogger.Interface
+
+// SemconvSystem 把驱动名映射为 OpenTelemetry 语义约定的 db.system.name。
+//
+// 有 well-known 值时必须用规范写法：`postgresql` 而不是 `postgres`，
+// 否则采集端要额外写一层映射，跨系统的看板与告警模板也用不了。
+// 未知驱动按规范兜底 `other_sql`。
+func SemconvSystem(driver string) string {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "postgres", "postgresql":
+		return "postgresql"
+	case "mysql", "mariadb":
+		return "mysql"
+	case "sqlite", "sqlite3":
+		return "sqlite" // 规范中为 Development 值，但仍是唯一的名称
+	default:
+		return "other_sql"
+	}
+}

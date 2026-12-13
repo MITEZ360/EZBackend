@@ -194,6 +194,7 @@ func parseUser(c *gin.Context, d AuthDeps) (*authn.Identity, *fail) {
 		return nil, &fail{http.StatusUnauthorized, 40102, err.Error()}
 	}
 	identity.SessionID = claims.SessionID
+	identity.PasswordReset = claims.PasswordReset
 	return identity, nil
 }
 

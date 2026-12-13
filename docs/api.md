@@ -25,6 +25,52 @@
 - 成功统一返回 200/201，失败按语义返回 4xx/5xx，**同时**给出业务码。
 - 业务码规则：`HTTP 状态码 × 100 + 序号`。
 
+### 错误响应的 RFC 7807 兼容字段
+
+错误响应（4xx/5xx）的 `Content-Type` 为 `application/problem+json`，在自有字段之外
+额外带 RFC 7807 的四段，供按标准解析的客户端使用：
+
+```json
+{
+  "code": 40900,
+  "message": "用户名已存在",
+  "traceId": "0f3a1c9e-...",
+  "type": "/errors/40900",
+  "title": "用户名已存在",
+  "status": 409,
+  "instance": "/api/v1/users"
+}
+```
+
+| 字段 | RFC 7807 语义 | 本项目取值 |
+| --- | --- | --- |
+| `type` | 问题类型的 URI 引用 | `/errors/<业务码>`，相对引用，稳定可枚举 |
+| `title` | 问题类型的简短摘要，可直接展示 | 与 `message` 相同 |
+| `status` | 本次响应的 HTTP 状态码 | 同 HTTP 状态 |
+| `instance` | 本次问题发生的具体 URI | 请求路径 |
+
+`code` / `message` 保留：既有前端与国内数字业务码习惯不变；两套字段并存，
+标准客户端读 `type/status`，自家前端读 `code/message`，不冲突。成功响应不带
+这四个字段，`Content-Type` 仍是 `application/json`。
+
+分页参数 `page_size` 与 `pageSize` 都接受（下划线优先），响应统一返回 `pageSize`。
+
+### 列表响应的两种形状
+
+**分页列表**：`{ list, total, page, pageSize, pages }`。可额外带汇总字段，例如接口
+清单的 `groups` / `fixed` / `override` / `stale`；分页字段是契约，附加字段不得同名
+覆盖。
+
+```json
+{ "code": 0, "data": { "list": [], "total": 137, "page": 1, "pageSize": 20, "pages": 7 } }
+```
+
+**全量小列表**：只有 `{ list }`，用于下拉枚举、统计项、内存快照。这类接口没有
+分页语义，**不应**带 `total`：`total: len(list)` 形状像分页但缺 `page/pageSize/pages`，
+按分页解析会拿到 `undefined`。
+
+判断规则：数据量随业务增长且前端有翻页控件 → 分页；固定枚举或一次性快照 → 全量。
+
 ### 错误码
 
 | 业务码 | HTTP | 含义 |
@@ -490,8 +536,9 @@ X-API-Key: ak_s_8fQ2mN...
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
-| GET | `/monitor/system` | 运行时/内存/GC/连接池/缓存/路由数 | `ops:monitor:view` |
-| GET | `/monitor/overview` | 本实例累计的 API/数据库/出站调用成功率、失败数与 P95 | `ops:monitor:view` |
+| GET | `/monitor/system` | 运行时/内存/GC/连接池/缓存/路由数（字段与 `go_*`/`process_*` 指标同源，单位入名：`heapAllocBytes`、`cpuSecondsTotal`…） | `ops:monitor:view` |
+| POST | `/frontend/events`（公开组） | 前端埋点上报：错误 / 页面访问 / Web Vitals，匿名可调，恒返回 204 | 无（公开） |
+| GET | `/monitor/overview` | 本实例累计的 API/数据库/出站调用 `count`/`successes`/`failures`/`successRate`/`p95Ms`，在途数 `activeRequests` | `ops:monitor:view` |
 | GET | `/monitor/routes` | 全部注册路由 | `ops:monitor:view` |
 | GET | `/routes` | 接口清单：运行时鉴权方式（含来源 `default`/`override`、是否写死）+ 作用/备注/请求示例，支持分页、关键字、方法与分级筛选 | `ops:route:list` |
 | GET | `/routes/policies` | 鉴权配置全量视图：当前值、代码默认值、可改性、失效的覆盖行 | `ops:route:list` |

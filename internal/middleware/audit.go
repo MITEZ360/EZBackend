@@ -133,7 +133,15 @@ func (w *bodyCapture) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-var sensitiveRe = regexp.MustCompile(`(?i)"(password|oldPassword|newPassword|secret|token|refreshToken|accessToken|totpSecret)"\s*:\s*"[^"]*"`)
+// sensitiveRe 匹配含敏感词的键，而不是枚举精确字段名。
+//
+// 枚举的问题在实际数据上立刻暴露：原来的列表里没有 apiKey / privateKey /
+// accessKeySecret，而支付配置与开放接口正用这些名字——它们会被原样写进
+// 审计表。键名是开放的（每个模块自己起），只能按子串识别。
+//
+// 只处理字符串值：`"tokenExpire": 3600` 这类数字没有泄漏风险，硬改成 "***"
+// 反而让审计记录失去意义。
+var sensitiveRe = regexp.MustCompile(`(?i)"[^"]*(password|passwd|pwd|secret|token|api_?key|private_?key|access_?key|credential)[^"]*"\s*:\s*"[^"]*"`)
 
 func sanitizeBody(b []byte) string {
 	if len(b) == 0 {

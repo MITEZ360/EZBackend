@@ -12,7 +12,7 @@ func init() {
 		Name:      "user",
 		Label:     "用户管理",
 		Desc:      "用户增删改查、角色分配、会话与重置密码",
-		DependsOn: []string{"role", "dept"},
+		DependsOn: []string{"role", "dept", "auth"},
 		Menus: []modulekit.Menu{
 			modulekit.DirSystem,
 			{ID: "m_user", Parent: "m_system", Name: "用户管理", Type: model.MenuPage, Path: "/system/user",
@@ -30,7 +30,13 @@ func init() {
 }
 
 func setup(c *modulekit.Context) error {
+	// 会话作废必须走认证模块：缓存由它持有，本模块直接改库会留下旧令牌。
+	sessions, err := modulekit.Need[modulekit.SessionAdmin](c, modulekit.TokenSessionAdmin)
+	if err != nil {
+		return err
+	}
 	svc := NewService(c.DB, c.Config, c.Log, c.Authz, nil)
+	svc.SetSessions(sessions)
 	// 会员模块的装配顺序不在本模块的控制范围内，等全部模块就绪后再接进来。
 	// 未启用会员模块时保持 nil，用户列表不展示等级，其余功能不受影响。
 	c.After(func(c *modulekit.Context) error {

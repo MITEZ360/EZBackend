@@ -1,19 +1,18 @@
 package pay
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/pkg/httpc"
 )
 
 const wechatUnifiedOrderURL = "https://api.mch.weixin.qq.com/pay/unifiedorder"
@@ -27,7 +26,7 @@ type wechatGateway struct {
 	apiKey    string
 	notifyURL string
 	signType  string
-	client    *http.Client
+	client    *httpc.Client
 }
 
 // newWechat 构造微信支付 V2 Native 扫码网关。
@@ -48,7 +47,7 @@ func newWechat(cfg config.WechatPay, notifyBase string) Gateway {
 		apiKey:    cfg.APIKey,
 		notifyURL: notifyURL,
 		signType:  signType,
-		client:    &http.Client{Timeout: 15 * time.Second},
+		client:    httpc.New("pay.wechat", 15*time.Second),
 	}
 }
 
@@ -79,21 +78,13 @@ func (g *wechatGateway) Charge(ctx context.Context, in Charge) (*Result, error) 
 	}
 	m["sign"] = g.sign(m)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, wechatUnifiedOrderURL,
-		bytes.NewReader([]byte(MapToXML(m))))
-	if err != nil {
-		return nil, fmt.Errorf("构造微信支付请求失败: %w", err)
-	}
-	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
+	header := http.Header{}
+	header.Set("Content-Type", "text/xml; charset=utf-8")
 
-	resp, err := g.client.Do(req)
+	// 统一出站客户端：链路注入与耗时指标在这里完成。
+	body, _, err := g.client.Do(ctx, http.MethodPost, wechatUnifiedOrderURL, header, []byte(MapToXML(m)))
 	if err != nil {
 		return nil, fmt.Errorf("请求微信支付失败: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, fmt.Errorf("读取微信支付响应失败: %w", err)
 	}
 	got, err := XMLToMap(body)
 	if err != nil {

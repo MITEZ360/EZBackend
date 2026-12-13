@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fmtNumber } from '@/utils/format'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { newsCategoryApi } from '@/api/news'
@@ -169,7 +170,7 @@ async function remove(row: NewsCategory) {
 
         <el-table-column :label="$t('资讯数')" width="110" align="right">
           <template #default="{ row }">
-            <span class="mono">{{ row.articleCount.toLocaleString() }}</span>
+            <span class="mono">{{ fmtNumber(row.articleCount) }}</span>
           </template>
         </el-table-column>
 

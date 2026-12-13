@@ -241,7 +241,9 @@ func TestRollback(t *testing.T) {
 	})
 	inst, _ := e.Start(context.Background(), StartInput{FlowKey: "expense", InitiatorID: users[2].ID})
 	first := tasksOf(t, db, inst.ID)[0]
-	e.HandleTask(context.Background(), first.ID, TaskInput{Action: model.TaskActApprove})
+	if err := e.HandleTask(context.Background(), first.ID, TaskInput{Action: model.TaskActApprove}); err != nil {
+		t.Fatalf("审批失败: %v", err)
+	}
 	if err := e.Rollback(context.Background(), inst.ID, "n1", "材料不全", users[1].ID); err != nil {
 		t.Fatal(err)
 	}

@@ -28,6 +28,9 @@ type Claims struct {
 	Super     bool     `json:"super,omitempty"`
 	SessionID string   `json:"sid,omitempty"`
 	TokenType string   `json:"typ,omitempty"`
+	// PasswordReset 随令牌下发，让中间件不必每请求查库就能判断「必须先改密」。
+	// 改密会撤销全部会话，因此旧令牌不会带着过期的标记继续用。
+	PasswordReset bool `json:"pr,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -140,6 +143,8 @@ type Identity struct {
 	Kind      string              `json:"kind,omitempty"`
 	APIKeyID  string              `json:"apiKeyId,omitempty"`
 	Perms     map[string]struct{} `json:"-"`
+	// PasswordReset 见 Claims 同名字段：由 parseUser 从令牌搬过来。
+	PasswordReset bool `json:"-"`
 }
 
 // IsService 判断是否为机器身份（API 密钥调用）。

@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { CopyDocument, Plus, Refresh } from '@element-plus/icons-vue'
 import { apikeyApi, type APIKeyPayload, type IssuedKey } from '@/api/apikey'
 import type { APIKeyRow } from '@/api/types'
-import { fmtTime as formatTime } from '@/utils/format'
+import { copyText, fmtTime as formatTime } from '@/utils/format'
 
 const { t } = useI18n()
 
@@ -169,11 +169,10 @@ function showIssued(res: IssuedKey, title: string) {
 
 async function copyPlain() {
   if (!issued.value) return
-  try {
-    await navigator.clipboard.writeText(issued.value.plain)
+  if (await copyText(issued.value.plain)) {
     copied.value = true
     ElMessage.success(t('已复制'))
-  } catch {
+  } else {
     ElMessage.warning(t('浏览器拒绝访问剪贴板，请手动选中复制'))
   }
 }

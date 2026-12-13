@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { fmtTime } from '@/utils/format'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Download, Plus, Refresh, RefreshLeft, Upload, View } from '@element-plus/icons-vue'
 import {
@@ -31,11 +32,11 @@ const pending = computed(() => migration.value?.status?.pending ?? 0)
 const currentVersion = computed(() => migration.value?.status?.current ?? 0)
 const latestVersion = computed(() => migration.value?.status?.latest ?? 0)
 
+// 走统一时间格式化：页面自己按 zh-CN 拼会绕开用户设置的显示时区，
+// 同一份数据在"系统设置里换了时区"之后仍显示旧的墙钟时间。
 function fmt(iso?: string) {
   if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('zh-CN', { hour12: false })
+  return fmtTime(iso)
 }
 
 function fmtSize(n: number) {

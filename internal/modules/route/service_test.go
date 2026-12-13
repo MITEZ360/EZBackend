@@ -303,8 +303,12 @@ func TestRollbackCreatesNewRevision(t *testing.T) {
 		t.Fatalf("回滚备注应可追溯，实际 %q", rolled.Note)
 	}
 	var back, before gov.RoutePayload
-	json.Unmarshal(rolled.Payload, &back)
-	json.Unmarshal(r1.Payload, &before)
+	if err := json.Unmarshal(rolled.Payload, &back); err != nil {
+		t.Fatalf("解析回滚载荷失败: %v", err)
+	}
+	if err := json.Unmarshal(r1.Payload, &before); err != nil {
+		t.Fatalf("解析原始载荷失败: %v", err)
+	}
 	if len(back.Routes) != len(before.Routes) || back.Routes[0].Prefix != before.Routes[0].Prefix {
 		t.Fatalf("回滚载荷应回到 r%d: %+v", r1.Revision, back.Routes)
 	}

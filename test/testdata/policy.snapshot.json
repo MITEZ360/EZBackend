@@ -1,0 +1,1657 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/open/v1/news",
+    "module": "news",
+    "kind": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/api/open/v1/news/:id",
+    "module": "news",
+    "kind": "public"
+  },
+  {
+    "method": "POST",
+    "path": "/api/open/v1/news/batch",
+    "module": "news",
+    "kind": "api_key",
+    "perm": "news:ingest"
+  },
+  {
+    "method": "GET",
+    "path": "/api/open/v1/news/meta",
+    "module": "news",
+    "kind": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/api/open/v1/whoami",
+    "module": "apikey",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/api-keys",
+    "module": "apikey",
+    "kind": "perm",
+    "perm": "system:apikey:list",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/api-keys",
+    "module": "apikey",
+    "kind": "perm",
+    "perm": "system:apikey:create",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/api-keys/:id",
+    "module": "apikey",
+    "kind": "perm",
+    "perm": "system:apikey:delete",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/api-keys/:id",
+    "module": "apikey",
+    "kind": "perm",
+    "perm": "system:apikey:update",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/api-keys/:id/rotate",
+    "module": "apikey",
+    "kind": "perm",
+    "perm": "system:apikey:rotate",
+    "fixed": true
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/v1/api-keys/:id/status",
+    "module": "apikey",
+    "kind": "perm",
+    "perm": "system:apikey:update",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/api-keys/scopes",
+    "module": "apikey",
+    "kind": "perm",
+    "perm": "system:apikey:list",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/captcha",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/login",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/logout",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/auth/password",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/auth/preferences",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/profile",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/auth/profile",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/refresh",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/sessions",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/auth/sessions/:id",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/totp/disable",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/totp/enable",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/totp/recovery",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/totp/setup",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/verification",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/cache/flush",
+    "module": "cacheadmin",
+    "kind": "perm",
+    "perm": "ops:cache:flush"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/cache/keys",
+    "module": "cacheadmin",
+    "kind": "perm",
+    "perm": "ops:cache:delete"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/cache/keys",
+    "module": "cacheadmin",
+    "kind": "perm",
+    "perm": "ops:cache:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/cache/overview",
+    "module": "cacheadmin",
+    "kind": "perm",
+    "perm": "ops:cache:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/configs",
+    "module": "config",
+    "kind": "perm",
+    "perm": "system:config:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/configs",
+    "module": "config",
+    "kind": "perm",
+    "perm": "system:config:update"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/configs/:id",
+    "module": "config",
+    "kind": "perm",
+    "perm": "system:config:update"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/configs/:id",
+    "module": "config",
+    "kind": "perm",
+    "perm": "system:config:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/dashboard/overview",
+    "module": "dashboard",
+    "kind": "perm",
+    "perm": "dashboard:view"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/depts",
+    "module": "dept",
+    "kind": "perm",
+    "perm": "system:dept:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/depts/:id",
+    "module": "dept",
+    "kind": "perm",
+    "perm": "system:dept:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/depts/:id",
+    "module": "dept",
+    "kind": "perm",
+    "perm": "system:dept:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/depts/tree",
+    "module": "dept",
+    "kind": "perm",
+    "perm": "system:dept:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/dicts/items",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/dicts/items/:id",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/dicts/items/:id",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/dicts/types",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/dicts/types",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:create"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/dicts/types/:code/items",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:list"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/dicts/types/:id",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/dicts/types/:id",
+    "module": "dict",
+    "kind": "perm",
+    "perm": "system:dict:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/environments",
+    "module": "environment",
+    "kind": "perm",
+    "perm": "system:env:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/environments",
+    "module": "environment",
+    "kind": "perm",
+    "perm": "system:env:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/environments/:id",
+    "module": "environment",
+    "kind": "perm",
+    "perm": "system:env:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/environments/:id",
+    "module": "environment",
+    "kind": "perm",
+    "perm": "system:env:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/environments/local-ips",
+    "module": "environment",
+    "kind": "perm",
+    "perm": "system:env:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/environments/switchable",
+    "module": "environment",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/exports/users",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:export",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/files",
+    "module": "file",
+    "kind": "perm",
+    "perm": "ops:file:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/files",
+    "module": "file",
+    "kind": "perm",
+    "perm": "ops:file:upload"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/files/:id",
+    "module": "file",
+    "kind": "perm",
+    "perm": "ops:file:delete"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/files/:id/download",
+    "module": "file",
+    "kind": "perm",
+    "perm": "ops:file:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/flow-delegates",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:delegate:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-delegates",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:delegate:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/flow-delegates/:id",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:delegate:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/flow-delegates/:id",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:delegate:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/flow-instances",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:instance:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-instances",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:instance:create"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/flow-instances/:id",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:instance:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-instances/:id/cancel",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:instance:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-instances/:id/rollback",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:instance:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/flow-tasks",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/flow-tasks/:id",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-tasks/:id/addsign",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-tasks/:id/approve",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-tasks/:id/reject",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-tasks/:id/removesign",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-tasks/:id/transfer",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:approve"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flow-tasks/timeout-scan",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:task:approve"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/flows",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:def:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/flows",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:def:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/flows/:id",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:def:delete"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/flows/:id",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:def:list"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/flows/:id",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:def:update"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/flows/:id/status",
+    "module": "flow",
+    "kind": "perm",
+    "perm": "flow:def:update"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/frontend/events",
+    "module": "monitor",
+    "kind": "public"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/config/items",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/config/items",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:update"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/gov/config/items/:id",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/config/namespaces",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/config/namespaces",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:update"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/gov/config/namespaces/:id",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:update"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/config/publish",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:publish"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/config/releases",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/config/releases/:id/rollback",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:rollback"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/instances",
+    "module": "registry",
+    "kind": "perm",
+    "perm": "registry:service:list"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/gov/instances/:id",
+    "module": "registry",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/gov/instances/:id/status",
+    "module": "registry",
+    "kind": "perm",
+    "perm": "registry:instance:update"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/instances/drain",
+    "module": "registry",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/instances/heartbeat",
+    "module": "registry",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/instances/register",
+    "module": "registry",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/releases",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:release:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/releases/:id/promote",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:rule:publish"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/releases/:id/rollback",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:release:rollback"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/routes",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:rule:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/routes",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:rule:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/gov/routes/:id",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:rule:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/gov/routes/:id",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:rule:update"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/routes/compile",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:rule:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/routes/publish",
+    "module": "route",
+    "kind": "perm",
+    "perm": "route:rule:publish"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/services",
+    "module": "registry",
+    "kind": "perm",
+    "perm": "registry:service:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/gov/services",
+    "module": "registry",
+    "kind": "perm",
+    "perm": "registry:service:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/gov/services/:id",
+    "module": "registry",
+    "kind": "perm",
+    "perm": "registry:service:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/gov/services/:id",
+    "module": "registry",
+    "kind": "perm",
+    "perm": "registry:service:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/gov/versions",
+    "module": "registry",
+    "kind": "perm",
+    "perm": "registry:service:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/imports/users",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:create",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/imports/users/template",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:create",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/jobs",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/jobs",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/jobs/:id",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/jobs/:id",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:update"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/jobs/:id/run",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:run"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/jobs/:id/status",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/jobs/handlers",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/jobs/logs",
+    "module": "job",
+    "kind": "perm",
+    "perm": "ops:job:list"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/logs/login",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:loginlog:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/logs/login",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:loginlog:list"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/logs/operation",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:oplog:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/logs/operation",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:oplog:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/logs/operation/:id",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:oplog:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/logs/trace/:traceId",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:oplog:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/backups",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/backups",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/maintenance/backups/:name",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:delete"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/backups/:name/download",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/backups/:name/meta",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/backups/:name/restore",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:restore"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/backups/:name/verify",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/migrations",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/migrations/down",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:restore"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/maintenance/migrations/up",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:restore"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/maintenance/prune-plan",
+    "module": "maintenance",
+    "kind": "perm",
+    "perm": "ops:backup:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/membership/catalog",
+    "module": "membership",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/membership/levels",
+    "module": "membership",
+    "kind": "perm",
+    "perm": "system:membership:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/membership/levels",
+    "module": "membership",
+    "kind": "perm",
+    "perm": "system:membership:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/membership/levels/:id",
+    "module": "membership",
+    "kind": "perm",
+    "perm": "system:membership:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/membership/levels/:id",
+    "module": "membership",
+    "kind": "perm",
+    "perm": "system:membership:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/membership/me",
+    "module": "membership",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/menus",
+    "module": "menu",
+    "kind": "perm",
+    "perm": "system:menu:list",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/menus",
+    "module": "menu",
+    "kind": "perm",
+    "perm": "system:menu:create",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/menus/:id",
+    "module": "menu",
+    "kind": "perm",
+    "perm": "system:menu:delete",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/menus/:id",
+    "module": "menu",
+    "kind": "perm",
+    "perm": "system:menu:update",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/menus/tree",
+    "module": "menu",
+    "kind": "perm",
+    "perm": "system:menu:list",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/messages",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/messages/:id",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/messages/:id",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/messages/:id/read",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/messages/batch-delete",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/messages/read",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/messages/read-all",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/messages/recent",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/messages/send",
+    "module": "message",
+    "kind": "perm",
+    "perm": "system:message:send"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/messages/sent",
+    "module": "message",
+    "kind": "perm",
+    "perm": "system:message:list"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/messages/sent/:id",
+    "module": "message",
+    "kind": "perm",
+    "perm": "system:message:delete"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/messages/unread-count",
+    "module": "message",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/monitor/overview",
+    "module": "monitor",
+    "kind": "perm",
+    "perm": "ops:monitor:view"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/monitor/restart",
+    "module": "monitor",
+    "kind": "perm",
+    "perm": "ops:monitor:restart"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/monitor/routes",
+    "module": "monitor",
+    "kind": "perm",
+    "perm": "ops:monitor:view"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/monitor/system",
+    "module": "monitor",
+    "kind": "perm",
+    "perm": "ops:monitor:view"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/news",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/news-categories",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/news-categories",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:category"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/news-categories/:id",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/news-categories/:id",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:category"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/news-sources",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/news-sources",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:source"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/news-sources/:id",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:delete"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/news-sources/:id",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:source"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/news/:id",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:delete"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/news/:id",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:view"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/news/:id",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:edit"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/news/:id/status",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:edit"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/news/cleanup",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:cleanup"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/news/stats",
+    "module": "news",
+    "kind": "perm",
+    "perm": "content:news:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/notices",
+    "module": "notice",
+    "kind": "perm",
+    "perm": "system:notice:list"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/notices",
+    "module": "notice",
+    "kind": "perm",
+    "perm": "system:notice:create"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/notices/:id",
+    "module": "notice",
+    "kind": "perm",
+    "perm": "system:notice:delete"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/notices/:id",
+    "module": "notice",
+    "kind": "perm",
+    "perm": "system:notice:list"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/notices/:id",
+    "module": "notice",
+    "kind": "perm",
+    "perm": "system:notice:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/oauth/authorize/:name",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/oauth/bind/:name",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/oauth/bindings",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/oauth/bindings/:name",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/oauth/callback/:name",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/oauth/providers",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/online/sessions",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:online:list"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/online/sessions/:id",
+    "module": "audit",
+    "kind": "perm",
+    "perm": "ops:online:list"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ops/cluster/commands",
+    "module": "cluster",
+    "kind": "perm",
+    "perm": "ops:cluster:view"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ops/cluster/dispatch",
+    "module": "cluster",
+    "kind": "perm",
+    "perm": "ops:cluster:operate"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ops/cluster/nodes",
+    "module": "cluster",
+    "kind": "perm",
+    "perm": "ops:cluster:view"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/ops/config/items",
+    "module": "configcenter",
+    "kind": "perm",
+    "perm": "ops:config:view"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/ops/config/items",
+    "module": "configcenter",
+    "kind": "perm",
+    "perm": "ops:config:update"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/ops/config/reload",
+    "module": "configcenter",
+    "kind": "perm",
+    "perm": "ops:config:reload"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/options/depts",
+    "module": "dept",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/options/roles",
+    "module": "role",
+    "kind": "self"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/options/users",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:list",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/public/config",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/public/configs",
+    "module": "config",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/public/dicts/:code",
+    "module": "dict",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/public/environment",
+    "module": "environment",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/public/notices",
+    "module": "notice",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/roles",
+    "module": "role",
+    "kind": "perm",
+    "perm": "system:role:list",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/roles",
+    "module": "role",
+    "kind": "perm",
+    "perm": "system:role:create",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/roles/:id",
+    "module": "role",
+    "kind": "perm",
+    "perm": "system:role:delete",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/roles/:id",
+    "module": "role",
+    "kind": "perm",
+    "perm": "system:role:list",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/roles/:id",
+    "module": "role",
+    "kind": "perm",
+    "perm": "system:role:update",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/roles/:id/menus",
+    "module": "role",
+    "kind": "perm",
+    "perm": "system:role:list",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/roles/:id/menus",
+    "module": "role",
+    "kind": "perm",
+    "perm": "system:role:assign",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/routes",
+    "module": "routemanage",
+    "kind": "perm",
+    "perm": "ops:route:list"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/routes/policies",
+    "module": "routemanage",
+    "kind": "perm",
+    "perm": "ops:route:update",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/routes/policies",
+    "module": "routemanage",
+    "kind": "perm",
+    "perm": "ops:route:list"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/routes/policies",
+    "module": "routemanage",
+    "kind": "perm",
+    "perm": "ops:route:update",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/theme/default",
+    "module": "config",
+    "kind": "perm",
+    "perm": "system:config:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/theme/default",
+    "module": "config",
+    "kind": "perm",
+    "perm": "system:config:list"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/theme/default",
+    "module": "config",
+    "kind": "perm",
+    "perm": "system:config:update"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/users",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:list",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/users",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:create",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/users/:id",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:delete",
+    "fixed": true
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/users/:id",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:list",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/users/:id",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:update",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/users/:id/membership",
+    "module": "membership",
+    "kind": "perm",
+    "perm": "system:user:grant-membership"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/users/:id/membership",
+    "module": "membership",
+    "kind": "perm",
+    "perm": "system:user:grant-membership"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/users/:id/password",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:reset",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/users/:id/roles",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:update",
+    "fixed": true
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/users/:id/status",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:update",
+    "fixed": true
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/users/:id/totp",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:reset-totp",
+    "fixed": true
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/users/batch-delete",
+    "module": "user",
+    "kind": "perm",
+    "perm": "system:user:delete",
+    "fixed": true
+  }
+]

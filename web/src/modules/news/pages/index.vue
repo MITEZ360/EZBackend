@@ -7,7 +7,7 @@ import { newsApi, newsCategoryApi, newsSourceApi } from '@/api/news'
 import type { NewsArticle, NewsCategory, NewsSource, NewsStats } from '@/api/types'
 import ContentEditor from '@/components/ContentEditor.vue'
 import { formatLabel, renderContent, type ContentFormat } from '@/utils/content'
-import { fmtTime } from '@/utils/format'
+import { fmtNumber, fmtTime } from '@/utils/format'
 
 const { t } = useI18n()
 
@@ -280,15 +280,15 @@ function sourceOf(code: string) {
     <div class="stat-row">
       <div class="stat-item">
         <span>{{ $t('窗口内总量') }}</span>
-        <strong>{{ (stats?.total ?? 0).toLocaleString() }}</strong>
+        <strong>{{ fmtNumber(stats?.total ?? 0) }}</strong>
       </div>
       <div class="stat-item">
         <span>{{ $t('今日入库') }}</span>
-        <strong>{{ (stats?.today ?? 0).toLocaleString() }}</strong>
+        <strong>{{ fmtNumber(stats?.today ?? 0) }}</strong>
       </div>
       <div class="stat-item">
         <span>{{ $t('近 24 小时') }}</span>
-        <strong>{{ (stats?.last24h ?? 0).toLocaleString() }}</strong>
+        <strong>{{ fmtNumber(stats?.last24h ?? 0) }}</strong>
       </div>
       <div class="stat-item">
         <span>{{ $t('分类数') }}</span>

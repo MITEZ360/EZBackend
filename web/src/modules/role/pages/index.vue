@@ -7,6 +7,7 @@ import { menuApi, roleApi, type RolePayload } from '@/api/system'
 import type { MenuNode, RoleRow } from '@/api/types'
 import { fmtTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
+import { usePagedList } from '@/composables/usePagedList'
 
 const auth = useAuthStore()
 const { t } = useI18n()
@@ -21,41 +22,33 @@ const DATA_SCOPES = computed(() => [
 
 const scopeMap = computed(() => new Map(DATA_SCOPES.value.map((s) => [s.value, s])))
 
-const rows = ref<RoleRow[]>([])
-const total = ref(0)
-const loading = ref(false)
-const query = reactive({
-  page: 1,
-  page_size: 10,
-  keyword: '',
-  status: undefined as number | undefined,
+// 分页、竞态与越界回退由 usePagedList 统一处理，页面只声明"取哪一页"。
+const {
+  rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters,
+} = usePagedList<RoleRow, { keyword: string; status?: number }>({
+  fetcher: (p) =>
+    roleApi.list({
+      page: p.page,
+      page_size: p.page_size,
+      keyword: p.keyword || undefined,
+      status: p.status,
+    }),
+  filters: { keyword: '', status: undefined },
+  pageSize: 10,
 })
 
-async function load() {
-  loading.value = true
-  try {
-    const res = await roleApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      status: query.status,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
+/**
+ * 删除后决定要不要翻页。
+ *
+ * 这是唯一需要页面参与的分页决策：删掉当前页最后一条时应当回退一页，
+ * 否则会停在空页上。el-pagination 已经把页码改好了，调用 changePage 取数。
+ */
+async function afterRemove() {
+  if (rows.value.length === 1 && pager.page > 1) {
+    await changePage(pager.page - 1)
+    return
   }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.status = undefined
-  reload()
+  await load()
 }
 
 /* -------------------------------------------------------------- 新增编辑 */
@@ -221,8 +214,7 @@ async function removeRole(row: RoleRow) {
   }
   await roleApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
-  load()
+  await afterRemove()
 }
 
 function scopeLabel(v: number) {
@@ -254,7 +246,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索角色名称 / 编码')"
             :prefix-icon="Search"
             clearable
@@ -263,7 +255,7 @@ onMounted(load)
             @clear="reload"
           />
           <el-select
-            v-model="query.status"
+            v-model="filters.status"
             :placeholder="$t('全部状态')"
             clearable
             style="width: 118px"
@@ -273,7 +265,7 @@ onMounted(load)
             <el-option :label="$t('停用')" :value="0" />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" circle :title="$t('刷新')" @click="load" />
@@ -364,13 +356,13 @@ onMounted(load)
       <div class="pager">
         <span class="total">{{ $t('共 {count} 个角色', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           layout="prev, pager, next"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

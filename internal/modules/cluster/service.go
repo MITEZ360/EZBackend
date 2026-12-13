@@ -387,7 +387,7 @@ func (s *Service) rollup(ctx context.Context, commandID string) {
 	s.db.WithContext(ctx).Model(&model.ClusterCommandTarget{}).Where("command_id = ? AND status = ?", commandID, StatusFailed).Count(&failed)
 	s.db.WithContext(ctx).Model(&model.ClusterCommandTarget{}).Where("command_id = ? AND status IN ?", commandID, []string{StatusPending, StatusRunning}).Count(&running)
 
-	status := StatusRunning
+	var status string
 	switch {
 	case running > 0:
 		status = StatusRunning

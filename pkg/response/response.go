@@ -12,11 +12,22 @@ import (
 )
 
 // Body 是统一响应体。
+//
+// 成功响应只有 code/message/data/traceId；错误响应额外带 RFC 7807
+// Problem Details 的四段（type/title/status/instance），Content-Type 为
+// application/problem+json。保留自有 code/message 是为了不破坏既有前端与
+// 国内习惯的数字业务码，额外字段让标准客户端（按 RFC 7807 解析的）也能读。
 type Body struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
 	TraceID string `json:"traceId,omitempty"`
+
+	// RFC 7807 Problem Details
+	Type     string `json:"type,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Status   int    `json:"status,omitempty"`
+	Instance string `json:"instance,omitempty"`
 }
 
 // PageData 是分页数据的标准结构。
@@ -109,18 +120,72 @@ func PageOK(c *gin.Context, list any, total int64, page, pageSize int) {
 	OK(c, Page(list, total, page, pageSize))
 }
 
+// PageOKWith 在标准分页体上附加字段，供「列表 + 汇总统计」一类接口使用。
+//
+// 为什么不用给 PageData 加字段：附加项因接口而异（分组枚举、各类计数），
+// 塞进标准结构会把「分页」和「业务汇总」两种语义混在一个类型里，后来者
+// 分不清哪些字段是分页契约、哪些是某个接口的私货。
+//
+// 附加字段与分页字段同名时忽略附加项：list/total/page/pageSize/pages 是契约，
+// 不允许被调用方覆盖。
+func PageOKWith(c *gin.Context, list any, total int64, page, pageSize int, extra map[string]any) {
+	if len(extra) == 0 {
+		PageOK(c, list, total, page, pageSize)
+		return
+	}
+	pd := Page(list, total, page, pageSize)
+	out := map[string]any{
+		"list": pd.List, "total": pd.Total, "page": pd.Page,
+		"pageSize": pd.PageSize, "pages": pd.Pages,
+	}
+	for k, v := range extra {
+		if _, reserved := out[k]; reserved {
+			continue
+		}
+		out[k] = v
+	}
+	OK(c, out)
+}
+
 // Fail 输出错误响应；HTTP 状态与业务码均可被前端与网关识别。
 // 文案按请求语言翻译；未收录的译文原样返回中文，不影响存量接口。
 func Fail(c *gin.Context, err error) {
 	e := errs.From(err)
-	c.AbortWithStatusJSON(e.Status, Body{
-		Code: e.Code, Message: i18n.T(c, e.Message), Data: e.Details, TraceID: TraceID(c),
+	msg := i18n.T(c, e.Message)
+	writeProblem(c, e.Status, Body{
+		Code: e.Code, Message: msg, Data: e.Details, TraceID: TraceID(c),
+		Type: errorType(e.Code), Title: msg, Status: e.Status, Instance: c.Request.URL.Path,
 	})
 }
 
 // FailMsg 输出指定业务码的错误。
 func FailMsg(c *gin.Context, status, code int, msg string) {
-	c.AbortWithStatusJSON(status, Body{Code: code, Message: i18n.T(c, msg), TraceID: TraceID(c)})
+	text := i18n.T(c, msg)
+	writeProblem(c, status, Body{
+		Code: code, Message: text, TraceID: TraceID(c),
+		Type: errorType(code), Title: text, Status: status, Instance: c.Request.URL.Path,
+	})
+}
+
+// writeProblem 按 RFC 7807 输出错误响应。
+//
+// Content-Type 用 application/problem+json 而不是 application/json：标准客户端
+// 据此决定是否按 Problem Details 解析。gin 的 JSON 渲染在 Content-Type 已设置时
+// 不会覆盖，所以先写头。
+func writeProblem(c *gin.Context, status int, body Body) {
+	c.Header("Content-Type", "application/problem+json; charset=utf-8")
+	c.AbortWithStatusJSON(status, body)
+}
+
+// errorType 生成问题类型 URI。
+//
+// RFC 7807 允许相对 URI 引用，默认值是 about:blank（表示「没有更具体的类型」）。
+// 这里用 /errors/<code>：稳定、可枚举，客户端能据此分支，又不绑定域名。
+func errorType(code int) string {
+	if code == 0 {
+		return "about:blank"
+	}
+	return "/errors/" + strconv.Itoa(code)
 }
 
 // NoContent 输出 204。

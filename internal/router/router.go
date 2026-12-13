@@ -48,9 +48,12 @@ type Deps struct {
 	DB      *gorm.DB
 	Cache   cache.Cache
 	Limiter cache.Limiter
-	Storage *storage.Manager
-	JWT     *authn.Manager
-	Authz   *authz.Loader
+	// AuthLimiter 是认证入口的独立额度（登录/验证码/刷新/第三方回调）。
+	// 与 Limiter 分开是为了让「挡撞库」和「挡刷接口」用两套阈值，互不牵连。
+	AuthLimiter cache.Limiter
+	Storage     *storage.Manager
+	JWT         *authn.Manager
+	Authz       *authz.Loader
 	// Gateway 非空时按网关模式装配：仅保留健康检查、指标、静态资源与转发规则。
 	Gateway *micro.Gateway
 	// Gov 是治理面控制服务；mono/service 形态由框架注入，gateway 形态为 nil。
@@ -76,9 +79,22 @@ func New(d Deps) *gin.Engine {
 	e.RemoveExtraSlash = true
 
 	e.ContextWithFallback = true
-	_ = e.SetTrustedProxies(nil)
-	if d.Cfg.Server.TrustProxy {
+	// 可信代理必须按网段配置，不能靠布尔开关：
+	// 不信任任何代理时，网关后的请求 IP 全是网关地址（全站一个限流桶）；
+	// 信任任意来源时，攻击者换一个 X-Forwarded-For 就换一份额度。
+	switch {
+	case len(d.Cfg.Server.TrustedProxies) > 0:
+		if err := e.SetTrustedProxies(d.Cfg.Server.TrustedProxies); err != nil {
+			d.Log.Warn("trusted_proxies 配置无效，已退回不信任任何代理", zap.Error(err))
+			_ = e.SetTrustedProxies(nil)
+		}
+	case d.Cfg.Server.TrustProxy:
+		// 兼容旧配置：显式开启时才信任所有来源，并在日志里提醒换成网段
+		d.Log.Warn("server.trust_proxy=true 会信任任意来源的 X-Forwarded-For，" +
+			"攻击者可以伪造来源 IP 绕过限流；请改用 server.trusted_proxies 指定网段")
 		_ = e.SetTrustedProxies([]string{"0.0.0.0/0"})
+	default:
+		_ = e.SetTrustedProxies(nil)
 	}
 
 	e.Use(
@@ -129,7 +145,7 @@ func New(d Deps) *gin.Engine {
 				return
 			}
 			if err := d.GovReload(); err != nil {
-				c.Error(err)
+				_ = c.Error(err)
 				response.Fail(c, errs.Internal("刷新治理配置失败").WithCause(err))
 				return
 			}
@@ -161,6 +177,10 @@ func New(d Deps) *gin.Engine {
 	if limiter == nil {
 		limiter = cache.NewLimiter(d.Cache, d.Cfg.RateLimit.RPS, d.Cfg.RateLimit.Burst)
 	}
+	// 匿名请求的双桶：IP 硬上限 + IP+设备指纹细分。IP 额度必须更大，
+	// 否则设备桶会先撞，硬上限就形同虚设。
+	ipLimiter := cache.NewLimiter(d.Cache, d.Cfg.RateLimit.IPRPS, d.Cfg.RateLimit.IPBurst)
+	deviceLimiter := cache.NewLimiter(d.Cache, d.Cfg.RateLimit.DeviceRPS, d.Cfg.RateLimit.DeviceBurst)
 
 	// 路由鉴权声明在这里汇总：模块只写 routekit.Perm/Self/Anon/APIKey，
 	// 判定统一由 AuthGate 按「后台覆盖 ?? 代码默认」完成。
@@ -187,14 +207,22 @@ func New(d Deps) *gin.Engine {
 	// 使用动态版本：管理端调整限流阈值后无需重启即可生效。
 	v1 := e.Group("/api/v1")
 	public := v1.Group("", gate,
-		middleware.RateLimitDynamic(limiter, d.Cfg.Server.TrustProxy, false))
+		middleware.SensitiveRateLimit(d.AuthLimiter, d.Cfg.Server.TrustProxy, reg),
+		middleware.RateLimitDynamic(middleware.RateLimitDeps{
+			Limiter: limiter, IP: ipLimiter, Device: deviceLimiter,
+			TrustProxy: d.Cfg.Server.TrustProxy,
+		}))
 	for _, rg := range d.Modules.PublicRoutes() {
 		rg.Fn(routekit.NewRouter(public, reg, routekit.GroupPublic, rg.Module))
 	}
 
 	// ---- 登录后接口：认证之后按用户维度限流 ----
 	authed := v1.Group("", gate,
-		middleware.RateLimitDynamic(limiter, d.Cfg.Server.TrustProxy, true),
+		middleware.RequirePasswordChanged(),
+		middleware.RateLimitDynamic(middleware.RateLimitDeps{
+			Limiter: limiter, IP: ipLimiter, Device: deviceLimiter,
+			TrustProxy: d.Cfg.Server.TrustProxy, ByUser: true,
+		}),
 		middleware.Audit(d.Modules.Auditor, d.Modules.Events))
 	for _, rg := range d.Modules.AuthedRoutes() {
 		rg.Fn(routekit.NewRouter(authed, reg, routekit.GroupAuthed, rg.Module))
@@ -206,7 +234,10 @@ func New(d Deps) *gin.Engine {
 		// 敞开给爬虫。带密钥的请求按密钥维度计（user_id 为 ak:<id>），
 		// 匿名请求回落到 IP 维度。
 		open := e.Group("/api/open/v1", gate,
-			middleware.RateLimitDynamic(limiter, d.Cfg.Server.TrustProxy, true))
+			middleware.RateLimitDynamic(middleware.RateLimitDeps{
+				Limiter: limiter, IP: ipLimiter, Device: deviceLimiter,
+				TrustProxy: d.Cfg.Server.TrustProxy, ByUser: true,
+			}))
 		for _, rg := range d.Modules.OpenRoutes() {
 			rg.Fn(routekit.NewRouter(open, reg, routekit.GroupOpen, rg.Module))
 		}
@@ -264,10 +295,10 @@ func (d Deps) healthRoutes(e *gin.Engine) {
 		if d.Life != nil && d.Life.Draining() {
 			c.Header("Connection", "close")
 			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"ready":      false,
-				"draining":   true,
-				"inflight":   d.Life.Inflight(),
-				"drainSince": d.Life.DrainSince().Format(time.RFC3339),
+				"ready":          false,
+				"draining":       true,
+				"activeRequests": d.Life.Inflight(),
+				"drainSince":     d.Life.DrainSince().Format(time.RFC3339),
 			})
 			return
 		}

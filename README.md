@@ -30,7 +30,7 @@
 | 资源占用 | 单二进制、纯 Go SQLite 驱动（零 CGO）、静态资源内嵌 | 空闲进程约 **26MB** 内存、**18** 个 goroutine |
 | 请求速度 | 权限点/字典/参数短时缓存、批量填充避免 N+1、预编译语句 | 列表接口约 **0.45ms**（SQLite，单核） |
 | 日志记录全 | Zap JSON 结构化日志 + 访问日志 + 慢请求 + 操作审计 + 登录日志 | 可落到 ELK/Loki，按 traceId 串联 |
-| 业务覆盖 | 16 个业务模块、159 条 REST 接口、26 个页面、6 个内置任务执行器 | 覆盖中小企业通用后台需求 |
+| 业务覆盖 | 29 个可装配模块、231 条 REST 接口、39 个控制台页面、6 个内置任务执行器 | 覆盖中小企业通用后台需求 |
 | 上线保障 | 版本化迁移与回滚、定时备份与校验恢复、Swagger 自动接口文档 | 发布流程可控，不靠手写脚本 |
 | 部署弹性 | `mono` / `gateway` / `service` 三种形态同一份代码 | 从 1 台机器平滑演进到微服务 |
 | 升级切换 | 控制面按版本加权分流 + 进程两阶段终止排空 | 灰度放量、秒级回滚，在途请求不中断 |
@@ -40,17 +40,39 @@
 熔断用 sony/gobreaker、指标用 Prometheus client、**迁移用 goose、OAuth2 用 golang.org/x/oauth2、
 接口文档用 swaggo/swag**。框架只做**装配与约定**，不重复造轮子。
 
+### 事实基线
+
+<!-- stats:begin -->
+| 指标 | 数值 |
+| --- | --- |
+| 可装配模块 | 29 |
+| 默认发行版模块 | 27 |
+| Base 发行版模块 | 19 |
+| 治理面发行版模块 | 21 |
+| 内容发行版模块 | 21 |
+| REST 接口 | 234 |
+| 控制台页面 | 39 |
+<!-- stats:end -->
+
+这七行不靠手写维护：`scripts/check_docs.py` 从模块注册表、产品装配结果、
+接口鉴权快照与前端页面目录重新计算后逐行比对，不一致时 `make verify` 直接失败。
+改代码的人同步这七行即可，不需要在正文里到处找数字。
+
 ---
 
 ## 2. 30 秒跑起来
 
 ```bash
-# 依赖：Go 1.21+，以及 pnpm（仅构建前端时用，运行时不需要 Node）
-make build            # 先 pnpm build 产出 web/dist，再编译；产物 bin/tenon 约 35MB
+# 依赖：Go 1.26+，以及 pnpm（仅构建前端时用，运行时不需要 Node）
+make build            # 先 pnpm build 产出 web/dist，再编译；产物 bin/tenon 约 64MB（含内嵌前端）
 ./bin/tenon            # 默认读取 configs/config.yaml
 ```
 
 打开 <http://localhost:9000>，默认账号 **admin / Admin@123456**（首次启动自动建表并写入演示数据）。
+
+> 这组账号只在 `dev` / `test` 生效。`prod` 下 seed 不写固定口令：优先用
+> `TENON_ADMIN_PASSWORD`，未配置则生成 24 位随机口令写到 `0600` 文件
+> （`TENON_ADMIN_PASSWORD_FILE` 可指定路径），并**不创建 demo 账号**。
 
 ```bash
 # 或直接运行（需先 make web 产出 dist，否则界面 404）
@@ -132,7 +154,7 @@ make swag-install && make docs                              # 重新生成 OpenA
 │   ├── middleware/          # trace/日志/恢复/CORS/限流/审计/指标/鉴权鉴权点
 │   ├── micro/               # 网关：前缀路由 + 服务发现 + 按版本分流 + 重试 + 熔断
 │   ├── model/               # GORM 模型（用户/角色/菜单/部门/字典/参数/日志/任务/文件/消息）
-│   ├── modules/             # 16 个业务模块，统一 service.go + handler.go
+│   ├── modules/             # 29 个可装配模块，统一 service.go + handler.go
 │   └── platform/            # 基础设施：config logger database cache authn authz crypto idgen httpx lifecycle
 ├── pkg/                     # 通用库：errs response query utils event client discovery version
 ├── web/                     # 管理控制台：Vue 3 + TS + Element Plus + Vite
@@ -169,6 +191,8 @@ Client
 ```bash
 make build      # 编译当前平台
 make build-all  # 交叉编译 linux/darwin/windows
+make verify     # 提交前：lint + vet + 架构约束 + 文档数字 + 单测 + 集成 + 前端测试
+make verify-full # 发版前：全量测试（含 -race）+ 覆盖率棘轮
 make test       # 全量测试（含 -race）
 make bench      # 基准测试
 make dev        # debug 模式运行
@@ -196,7 +220,7 @@ make help       # 查看全部目标
 | 基础运维 | `audit` `monitor` `job` `file` `maintenance` `cacheadmin` `routemanage` |
 | 工作台 | `dashboard` |
 
-共 18 个模块、136 条路由（默认发行版 25 个模块、228 条路由）。不进 Base 二进制的模块：
+共 19 个模块（默认发行版 27 个模块）。不进 Base 二进制的模块：
 `news`（资讯）、`membership`（会员）、`recharge`（充值）、`cnauth`（自助注册与短信登录）、
 `apikey`（开放密钥）、`cluster`（集群协同）、`flow`（工作流）、`registry`/`route`（服务治理）。
 
@@ -383,7 +407,7 @@ SIGTERM
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/architecture.md](docs/architecture.md) | 分层设计、请求链路、鉴权模型、缓存与数据权限 |
+| [docs/architecture.md](docs/architecture.md) | 分层设计、请求链路、鉴权模型、缓存与数据权限；§13 沉淀设计与架构层的教训 |
 | [docs/config.md](docs/config.md) | 全量配置项、环境变量映射、热更新 |
 | [docs/api.md](docs/api.md) | 统一响应、错误码、分页/过滤/排序约定、接口清单 |
 | [docs/microservices.md](docs/microservices.md) | 三种形态、服务发现、网关、服务间调用 |
@@ -394,6 +418,8 @@ SIGTERM
 | [docs/decisions.md](docs/decisions.md) | 轻量 ADR：关键设计取舍的背景、决定与后果 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（语义化版本） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程、架构铁律与提交规范 |
+| [SECURITY.md](SECURITY.md) | 漏洞报告渠道、部署方必须做的配置、已知取舍 |
+| [docs/logging.md](docs/logging.md) | 日志字段规范、stdout / 文件出口、接入外部观测系统 |
 
 ---
 
@@ -407,6 +433,7 @@ SIGTERM
 - 列表接口手机号脱敏；敏感配置项加密存储、展示为 `******`
 - 上传文件扩展名白名单 + 大小限制 + 随机文件名，杜绝路径穿越
 - `prod` 环境强制 ≥32 位 JWT 密钥，禁止默认密钥启动
+- `prod` 首次启动不落默认口令、不建演示账号；一次性口令 24 位随机、写 `0600` 文件
 - 全部 SQL 经 GORM 参数化；排序/过滤字段走白名单，`LIKE` 通配符转义
 
 ---

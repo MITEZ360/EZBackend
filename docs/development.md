@@ -11,13 +11,15 @@
 | 目录 | `internal/modules/<模块>/`，通常三个文件：`service.go`、`handler.go`、`module.go`（模块声明，见第 4 节） |
 | 命名 | 服务 `Service` / `XxxService`，处理器 `Handler` / `XxxHandler` |
 | 分层 | handler 只做参数与响应；业务、事务、数据权限写在 service |
-| 错误 | 一律返回 `*errs.Error`（`errs.NotFound/Conflict/BadRequest/Forbidden`…），由 `response.Fail` 统一渲染 |
+| 错误 | 一律返回 `*errs.Error`（`errs.NotFound/Conflict/BadRequest/Forbidden`…），由 `response.Fail` 统一渲染为 RFC 7807 `application/problem+json`（同时保留自有 `code`/`message`） |
 | 列表 | 用 `query.Parse` + `p.Filter` + `query.Search` + `p.Order`，字段走白名单 |
 | 权限 | 每个写操作都要挂 `middleware.RequirePerm("模块:资源:动作")` |
 | 审计 | 写操作成功后调用 `middleware.AuditInfo(c, "模块名", "动作名")` |
 
-> **提交前校验**：`make verify`（= `vet` + `check-arch` + `test-unit`，快）或
-> `make verify-full`（把 `test-unit` 换成含 race + 集成的全量 `test`）。
+> **提交前校验**：`make verify`（= `vet` + `check-arch` + `check-docs` + `test-unit` +
+> `test-integration` + `test-web`，不含 race）或 `make verify-full`（全量 `test` 含 race +
+> 覆盖率棘轮 `check-coverage`）。`make verify` 已经包含 `test/` 集成——只跑单测时
+> 集成用例的语义漂移不会被发现，本项目为此付过一次代价。
 > `check-arch` 自动检查依赖边界、方言分支白名单与 `pkg` 导出签名快照（改公共 API 需
 > `python3 scripts/check_architecture.py --update`）；方案见 [工程实践借鉴与改进路线](engineering-practices.md) P1-1 / P1-3。
 > 新增重要取舍时建议同步补一条决策记录（P2-1）。
@@ -586,6 +588,41 @@ box-shadow: var(--sh-xs);       // 卡片
 
 ## 8. 测试
 
+### 8.1 单元测试要求（二八原则）
+
+新功能必须带单元测试，但**不追求 100% 覆盖**：用约 20% 的用例覆盖 80% 的风险面。
+达标与否看下面四条，不看覆盖率数字。
+
+| 要求 | 具体做什么 | 反例（不算数） |
+| --- | --- | --- |
+| 主路径 | 成功一次，断言业务结果 | `if err != nil { t.Fatal }` 就算测过 |
+| 失败路径 | 至少一条错误分支：参数非法 / 依赖返错 / 权限不足 | 只测 happy path |
+| 边界 | 空值、零值、上限、格式非法各挑最可能的一条 | 枚举所有组合 |
+| 装配 | 构造函数 / 注册逻辑有一次端到端构造测试，且重复构造不 panic | 只测被装配的零件 |
+
+第四条的教训来自本项目：`logger.New` 曾长期 0% 覆盖——字段测试都是手工拼 `zap` core，
+`New` 里漏装 `resourceFields` 或 `severityNumberCore` 时测试全绿，只有线上日志缺字段。
+**装配代码的测试必须经过装配入口本身。**
+
+```go
+// 好：经过 New，读真实输出，装配错了就红
+l, _ := New(Options{Config: config.Log{Dir: dir}, Service: "tenon"})
+l.Error("boom")
+data, _ := os.ReadFile(filepath.Join(dir, "t.log"))
+if !strings.Contains(string(data), `"severity_number":17`) { t.Fatal(...) }
+
+// 差：手工拼 core，绕过了 New 的装配
+core := zapcore.NewCore(encoderConfig(false), sink, zap.DebugLevel)
+```
+
+不强求覆盖的四类：框架已提前过滤的防御分支、依赖平台调用失败的路径
+（`os.Executable`、`rand.Read`）、纯模板/样式代码、以及 `pages/`、`layouts/`
+（前端覆盖率配置已排除）。
+
+覆盖率棘轮 `make check-coverage` 只保证"不下降"：新增代码把数字拉低说明用例不够，
+但数字本身不是达标线——一个 90% 覆盖的模块同样可能没测到关键失败分支。
+
+
 `test/customer_test.go`（复用 `newEnv`）：
 
 ```go
@@ -619,8 +656,11 @@ go test ./test/ -run TestCustomerCRUD -v
 make test-unit          # 仅单元测试，日常开发最快
 make test-integration   # 仅 test/ 集成测试
 make test               # 全量（含 -race）
-make verify             # vet + check-arch + 单元测试（提交前）
-make verify-full        # vet + check-arch + 全量测试（发版前）
+make verify             # vet + check-arch + check-docs + 单测 + 集成 + 前端（提交前）
+make verify-full        # 全量测试（含 race）+ 覆盖率棘轮（发版前）
+check-docs              # README 事实数字与代码一致（模块/接口/页面）
+check-coverage          # 覆盖率不得低于 coverage.baseline.json
+vuln                    # govulncheck 依赖漏洞扫描
 make test-dialect       # 临时起 MySQL+PG 容器跑跨方言契约测试（需 Docker）
 ```
 
@@ -703,11 +743,99 @@ TENON_TEST_PG_DSN='postgres://u:p@127.0.0.1:5432/tenon?sslmode=disable' \
 
 ---
 
+### 8.3 公用能力：先找现成的，不要另写一份
+
+这个项目已经沉淀了一批公用能力，但历史上出现过"同一件事写三份"的情况（脱敏三份、
+下载三份、出站 HTTP 客户端四份）。**新增功能前先查下表**，找不到再考虑加。
+
+| 需求 | 用这个 | 之前重复过什么 |
+| --- | --- | --- |
+| 出站 HTTP（第三方：短信/支付/OAuth） | `pkg/httpc.New(label, timeout)` | 四处各自 `&http.Client{}`，链路与指标全丢 |
+| 出站 HTTP（内部服务） | `pkg/client` | — |
+| 链路注入 | `telemetry.InjectTrace(ctx, header)` | 客户端内联一份 |
+| JSON 绑定 + 字段校验 | `httpx.BindJSON` / `BindQuery` / `Bind` | 12 处手写 `ShouldBindJSON`，跳过 validate |
+| 查询参数整数 | `httpx.QueryInt(c, key, def)` | 手写 `strconv.Atoi` |
+| 分页参数 | `query.Parse` | — |
+| 分页响应 | `response.PageOK` / `PageOKWith` | 手写 `gin.H{"list","total"}` |
+| 错误响应 | `response.Fail` + `errs.*` | — |
+| 手机号 / 邮箱 / 密钥掩码 | `utils.MaskPhone` / `MaskEmail` / `MaskSecret` | user、system、recharge 各写一份 |
+| 敏感字段占位符 | `utils.MaskedPlaceholder` / `MaskIfSet` | 三处各写 `"******"` 字面量 |
+| 字符截断 | `utils.TruncateRunes`（静默）/ `Truncate`（带省略号） | monitor 自己写按字节回退 |
+| 本地存储 | `utils/storage`（`getItem`/`setItem`/`getJSON`） | 四处直调 `localStorage`，无异常处理 |
+| 时间格式化 | `fmtTime` / `fmtShortTime` / `fmtDate` / `fromNow` | 页面自己 `toLocaleString` |
+| 数字千分位 | `fmtNumber` | 7 处 `Number.toLocaleString()` |
+| 字节 / 时长 | `fmtBytes` / `fmtDuration`（前端）、`utils.FormatBytes`（后端） | — |
+| 文件下载 | `saveBlob` | 三处手写 `createObjectURL`，其中一处漏 `appendChild` 在 Safari 失效 |
+| 复制到剪贴板 | `copyText` | 四处直调 `navigator.clipboard`，内网 HTTP 下静默失败 |
+| 分页列表状态机 | `usePagedList({fetcher, filters})` | 20 个列表页各自 `reactive({page, page_size}) + load()` |
+| 定时轮询 | `usePolling(fn, ms, {enabled})` | 三处各自 `setInterval`，都没处理页面可见性 |
+| 公开写入口声明 | `routekit.PublicWrite` | 中间件里一张硬编码路径表 |
+| 模块注册 | `modulekit.Register` + 发行版清单 | — |
+
+判断标准：**如果两个地方出现超过 3 行的相同逻辑，它就是公用能力**，该进 `pkg/`
+或 `web/src/utils`。例外是各模块特有的语义（比如"新闻状态参数是可选的 int8"），
+那种情况写在自己模块里没问题。
+
+### 8.4 可观测性与交互契约的接入成本
+
+日志、指标、埋点、限流、错误响应、分页都是**框架级**的：新模块只声明业务，
+这些能力在入口处统一挂载。下面两张表说明「什么都不用做」和「要写一行」的边界，
+免得下一个人去翻代码猜。
+
+**自动继承，不需要任何代码**
+
+| 能力 | 挂载点 |
+| --- | --- |
+| 访问日志 + `trace_id` / `span_id` / `trace_flags` | `router.go` 的 `e.Use` |
+| HTTP 指标（耗时、状态码、在途数） | `middleware.Metrics()` |
+| 业务操作指标 `tenon_business_operations_total{module,result}` | 审计中间件发 `audit.operation` 事件，`app.go` 订阅后转成指标 |
+| 数据库日志 + `db_client_*` 指标 | `database.Open` 里的 `logger.Gorm` |
+| 出站调用指标 | `pkg/client` 内建 |
+| 鉴权 / 限流 / 审计 | 路由组 `modulekit.Authed` / `Public` / `Open` |
+| 前端页面访问、错误、Web Vitals | `router.afterEach`、`main.ts` 的 `errorHandler`、`installTelemetry()` |
+| 错误响应 RFC 7807 | `response.Fail` |
+| 分页参数解析（`page_size` / `pageSize` / `sort` / `keyword`） | `query.Parse` |
+
+**需要写一行声明**
+
+| 场景 | 写法 | 漏了会怎样 |
+| --- | --- | --- |
+| 匿名但会写数据的入口（埋点、回调、匿名表单） | `routekit.PublicWrite("理由")` | 静默降级成全站 200rps 限流，无任何报错 |
+| 分页列表接口 | `response.PageOK` / `response.PageOKWith` | 手拼 `gin.H{"list","total"}` 会缺 `page/pageSize/pages`，前端分页控件空转 |
+| 前端业务事件（导出成功、批量删除） | `track('export.done')` | 各自拼 `sendBeacon` 会丢掉批量、脱敏与通道回退 |
+| 新增模块 | `modulekit.Register` + 发行版清单一行 blank import + `web/src/modules/<name>/index.ts` | 不装配 |
+
+**两类列表形状，不能混**
+
+1. **分页列表** → `{ list, total, page, pageSize, pages }`，可额外带汇总字段
+   （如接口清单的 `groups` / `fixed` / `override`）。用 `response.PageOKWith`。
+2. **全量小列表**（下拉枚举、统计项、内存快照）→ `{ list }`。**不要**塞
+   `total: len(list)` 冒充分页：形状像分页但缺 `page/pageSize/pages`，调用方按
+   分页解析会拿到 `undefined`。
+
+前端也遵守同一套：分页列表读 `res.total`，全量列表读 `res.list`，不要两种混用。
+
+新列表页用 `usePagedList`，不要自建分页状态：它已经处理了请求竞态（快速翻页时旧响应
+不覆盖新结果）与页码越界（删掉最后一页最后一条后自动回退）。页面只声明"取哪一页"：
+
+```ts
+const { rows, total, loading, pager, filters, reload, changePage } =
+  usePagedList<RoleRow, { keyword: string }>({
+    fetcher: (p) => roleApi.list({ page: p.page, page_size: p.page_size, keyword: p.keyword || undefined }),
+    filters: { keyword: '' },
+  })
+```
+
+模板里 `v-model:current-page="pager.page"` + `@current-change="changePage"`。
+
 ## 9. 自检清单
 
 - [ ] 模型注册到 `bootstrap.models()`，`make build` 通过
 - [ ] 每个写接口都挂了 `RequirePerm`，权限点与菜单种子一致
 - [ ] 写操作成功后调用了 `middleware.AuditInfo`
+- [ ] 匿名写入口用 `routekit.PublicWrite`，不是 `Public`
+- [ ] 分页列表用 `response.PageOK`/`PageOKWith`，不手拼 `gin.H{"list","total"}`
+- [ ] 前端埋业务事件用 `track()`，不自拼 `sendBeacon`
 - [ ] 列表接口的过滤/排序字段都在白名单里
 - [ ] 涉及敏感字段（手机号/身份证/金额）做了脱敏或权限控制
 - [ ] 删除操作用软删除，并对"有下级/有引用"做拦截
@@ -858,4 +986,77 @@ git push origin main --tags
 | GFS 演练把 40 份备份全保留 | 只做同槽位去重，没限制每档槽位总数 | 每档只取最近 N 个槽位，达上限即停止该档选取 |
 | GORM 故意制造唯一键冲突后，后续查询报错 | 复用同一 `*gorm.DB` 句柄，Statement 被失败的 INSERT 污染 | 每次操作新建句柄 `q()`，不复用带状态的 Session |
 | 前端构建清掉被追踪的 `web/dist/.gitkeep` | Vite 构建清空 dist 目录 | 构建后 `git checkout -- web/dist/.gitkeep` 再提交 |
+| 以为没有 Go 运行时指标，实际一直有 | `client_golang` 的 `DefaultRegisterer` 在 init 时自动挂载 Go/Process collector，源码里 grep 不到；手动再注册反而 panic | 判断运行时行为用 `Gather()` + 指标名断言，不用源码搜索 |
+| 本系统的 trace_id 与上游永远对不上 | `traceparent` 的 trace-id 是**第 2 段**（32 位），原实现取第 3 段（parent-id，16 位）；取错不报错，只是两边各成一条链 | `ParseTraceparent` 严格校验四段定长与字符集，取第 2 段 |
+| 自己生成的链路永远发不出 `traceparent` | 生成器产出 36 位带横线的 UUID，客户端只对 32 位十六进制发标准头；两个组件各自"正确" | 统一 `telemetry.NewTraceID()`，格式校验只有一份 |
+| 指标名与社区看板、告警模板全对不上 | 自建 `tenon_http_requests_total` 等，采集端要写一份映射表 | 改用 OTel semconv 名（`http_server_request_duration_seconds`）；semconv 没有的独立 counter 删掉，数量从直方图 `_count` 派生 |
+| 第二个应用实例启动就 panic | `RegisterDBPool` 每次启动都 `MustRegister`，Prometheus 注册表是进程级全局状态 | `sync.Once` + 原子指针：注册一次、db 可替换 |
+| 空数组请求一直 400，提示是 `validator: (nil *[]route.RouteInput)` | `validate.Struct` 只接受结构体，传切片返回 `InvalidValidationError`，被当成校验失败 | 识别该错误类型并跳过字段级校验（批量接口入参本来就是切片） |
+| 审计表里出现支付私钥 | `sanitizeBody` 枚举精确字段名，列表里没有 `apiKey` / `privateKey` / `accessKeySecret` | 改为按敏感词子串匹配键名，只处理字符串值 |
+| 前端按约定传 `group` 筛选，结果没变化 | 后端收下参数却没有对应字段可比，只能忽略 | 补 `Group` 字段并实现筛选；约定要有消费方，否则只是单边的 |
+| Safari 上导出恢复码无反应 | `<a>` 没有挂进文档树，`click()` 不触发下载 | 统一 `saveBlob`（含 appendChild / revokeObjectURL） |
+| 内网 HTTP 下"复制"按钮点了没反应 | `navigator.clipboard` 只在安全上下文存在，非 HTTPS 时是 `undefined` | `copyText` 回退 `execCommand('copy')` |
+| 登录成功，但下一次请求没有令牌 | `localStorage.setItem` 在无痕模式/配额满时抛 `QuotaExceededError` | `utils/storage` 写失败降级到内存 |
+| 同一份数字在两台机器上分隔符不同 | `Number.toLocaleString()` 不传参按浏览器语言格式化 | `fmtNumber` 固定 locale |
+| 接口快照对比失去作用 | 接口改为分页后，快照请求只拿到第一页 20 条 | 快照请求显式带 `page_size=500` |
+| 攻击者故意输错别人的用户名就能锁死该账号 | 锁定按账号判定，任何来源都能触发，且每补一次失败就重置 TTL | 锁定键改为 `(账号, 来源)`；账号全域计数只用于提升挑战难度 |
+
+---
+
+### 11.1 反复出现的六类错误
+
+单条坑会重复出现，因为背后是同一类错误的思维习惯。下面是它们的共同形状。
+
+**① 用源码搜索代替运行时验证**
+
+`grep NewGoCollector` 为空 → 断定"没有运行时指标"，结论完全错误（collector 由
+`DefaultRegisterer` 在 init 自动挂载）。同理，判断"限流是否生效"不能看配置项存在，
+要看 `tenon_rate_limit_denied_total` 是否增长。
+
+> 防御：凡是"运行时是否发生"的问题，用一次 `Gather()` / 一次真实请求 / 一条断言来回答，
+> 不用 grep。
+
+**② 两个各自正确的组件，组合起来失效**
+
+生成器产出合法 UUID、客户端只接受 32 位十六进制——两边单测都绿，链路始终是断的。
+同类：后端返回 `{list,total}`、前端按 `{list,total,page,pageSize,pages}` 解析。
+
+> 防御：契约两侧要么共用同一个常量/类型，要么有一条**跨边界**的断言（e2e 或快照）。
+> 单侧测试证明不了接口对得上。
+
+**③ 枚举式白名单永远不全**
+
+脱敏字段名（漏 `privateKey`）、公开写路径表（漏一行静默降级）、权限放行列表
+（漏一条新接口）。枚举的问题不是"这次写漏了"，而是**新增项不会被强制登记**。
+
+> 防御：改成按规则匹配（敏感词子串）或声明式（路由上标 `PublicWrite`），
+> 让"新增"这件事在声明处就完成，而不是在另一个文件里补一行。
+
+**④ 注册与初始化不幂等**
+
+`MustRegister` 每次启动都调用、全局注册表只允许一次。生产只启动一次看似没问题，
+但**测试里每个用例都起一个应用实例**，第二次就 panic。
+
+> 防御：装配代码按"可能被调用多次"写：`sync.Once` + 可替换的原子引用。
+> 判断标准是"测试并发/重复构造会不会炸"，不是"生产会不会"。
+
+**⑤ 平台假定与现实不符**
+
+`<a>.click()` 需要元素在文档树里（Safari）、clipboard 需要安全上下文、localStorage
+可能抛异常、locale 决定数字格式。这些都不在语言规范里，只在真实设备上暴露。
+
+> 防御：凡是"浏览器/操作系统提供的能力"，都当作**可能不可用**来写，并且给出降级路径。
+> 内网 HTTP 部署尤其要注意：安全上下文相关的 API 全部失效。
+
+---
+
+> 这一节是**实现层**的错误形状。结构层与边界上的教训（公用能力为何没被复用、同一事实
+> 为何会有两个来源、复用的正确粒度、分层与拆文件的区别）见
+> [architecture.md §13](architecture.md#13-设计与架构的教训)。
+
+**⑥ 装配代码没有经过装配入口的测试**
+
+`logger.New` 长期 0% 覆盖——字段测试都是手工拼 `zap` core，`New` 里漏装
+`resourceFields` 测试照样绿，线上日志缺字段。这条已写进 [测试要求](#81-单元测试要求二八原则)，
+这里只作为提醒：**只测零件不测装配，等于没测装配**。
 

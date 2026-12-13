@@ -3,6 +3,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -274,10 +276,18 @@ type Server struct {
 	IdleTimeout     time.Duration `mapstructure:"idle_timeout"`
 	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
 	MaxBodySize     int64         `mapstructure:"max_body_size"`
-	TrustProxy      bool          `mapstructure:"trust_proxy"`
-	TLSCert         string        `mapstructure:"tls_cert"`
-	TLSKey          string        `mapstructure:"tls_key"`
-	WebDir          string        `mapstructure:"web_dir"`
+	// TrustProxy 是旧开关：true 等于信任任意来源的 X-Forwarded-For。
+	// 它只能二选一（信或不信），部署在网关后时两种选择都错：
+	//   false → 所有请求 IP 都是网关地址，全站变成一个限流桶；
+	//   true  → 攻击者可伪造 XFF，限流形同虚设。
+	// 新部署请用 TrustedProxies 指定网关网段，此开关仅为兼容保留。
+	TrustProxy bool `mapstructure:"trust_proxy"`
+	// TrustedProxies 是可信代理的 CIDR 列表（如 ["10.42.0.0/16"]）。
+	// 只有来自这些网段的请求，X-Forwarded-For 才会被采信。
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
+	TLSCert        string   `mapstructure:"tls_cert"`
+	TLSKey         string   `mapstructure:"tls_key"`
+	WebDir         string   `mapstructure:"web_dir"`
 }
 
 // Log 日志参数。
@@ -382,7 +392,17 @@ type Security struct {
 	PasswordStrength int           `mapstructure:"password_strength"` // 1 弱(仅长度) 2 中(字母+数字) 3 强(大小写+数字+符号)
 	DataEncryptKey   string        `mapstructure:"data_encrypt_key"`
 	SessionSingle    bool          `mapstructure:"session_single"` // 同一账号是否只允许一处登录
-	InternalToken    string        `mapstructure:"internal_token"`
+	// FailCaptchaAfter / FailLockAfter 是失败阶梯的阈值：
+	// 达到前者起要求人机校验（不锁定），达到后者才锁定。
+	// 拆成两级是为了不再「失败几次就锁死账号」——那样攻击者
+	// 故意输错别人的用户名就能把该账号锁掉。
+	FailCaptchaAfter int `mapstructure:"fail_captcha_after"`
+	FailLockAfter    int `mapstructure:"fail_lock_after"`
+	// POWDifficulty 是工作量证明的难度（要求 sha256 前导零位数）。
+	// 16 位在普通笔记本上约 50-100ms，脚本吞吐从上千/秒降到几十/秒。
+	POWDifficulty int    `mapstructure:"pow_difficulty"`
+	POWEnabled    bool   `mapstructure:"pow_enabled"`
+	InternalToken string `mapstructure:"internal_token"`
 }
 
 // Storage 文件存储参数。
@@ -456,6 +476,33 @@ type Runtime struct {
 	Instances int `mapstructure:"instances"`
 	// InstanceID 实例标识，留空时自动生成，用于日志与只跑一份的任务。
 	InstanceID string `mapstructure:"instance_id"`
+	// Region/Zone 是部署拓扑标签：region 对应机房或云区域，zone 对应可用区。
+	//
+	// 只用于标识与就近判断，不参与任何功能开关——把它做成配置分支会让同一份
+	// 代码在不同机房跑出不同行为，这正是多数据中心最想避免的事。
+	Region string `mapstructure:"region"`
+	Zone   string `mapstructure:"zone"`
+}
+
+// ConsistencyFingerprint 返回「必须全集群一致」的敏感配置的短指纹。
+//
+// 多实例部署时，jwt.secret / security.internal_token / security.data_encrypt_key
+// 有任何一个不一致，表现都是静默的：token 解不开、内部调用 401、密文读不出。
+// 日志里打一个 8 位指纹，让部署方在聚合平台上直接比对，比事后排查便宜得多。
+//
+// 不做自动阻断：滚动发布期间新旧实例的密钥本来就可能短暂不同，阻断会把
+// 正常发布拦死。这里只暴露事实，一致性由配置管理保证。
+func (c *Config) ConsistencyFingerprint() string {
+	if c == nil {
+		return ""
+	}
+	h := sha256.New()
+	// 分隔符避免拼接歧义（"ab"+"c" 与 "a"+"bc"）。
+	for _, v := range []string{c.JWT.Secret, c.Security.InternalToken, c.Security.DataEncryptKey} {
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:8]
 }
 
 // CacheKindHint 返回将使用的缓存实现，用于启动日志与无状态自检。
@@ -502,6 +549,22 @@ type RateLimit struct {
 	RPS     float64 `mapstructure:"rps"`
 	Burst   int     `mapstructure:"burst"`
 	ByUser  bool    `mapstructure:"by_user"`
+	// AuthRPS/AuthBurst 是登录、验证码、刷新令牌、第三方回调的独立额度。
+	//
+	// 与全站额度分开的原因：全站默认 200rps 是按正常调用方定的，用它挡
+	// 撞库等于没挡；而把全站额度压到 10rps 又会误伤正常业务。认证入口是
+	// 攻击面最集中的固定几跳，单独给一组小额度最省事也最有效。
+	AuthRPS   float64 `mapstructure:"auth_rps"`
+	AuthBurst int     `mapstructure:"auth_burst"`
+	// 匿名请求用双桶，任一超限即拒：
+	//   IPRPS 是硬上限——指纹可以伪造，IP 不能（至少要先换出口）；
+	//   DeviceRPS 按 IP+设备指纹细分，把 NAT 后面几百台设备拆开，
+	//   避免一个出口的人互相挤占。
+	// IP 额度必须大于 Device 额度 × 预期设备数，否则设备桶永远先撞。
+	IPRPS       float64 `mapstructure:"ip_rps"`
+	IPBurst     int     `mapstructure:"ip_burst"`
+	DeviceRPS   float64 `mapstructure:"device_rps"`
+	DeviceBurst int     `mapstructure:"device_burst"`
 }
 
 // Metrics 监控参数。
@@ -1182,6 +1245,10 @@ func setDefaults(v *viper.Viper) {
 
 	v.SetDefault("security.captcha_enabled", false)
 	v.SetDefault("security.max_login_fail", 5)
+	v.SetDefault("security.fail_captcha_after", 3)
+	v.SetDefault("security.fail_lock_after", 8)
+	v.SetDefault("security.pow_difficulty", 16)
+	v.SetDefault("security.pow_enabled", true)
 	v.SetDefault("security.lock_duration", "15m")
 	v.SetDefault("security.password_min_len", 8)
 	v.SetDefault("security.password_strength", 2)
@@ -1210,6 +1277,14 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("rate_limit.rps", 200)
 	v.SetDefault("rate_limit.burst", 400)
 	v.SetDefault("rate_limit.by_user", true)
+	v.SetDefault("rate_limit.auth_rps", 10)
+	// burst 从 20 提到 100：NAT 出口的整点集体登录是瞬时突发，
+	// 令牌桶的 burst 决定突发容忍，rps 决定长期速率——只该放宽前者。
+	v.SetDefault("rate_limit.auth_burst", 100)
+	v.SetDefault("rate_limit.ip_rps", 100)
+	v.SetDefault("rate_limit.ip_burst", 200)
+	v.SetDefault("rate_limit.device_rps", 10)
+	v.SetDefault("rate_limit.device_burst", 20)
 
 	v.SetDefault("metrics.enabled", true)
 	v.SetDefault("metrics.path", "/metrics")

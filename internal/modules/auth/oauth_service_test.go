@@ -13,6 +13,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/testkit"
 	"github.com/MITEZ360/tenon/pkg/errs"
+	"github.com/MITEZ360/tenon/pkg/httpc"
 )
 
 // ---------------------------------------------------------------- OAuth 装置
@@ -30,7 +31,7 @@ func newOAuthHarness(t *testing.T, providers ...config.OAuthProvider) (*harness,
 	mock := testkit.NewHTTP()
 	tc := testkit.NewCache()
 	h.Service.cache = tc
-	h.oauth.client = mock.Client()
+	h.oauth.client = httpc.NewWithClient("oauth.test", mock.Client())
 	return h, mock, tc
 }
 

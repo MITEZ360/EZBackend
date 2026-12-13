@@ -120,7 +120,7 @@ func (s *Server) Snapshot(c *gin.Context) {
 	inst := c.GetHeader("X-Instance-Id")
 	snap, err := s.Build(c.Request.Context(), inst)
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, errs.Internal("构建治理快照失败").WithCause(err))
 		return
 	}
@@ -187,7 +187,7 @@ func (s *Server) Ack(c *gin.Context) {
 		Where("instance_id = ?", body.InstanceID).
 		Update("config_version", body.GlobalRev).Error
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, errs.Internal("记录版本失败").WithCause(err))
 		return
 	}
@@ -438,21 +438,6 @@ func marshalPart(v any) (gov.Part, error) {
 	}
 	_ = json.Unmarshal(b, &meta)
 	return gov.Part{Rev: meta.Rev, Payload: b, Checksum: gov.Checksum(b)}, nil
-}
-
-func splitMethods(s string) []string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, strings.ToUpper(p))
-		}
-	}
-	return out
 }
 
 func parseMap(raw string) map[string]string {

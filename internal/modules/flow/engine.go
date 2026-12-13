@@ -323,7 +323,9 @@ func (e *Engine) HandleTask(ctx context.Context, taskID string, in TaskInput) er
 			}).Error; err != nil {
 				return err
 			}
-			e.afterTaskDone(ctx, &inst, node, idx, taskID, tx)
+			if err := e.afterTaskDone(ctx, &inst, node, idx, taskID, tx); err != nil {
+				return err
+			}
 			return e.recordTx(tx, &inst, task.ID, node, model.TaskActRemove, in.Operator, in.Comment, "", task.AssigneeID)
 
 		case model.TaskActApprove, model.TaskActReject:
@@ -536,10 +538,6 @@ func (e *Engine) ScanTimeout(ctx context.Context) (int, error) {
 		handled++
 	}
 	return handled, nil
-}
-
-func (e *Engine) finish(ctx context.Context, inst *model.FlowInstance, status, action, comment string) error {
-	return e.finishTx(e.db.WithContext(ctx), inst, status, action, comment)
 }
 
 func (e *Engine) finishTx(tx *gorm.DB, inst *model.FlowInstance, status, action, comment string) error {

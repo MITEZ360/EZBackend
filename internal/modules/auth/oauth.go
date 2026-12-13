@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -22,6 +21,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
 	"github.com/MITEZ360/tenon/pkg/errs"
+	"github.com/MITEZ360/tenon/pkg/httpc"
 )
 
 // oauthFlow 通用 OAuth2 / OIDC 登录流程。
@@ -32,7 +32,7 @@ type oauthFlow struct {
 	svc       *Service
 	providers map[string]*oauthProvider
 	order     []string
-	client    *http.Client
+	client    *httpc.Client
 }
 
 type oauthProvider struct {
@@ -56,7 +56,7 @@ var defaultFieldMap = map[string]string{
 func newOAuthFlow(svc *Service) *oauthFlow {
 	f := &oauthFlow{
 		svc: svc, providers: make(map[string]*oauthProvider),
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: httpc.New("oauth.provider", 10*time.Second),
 	}
 	if !svc.cfg.OAuth.Enabled {
 		return f
@@ -194,33 +194,26 @@ func (f *oauthFlow) exchange(ctx context.Context, p *oauthProvider, code, redire
 	q.Set("grant_type", "authorization_code")
 
 	endpoint := p.spec.TokenURL
-	var req *http.Request
-	var err error
+	method := http.MethodPost
+	var form []byte
+	header := http.Header{}
+	header.Set("Accept", "application/json")
 	if p.spec.TokenParamsInQuery {
+		method = http.MethodGet
 		if strings.Contains(endpoint, "?") {
 			endpoint += "&" + q.Encode()
 		} else {
 			endpoint += "?" + q.Encode()
 		}
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	} else {
-		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(q.Encode()))
-		if err == nil {
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		}
+		form = []byte(q.Encode())
+		header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	if err != nil {
-		return nil, errs.Internal("第三方授权请求构造失败")
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := f.client.Do(req)
+
+	// 统一出站客户端：链路注入与耗时指标在这里完成。
+	data, _, err := f.client.Do(ctx, method, endpoint, header, form)
 	if err != nil {
 		return nil, errs.BadRequest("第三方授权失败，请重试")
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, errs.Internal("读取第三方授权结果失败")
 	}
 	// 微信/QQ 把业务错误藏在 HTTP 200 的响应体里，必须解析 errcode/ret。
 	vals := map[string]any{}
@@ -326,7 +319,7 @@ func (f *oauthFlow) Callback(ctx context.Context, name, code, state, redirectURI
 
 	// 登录：复用账号密码登录的同一套会话签发逻辑
 	if f.svc.cfg.Security.SessionSingle {
-		f.svc.revokeAllSessions(ctx, user.ID)
+		_ = f.svc.RevokeUserSessions(ctx, user.ID)
 	}
 	pair, err := f.svc.issueSession(ctx, user, meta)
 	if err != nil {
@@ -534,19 +527,14 @@ func (f *oauthFlow) fetchProfile(ctx context.Context, p *oauthProvider, tok *tok
 	// QQ 等渠道需要先调 /oauth2.0/me 拿 openid，响应可能是 JSONP。
 	if p.spec.ProfilePrefetchURL != "" {
 		prefetchURL := renderOAuthTemplate(p.spec.ProfilePrefetchURL, tok.AccessToken, extras)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, prefetchURL, nil)
-		if err != nil {
-			return nil, errs.Internal("构造用户信息请求失败")
-		}
-		req.Header.Set("Accept", "application/json")
-		resp, err := f.client.Do(req)
+		header := http.Header{}
+		header.Set("Accept", "application/json")
+		data, status, err := f.client.Do(ctx, http.MethodGet, prefetchURL, header, nil)
 		if err != nil {
 			return nil, errs.BadRequest("读取第三方用户信息失败，请重试")
 		}
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			return nil, errs.BadRequest(fmt.Sprintf("第三方用户信息接口返回 %d", resp.StatusCode))
+		if status >= 400 {
+			return nil, errs.BadRequest(fmt.Sprintf("第三方用户信息接口返回 %d", status))
 		}
 		if p.spec.ProfileJSONP {
 			data = stripJSONP(data)
@@ -574,30 +562,21 @@ func (f *oauthFlow) fetchProfile(ctx context.Context, p *oauthProvider, tok *tok
 		}
 	}
 	method := http.MethodGet
-	body := io.Reader(nil)
 	if p.spec.UserInfoRaw {
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(ctx, method, profileURL, body)
-	if err != nil {
-		return nil, errs.Internal("构造用户信息请求失败")
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	header := http.Header{}
+	header.Set("Accept", "application/json")
+	header.Set("Authorization", "Bearer "+tok.AccessToken)
 	if method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	resp, err := f.client.Do(req)
+	data, status, err := f.client.Do(ctx, method, profileURL, header, nil)
 	if err != nil {
 		return nil, errs.BadRequest("读取第三方用户信息失败，请重试")
 	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, errs.Internal("读取第三方用户信息失败")
-	}
-	if resp.StatusCode >= 400 {
-		return nil, errs.BadRequest(fmt.Sprintf("第三方用户信息接口返回 %d", resp.StatusCode))
+	if status >= 400 {
+		return nil, errs.BadRequest(fmt.Sprintf("第三方用户信息接口返回 %d", status))
 	}
 	var obj any
 	if err := json.Unmarshal(data, &obj); err != nil {
@@ -667,19 +646,11 @@ func stripJSONP(data []byte) []byte {
 
 // fetchEmail 处理 GitHub 一类把邮箱放在独立接口、返回数组的情况。
 func (f *oauthFlow) fetchEmail(ctx context.Context, endpoint, accessToken string) (string, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return "", false
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := f.client.Do(req)
-	if err != nil {
-		return "", false
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 400 {
+	header := http.Header{}
+	header.Set("Accept", "application/json")
+	header.Set("Authorization", "Bearer "+accessToken)
+	data, status, err := f.client.Do(ctx, http.MethodGet, endpoint, header, nil)
+	if err != nil || status >= 400 {
 		return "", false
 	}
 	var obj any

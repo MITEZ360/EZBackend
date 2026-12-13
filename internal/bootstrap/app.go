@@ -9,38 +9,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/MITEZ360/tenon/internal/micro"
+	"github.com/MITEZ360/tenon/internal/middleware"
+	"github.com/MITEZ360/tenon/internal/platform/cache"
+	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/internal/platform/lifecycle"
+	"github.com/MITEZ360/tenon/internal/platform/mailer"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/storage"
+	"github.com/MITEZ360/tenon/internal/router"
+	"github.com/MITEZ360/tenon/pkg/discovery"
+	"github.com/MITEZ360/tenon/pkg/event"
+	"github.com/MITEZ360/tenon/pkg/gov"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+	"gorm.io/gorm"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/gin-gonic/gin"
-	"go.uber.org/zap"
-	"gorm.io/gorm"
-
-	"github.com/MITEZ360/tenon/internal/govserver"
-	"github.com/MITEZ360/tenon/internal/micro"
-	"github.com/MITEZ360/tenon/internal/middleware"
-	"github.com/MITEZ360/tenon/internal/platform/authn"
-	"github.com/MITEZ360/tenon/internal/platform/authz"
-	"github.com/MITEZ360/tenon/internal/platform/cache"
-	"github.com/MITEZ360/tenon/internal/platform/config"
-	"github.com/MITEZ360/tenon/internal/platform/database"
-	"github.com/MITEZ360/tenon/internal/platform/datetime"
-	"github.com/MITEZ360/tenon/internal/platform/idgen"
-	"github.com/MITEZ360/tenon/internal/platform/lifecycle"
-	"github.com/MITEZ360/tenon/internal/platform/logger"
-	"github.com/MITEZ360/tenon/internal/platform/mailer"
-	"github.com/MITEZ360/tenon/internal/platform/migrate"
-	"github.com/MITEZ360/tenon/internal/platform/modulekit"
-	"github.com/MITEZ360/tenon/internal/platform/routekit"
-	"github.com/MITEZ360/tenon/internal/platform/storage"
-	"github.com/MITEZ360/tenon/internal/router"
-	"github.com/MITEZ360/tenon/pkg/discovery"
-	"github.com/MITEZ360/tenon/pkg/event"
-	"github.com/MITEZ360/tenon/pkg/gov"
 )
 
 // App 是应用容器。
@@ -92,281 +82,24 @@ func (a *App) RequestRestart() {
 }
 
 // New 装配应用。
-func New(cfgPath string) (*App, error) {
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Server.Mode == "release" {
-		gin.SetMode(gin.ReleaseMode)
-	}
 
-	// 时区必须在任何时间相关组件（GORM、cron、日志轮转、备份）之前装配。
-	if err := datetime.Configure(cfg.App.Timezone); err != nil {
-		return nil, err
-	}
+// logInstanceHostNamespace 是语义约定为「把固有 ID 转成 service.instance.id」
+// 指定的 UUID v5 命名空间，取值来自 OTel resource service 文档。
+var logInstanceHostNamespace = uuid.MustParse("4d63009a-8d0f-11ee-aad7-4c796ed8e320")
 
-	lg, err := logger.New(logger.Options{
-		Config: cfg.Log, Service: cfg.App.Name, Env: cfg.App.Env, Version: cfg.App.Version,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("初始化日志失败: %w", err)
+// logInstanceID 生成 service.instance.id。
+//
+// 语义约定要求：service.namespace + service.name + service.instance.id 三元组
+// 全局唯一，推荐 UUID v4；若部署方给了固有 ID（如宿主机名），SHOULD 用它派生
+// UUID v5。所以配置了 runtime.instance_id 时派生，未配置时每进程一个 v4。
+//
+// 与 resolveInstanceID 分开：那个给治理面自注册用，要求跨重启稳定，
+// 否则服务目录会留下永不心跳的僵尸实例；日志的实例标识没有这个约束。
+func logInstanceID(cfg *config.Config) string {
+	if id := strings.TrimSpace(cfg.Runtime.InstanceID); id != "" {
+		return uuid.NewSHA1(logInstanceHostNamespace, []byte(id)).String()
 	}
-	zap.ReplaceGlobals(lg)
-	if err := idgen.Init(idgen.NodeFromHost()); err != nil {
-		lg.Warn("雪花节点初始化失败，使用默认节点", zap.Error(err))
-	}
-
-	// 网关形态不加载数据库与业务模块，只做转发，进一步压低资源占用。
-	if strings.EqualFold(cfg.Micro.Mode, "gateway") {
-		return newGateway(cfg, lg)
-	}
-
-	// 数据库先于模块解析打开：管理端保存的覆盖值（含 modules.enabled）存在
-	// runtime_config 表里，不先读库就无法按最新开关装配。覆盖值的合并由
-	// 配置中心模块注册的早期动作完成，本包不知道它的存在。
-	db, err := database.Open(cfg.DB, lg)
-	if err != nil {
-		return nil, err
-	}
-	for _, err := range modulekit.RunBootstrap(context.Background(), db) {
-		lg.Warn("启动早期动作失败，继续使用配置文件", zap.Error(err))
-	}
-	cfg = config.Get()
-
-	// 模块注册表：解析启停白名单、补齐依赖、按依赖排序、未知模块 fail-fast。
-	registry, err := resolveModules(cfg)
-	if err != nil {
-		closeDB(db)
-		return nil, err
-	}
-	lg.Info("业务模块已解析",
-		zap.String("source", registry.Source),
-		zap.Int("count", len(registry.Ordered)),
-		zap.Strings("modules", registry.Ordered))
-
-	// ---- 数据库结构变更 ----
-	// versioned（默认）：按版本号执行，支持回滚与数据回填；
-	// auto：沿用 AutoMigrate，只增不减，适合本地快速迭代；off：交给 CLI/CI 执行。
-	migrationMode := cfg.Migration.ResolveMode()
-	var migrationRunner *migrate.Runner
-	// 建表跟随模块开关：关闭的模块不建表。版本化迁移的 baseline 也用它，
-	// 因此后续新增的模块专属迁移必须先用 HasTable 判空，否则关闭该模块后
-	// 迁移会因目标表不存在而失败。
-	switch migrationMode {
-	case "auto":
-		if err := database.Migrate(db, registry.scopeModels()...); err != nil {
-			return nil, err
-		}
-		lg.Info("数据库表结构已同步（AutoMigrate）")
-	case "versioned":
-		var err error
-		migrationRunner, err = migrate.New(db, cfg.Migration, cfg.DB.ResolveDriver(), lg, registry.scopeModels())
-		if err != nil {
-			return nil, err
-		}
-		applied, err := migrationRunner.Up(context.Background())
-		if err != nil {
-			return nil, fmt.Errorf("数据库版本迁移失败: %w", err)
-		}
-		lg.Info("数据库版本迁移完成", zap.Int("applied", len(applied)))
-		if st, e := migrationRunner.Status(context.Background()); e == nil {
-			lg.Info("当前数据库版本", zap.Int64("current", st.Current), zap.Int64("latest", st.Latest))
-		}
-	default:
-		lg.Info("已跳过数据库迁移（migration.mode=off）")
-	}
-
-	// 补齐可选模块缺失的表。
-	// 版本化迁移是一次性的：模块先关闭后重新启用时，baseline 早已执行完毕，
-	// 不会回头建表。这里只对「启用且表不存在」的可选模块做幂等建表，
-	// 不碰底座表，也不修改已存在的表结构。
-	if missing := missingModuleModels(db, registry); len(missing) > 0 {
-		if err := database.Migrate(db, missing...); err != nil {
-			return nil, fmt.Errorf("补齐模块数据表失败: %w", err)
-		}
-		lg.Info("已补齐重新启用模块的数据表", zap.Int("tables", len(missing)))
-	}
-
-	if cfg.DB.Seed {
-		if err := seed(db, lg, registry); err != nil {
-			return nil, err
-		}
-	}
-
-	ch, err := cache.New(cfg.Redis, lg)
-	if err != nil {
-		return nil, err
-	}
-	limiter := cache.NewLimiter(ch, cfg.RateLimit.RPS, cfg.RateLimit.Burst)
-
-	store, err := storage.New(cfg.Storage, lg)
-	if err != nil {
-		return nil, err
-	}
-	// 未配置 mail.host 时返回 nil，不建立任何连接
-	mail, err := mailer.New(cfg.Mail, lg)
-	if err != nil {
-		_ = store.Close()
-		return nil, err
-	}
-
-	bus := event.New(event.Options{
-		QueueSize: 2048,
-		Workers:   4,
-		OnError: func(topic string, err any, _ []byte) {
-			lg.Error("事件处理失败", zap.String("topic", topic), zap.Any("error", err))
-		},
-	})
-	// 审计事件 → 业务指标；后续可在此扩展通知、外部同步等订阅者
-	bus.Subscribe("audit.operation", func(_ context.Context, e event.Event) {
-		op, ok := e.Data.(middleware.OperationEvent)
-		if !ok {
-			return
-		}
-		result := "success"
-		if op.Status >= 400 {
-			result = "failure"
-		}
-		middleware.ObserveBusiness(op.Module, result)
-	})
-
-	jwtMgr := authn.NewManager(cfg.JWT)
-	captcha := authn.NewCaptcha(ch)
-
-	// 配置热更新的组件侧动作：限流桶速率、令牌有效期、日志级别。
-	// 其余配置项由持有 cfg 指针的服务直接读取，config.Apply 已原地覆盖。
-	lastRate := cfg.RateLimit
-	config.OnChange(func(c *config.Config) {
-		if c.RateLimit.RPS != lastRate.RPS || c.RateLimit.Burst != lastRate.Burst {
-			limiter.SetRate(c.RateLimit.RPS, c.RateLimit.Burst)
-		}
-		lastRate = c.RateLimit
-		jwtMgr.Update(c.JWT)
-		if !logger.SetLevel(c.Log.Level) {
-			lg.Warn("日志级别非法，保持原级别", zap.String("level", c.Log.Level))
-		}
-	})
-	authzLoader := authz.NewLoader(db, ch, lg)
-
-	// 模块装配上下文。engine 与 app 在装配末尾才就绪，闭包延迟解引用。
-	var engine *gin.Engine
-	var app *App
-	mods := modulekit.NewContext(modulekit.Context{
-		DB: db, Cache: ch, Limiter: limiter, Config: cfg, Log: lg, Events: bus,
-		Storage: store, Mailer: mail, JWT: jwtMgr, Captcha: captcha, Authz: authzLoader,
-		Migration: migrationRunner, MigrationMode: migrationMode,
-		Instance: resolveInstanceID(cfg),
-		Restart:  func() { app.RequestRestart() },
-		Routes: func() []modulekit.Route {
-			if engine == nil {
-				return nil
-			}
-			routes := engine.Routes()
-			out := make([]modulekit.Route, 0, len(routes))
-			for _, r := range routes {
-				out = append(out, modulekit.Route{Method: r.Method, Path: r.Path, Name: r.Handler})
-			}
-			return out
-		},
-	})
-
-	// 路由鉴权注册表：模块在挂载时把"接口 → 权限点"写进来，装配完成后
-	// 既是审计依据（未声明即拒绝启动），也是路由管理页的事实来源。
-	// 解析器在其上叠一层后台覆盖，鉴权中间件逐请求读它。
-	policyReg := routekit.NewRegistry()
-	policyRes := routekit.NewResolver(policyReg)
-	mods.Policy = policyReg.Snapshot
-	mods.Resolver = policyRes
-
-	// 治理面控制服务先于模块创建：模块在 Setup 里通过 Lookup("govserver")
-	// 取到它，数据变更后调用 Bump 广播新版本。
-	govSrv := govserver.New(db, cfg.Security.InternalToken, lg)
-	mods.Provide(modulekit.TokenGovServer, govSrv)
-
-	// 依次装配模块。顺序由依赖图决定：被依赖的模块先 Setup 并 Provide 服务。
-	for _, spec := range registry.specs {
-		if spec.Setup == nil {
-			continue
-		}
-		mods.SetModule(spec.Name)
-		if err := spec.Setup(mods); err != nil {
-			closeDB(db)
-			return nil, fmt.Errorf("模块 %s 装配失败: %w", spec.Name, err)
-		}
-	}
-	// 跨模块依赖注入：此时所有服务都已 Provide。
-	if err := mods.RunAfter(); err != nil {
-		closeDB(db)
-		return nil, err
-	}
-	// 依赖审计：装配期索取的每个服务，其提供方必须在此模块的依赖闭包里。
-	// 漏写 DependsOn 的组合，换个产品裁剪就会拿到 nil，因此在这里阻断。
-	if problems := mods.AuditDeps(); len(problems) > 0 {
-		closeDB(db)
-		return nil, fmt.Errorf("模块依赖声明与服务索取不一致：\n  %s", strings.Join(problems, "\n  "))
-	}
-	// 把各模块注册的任务实现交给调度模块。
-	mods.FlushJobs()
-
-	life := lifecycle.New()
-	engine = router.New(router.Deps{
-		Cfg: cfg, Log: lg, DB: db, Cache: ch, Limiter: limiter, Storage: store,
-		JWT: jwtMgr, Authz: authzLoader, Modules: mods, Gov: govSrv, Life: life,
-		Resolver: policyRes,
-	})
-
-	// 装配收口：任何绕过 routekit 直接挂在 /api/ 下的路由都视为漏配鉴权，
-	// 直接阻断启动。宁可起不来，也不要带着一个没人知道权限的接口上线。
-	if missing := policyReg.Audit(engine.Routes()); len(missing) > 0 {
-		closeDB(db)
-		return nil, fmt.Errorf("以下接口未声明鉴权策略: %s", strings.Join(missing, ", "))
-	}
-	stats := policyReg.Stats()
-	lg.Info("路由鉴权声明已汇总",
-		zap.Int("权限点", stats[routekit.KindPerm]),
-		zap.Int("登录即可", stats[routekit.KindSelf]),
-		zap.Int("公开", stats[routekit.KindPublic]),
-		zap.Int("匿名", stats[routekit.KindAnon]),
-		zap.Int("仅密钥", stats[routekit.KindAPIKey]),
-		zap.Int("后台覆盖", policyRes.Count()))
-	// 覆盖表在模块启动时载入，这里再同步一次：模块 Setup 可能早于引擎装配，
-	// 那时路由还没注册，Fixed 校验拿不到声明。
-	if applier, ok := mods.Lookup(modulekit.TokenRoutePolicy).(interface{ Resync() error }); ok {
-		if err := applier.Resync(); err != nil {
-			lg.Warn("策略覆盖重新载入失败", zap.Error(err))
-		}
-	}
-
-	app = &App{Cfg: cfg, Log: lg, DB: db, Cache: ch, Limiter: limiter, Storage: store,
-		Mailer: mail, Engine: engine, restartCh: make(chan struct{}, 1),
-		Events: bus, Instance: resolveInstanceID(cfg), Started: time.Now(),
-		Modules: registry.asSet(), mods: mods, Life: life}
-
-	// 配置中心需要知道实际启用的集合（含依赖补齐），供管理端区分
-	// 「配置值」与「当前运行」。
-	if r, ok := mods.Lookup(modulekit.TokenConfigCenter).(interface {
-		SetActiveModules([]string, string)
-	}); ok {
-		r.SetActiveModules(registry.Ordered, registry.Source)
-	}
-
-	// 启动自检：关键依赖（数据库/缓存/存储）不可用时直接 fail-fast；
-	// 迁移版本落后、种子为空等只告警不阻断。报告挂在 App 上便于测试断言。
-	report, err := runSelfChecks(context.Background(), selfCheckDeps{
-		DB: db, Cache: ch, Storage: store,
-		MigrationRunner: migrationRunner, MigrationMode: migrationMode, SeedEnabled: cfg.DB.Seed,
-	}, lg)
-	if err != nil {
-		return nil, err
-	}
-	app.SelfCheck = report
-	if err := app.checkStateless(); err != nil {
-		return nil, err
-	}
-	app.server = newServer(cfg, engine)
-	app.logRuntime()
-	return app, nil
+	return uuid.NewString()
 }
 
 // resolveInstanceID 返回实例标识：优先使用配置，否则用 hostname-pid，

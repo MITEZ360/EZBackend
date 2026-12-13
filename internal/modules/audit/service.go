@@ -3,6 +3,7 @@ package audit
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -117,9 +118,11 @@ func (s *Service) LoginLogs(ctx context.Context, p *query.Params) ([]*model.Logi
 // OperationLogs 操作日志分页。
 func (s *Service) OperationLogs(ctx context.Context, p *query.Params) ([]*model.OperationLog, int64, error) {
 	allowed := map[string]string{"username": "username", "module": "module", "method": "method",
-		"status": "status", "created_at": "created_at", "user_id": "user_id"}
+		"status": "status", "created_at": "created_at", "user_id": "user_id", "trace_id": "trace_id"}
 	db := p.Filter(s.db.WithContext(ctx).Model(&model.OperationLog{}), allowed)
-	db = query.Search(db, p.Keyword, "username", "path", "module", "action")
+	// 关键字也搜链路号：运维拿到报错截图里的 traceId，直接粘进搜索框就能
+	// 定位到那一条，不必先记住是谁、在哪个模块操作的。
+	db = query.Search(db, p.Keyword, "username", "path", "module", "action", "trace_id")
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -129,6 +132,30 @@ func (s *Service) OperationLogs(ctx context.Context, p *query.Params) ([]*model.
 		Order(p.Order(map[string]string{"created_at": "created_at"}, "created_at DESC")).
 		Offset(p.Offset()).Limit(p.PageSize).Find(&list).Error
 	return list, total, err
+}
+
+// traceLogLimit 是单条链路返回记录数的上限。
+// 一条请求通常只有几条审计记录；出现几百条说明链路号被复用或数据异常，
+// 这时截断比返回一个几 MB 的响应更安全。
+const traceLogLimit = 200
+
+// TraceLogs 按链路号返回一次请求涉及的全部审计记录，按时间正序。
+//
+// 链路号由入口中间件生成并透传到日志、审计与出站调用。它存在的意义就是
+// 「把一次请求做过的事按顺序还原」——因此这里不分页，只给上限；排序用
+// created_at + id，同一毫秒内的多条也能稳定先后。
+func (s *Service) TraceLogs(ctx context.Context, traceID string) ([]*model.OperationLog, error) {
+	traceID = strings.TrimSpace(traceID)
+	if traceID == "" {
+		return nil, errs.BadRequest("缺少链路号")
+	}
+	var list []*model.OperationLog
+	err := s.db.WithContext(ctx).Model(&model.OperationLog{}).
+		Where("trace_id = ?", traceID).
+		Order("created_at ASC, id ASC").
+		Limit(traceLogLimit).
+		Find(&list).Error
+	return list, err
 }
 
 // GetOperationLog 操作日志详情。

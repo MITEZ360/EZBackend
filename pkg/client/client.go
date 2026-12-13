@@ -190,12 +190,17 @@ func retryable(err error) bool {
 // once 执行一次实际调用。
 func (c *Client) once(ctx context.Context, method, path string, payload []byte, out any) error {
 	start := time.Now()
-	result := "success"
-	defer func() { telemetry.ObserveOutbound(c.opts.Service, result, time.Since(start)) }()
+	// status 为 0 表示没拿到响应；errorType 为空且 status<400 才算成功。
+	// 语义约定的 error.type 是条件属性（失败时才有），4xx/5xx 由状态码表达。
+	status := 0
+	errorType := ""
+	defer func() {
+		telemetry.ObserveOutbound(c.opts.Service, method, status, errorType, time.Since(start))
+	}()
 
 	base, instanceID, err := c.pick(ctx)
 	if err != nil {
-		result = "network_error"
+		errorType = "discovery_error"
 		return err
 	}
 	url := strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
@@ -205,7 +210,7 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		result = "network_error"
+		errorType = "request_build_error"
 		return fmt.Errorf("构造请求失败: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
@@ -217,39 +222,39 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte, 
 			req.Header.Add(k, v)
 		}
 	}
-	if tid := traceID(ctx); tid != "" {
-		req.Header.Set("X-Trace-Id", tid)
-	}
+	// 链路注入只有一份实现（telemetry.InjectTrace）：内部调用与第三方 SDK
+	// 用同一套规则，第二个实现出现时 parent-id 语义迟早会走偏。
+	telemetry.InjectTrace(ctx, req.Header)
 	if c.opts.Service != "" {
 		req.Header.Set("X-Caller-Service", c.opts.Service)
 	}
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		result = "network_error"
+		errorType = "connection_error"
 		c.balancer.Fail(instanceID)
 		return fmt.Errorf("请求 %s %s 失败: %w", method, url, err)
 	}
 	defer resp.Body.Close()
+	status = resp.StatusCode
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		result = "network_error"
+		errorType = "read_error"
 		c.balancer.Fail(instanceID)
 		return fmt.Errorf("读取响应失败: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// 4xx/5xx 由 http_response_status_code 表达，error.type 不重复记状态码；
+		// 只有网关标记为可重试的 5xx 才让熔断器记失败。
 		if resp.StatusCode >= 500 {
-			result = "http_5xx"
 			c.balancer.Fail(instanceID)
-		} else {
-			result = "http_4xx"
 		}
 		return &Error{Service: c.opts.Service, Status: resp.StatusCode, Body: string(data)}
 	}
 	c.balancer.Success(instanceID)
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
-			result = "decode_error"
+			errorType = "decode_error"
 			return fmt.Errorf("解析响应失败: %w", err)
 		}
 	}
@@ -286,8 +291,4 @@ func withScheme(addr string) string {
 // 实际实现放在 telemetry，保证中间件与数据库日志读的是同一个 key。
 func WithTraceID(ctx context.Context, id string) context.Context {
 	return telemetry.WithTraceID(ctx, id)
-}
-
-func traceID(ctx context.Context) string {
-	return telemetry.TraceID(ctx)
 }

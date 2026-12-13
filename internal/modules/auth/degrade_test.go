@@ -46,7 +46,7 @@ func TestDegradedCacheLoginStillWorks(t *testing.T) {
 	// 已知取舍：失败计数也落在缓存里，缓存挂了就没有登录限流。
 	// 这里显式钉住这个行为——哪天要改成「缓存不可用时直接拒绝登录」，
 	// 必须是有意改的，而不是顺手改掉。
-	if locked, _ := h.isLocked(ctx, "cache-down"); locked {
+	if locked, _ := h.failureState(ctx, "cache-down", ""); locked {
 		t.Fatal("缓存不可用时不应凭空判定账号锁定")
 	}
 }

@@ -69,6 +69,33 @@ func (h *Handler) OperationLogs(c *gin.Context) {
 	response.PageOK(c, list, total, p.Page, p.PageSize)
 }
 
+// OperationTrace 按链路号还原一次请求的操作序列。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary OperationTrace
+// @Tags 运维
+// @Accept json
+// @Produce json
+// @Param traceId path string true "traceId"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
+// @Router /api/v1/logs/trace/{traceId} [get]
+// KE:SWAGGER-END
+func (h *Handler) OperationTrace(c *gin.Context) {
+	list, err := h.svc.TraceLogs(c.Request.Context(), c.Param("traceId"))
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, gin.H{"list": list, "total": len(list)})
+}
+
 // OperationLogDetail 操作日志详情。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary OperationLogDetail

@@ -7,7 +7,7 @@ import OtpInput from '@/components/OtpInput.vue'
 import { authApi, oauthApi, totpApi, type OAuthBinding, type OAuthProvider } from '@/api/auth'
 import { membershipApi } from '@/api/membership'
 import type { MembershipSnapshot } from '@/api/types'
-import { fmtDate, fmtTime } from '@/utils/format'
+import { copyText, fmtDate, fmtTime, saveBlob } from '@/utils/format'
 import { hasModule } from '@/utils/modules'
 import { useAuthStore } from '@/stores/auth'
 import { SUPPORTED_LOCALES, normalizeLocale } from '@/i18n'
@@ -203,10 +203,9 @@ function openRegenerate() {
 }
 
 async function copySecret() {
-  try {
-    await navigator.clipboard.writeText(setup.secret)
+  if (await copyText(setup.secret)) {
     ElMessage.success(t('密钥已复制'))
-  } catch {
+  } else {
     ElMessage.warning(t('复制失败，请手动选择文本复制'))
   }
 }
@@ -257,10 +256,9 @@ async function submitDisable() {
 
 async function copyRecoveryCodes() {
   const text = recoveryCodes.value.join('\n')
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     ElMessage.success(t('恢复码已复制'))
-  } catch {
+  } else {
     ElMessage.warning(t('复制失败，请手动选择文本复制'))
   }
 }
@@ -269,19 +267,15 @@ function downloadRecoveryCodes() {
   const content = [
     t('Tenon 两步验证恢复码'),
     t('账号：{name}', { name: auth.user?.username ?? '' }),
-    t('生成时间：{time}', { time: new Date().toLocaleString() }),
+    t('生成时间：{time}', { time: fmtTime(new Date()) }),
     '',
     ...recoveryCodes.value,
     '',
     t('每个恢复码只能使用一次，请离线保存。'),
   ].join('\n')
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `tenon-recovery-${auth.user?.username ?? 'codes'}.txt`
-  a.click()
-  URL.revokeObjectURL(url)
+  // 走统一入口：原有实现没有把 <a> 挂进文档树，Safari 上 click() 不触发下载。
+  saveBlob(blob, `tenon-recovery-${auth.user?.username ?? 'codes'}.txt`)
 }
 
 async function changePassword() {

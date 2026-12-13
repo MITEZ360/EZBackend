@@ -60,8 +60,8 @@ func TestDrainMarksNotReady(t *testing.T) {
 	if draining, _ := probeBody["draining"].(bool); !draining {
 		t.Fatalf("探针应明确标记 draining: %s", body)
 	}
-	if n, _ := probeBody["inflight"].(float64); n < 1 {
-		t.Fatalf("探针应带在途请求数，实际 %v", probeBody["inflight"])
+	if n, _ := probeBody["activeRequests"].(float64); n < 1 {
+		t.Fatalf("探针应带在途请求数，实际 %v", probeBody["activeRequests"])
 	}
 
 	// 排空不能把已经在路上的请求掐掉。

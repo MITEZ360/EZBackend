@@ -2,6 +2,7 @@
 package httpx
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -156,8 +157,7 @@ func Bind(c *gin.Context, dst any) bool {
 		response.Fail(c, ValidationErrorFor(c, err))
 		return false
 	}
-	if err := validate.Struct(dst); err != nil {
-		response.Fail(c, ValidationErrorFor(c, err))
+	if !checkStruct(c, dst) {
 		return false
 	}
 	return true
@@ -169,8 +169,7 @@ func BindJSON(c *gin.Context, dst any) bool {
 		response.Fail(c, ValidationErrorFor(c, err))
 		return false
 	}
-	if err := validate.Struct(dst); err != nil {
-		response.Fail(c, ValidationErrorFor(c, err))
+	if !checkStruct(c, dst) {
 		return false
 	}
 	return true
@@ -182,11 +181,31 @@ func BindQuery(c *gin.Context, dst any) bool {
 		response.Fail(c, ValidationErrorFor(c, err))
 		return false
 	}
-	if err := validate.Struct(dst); err != nil {
-		response.Fail(c, ValidationErrorFor(c, err))
+	if !checkStruct(c, dst) {
 		return false
 	}
 	return true
+}
+
+// checkStruct 执行字段级校验。
+//
+// 为什么需要单独一层：validator 的 Struct() 只接受结构体，传切片或 map 会返回
+// InvalidValidationError（错误文案是 "validator: (nil *[]route.RouteInput)" 这种
+// 内部表述）。批量接口的入参本来就是切片，之前的写法会让"空数组"这种合法请求
+// 直接 400，且提示语毫无意义。
+//
+// 对非结构体入参跳过 Struct()，元素级的校验交给 DTO 上的 dive 标签或服务层。
+func checkStruct(c *gin.Context, dst any) bool {
+	err := validate.Struct(dst)
+	if err == nil {
+		return true
+	}
+	var invalid *validator.InvalidValidationError
+	if errors.As(err, &invalid) {
+		return true
+	}
+	response.Fail(c, ValidationErrorFor(c, err))
+	return false
 }
 
 // ValidationError 将 validator 错误转换为带字段明细的业务错误（默认中文）。

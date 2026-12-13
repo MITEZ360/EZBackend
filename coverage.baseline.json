@@ -1,0 +1,4 @@
+{
+  "total": 51.7,
+  "note": "由 make check-coverage 按当前实测值维护；提升覆盖率后同步抬高"
+}

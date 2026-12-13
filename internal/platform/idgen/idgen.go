@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,12 +37,22 @@ func Init(nodeID int64) error {
 
 // NodeFromHost 依据主机名哈希推导节点号，适配容器化部署。
 func NodeFromHost() int64 {
+	return NodeFromSegments()
+}
+
+// NodeFromSegments 用宿主名 + 额外段（机房、可用区）哈希出节点号。
+//
+// 只按宿主名哈希在多机房下会撞号：两个机房都有 app-01 时算出同一个节点号，
+// 雪花 ID 就可能在毫秒内重复——这是会在生产写出脏数据的问题，而不是告警级别
+// 的隐患。把拓扑段拼进哈希输入即可，节点号仍在 0-1023 内。
+func NodeFromSegments(segments ...string) int64 {
 	host, err := os.Hostname()
 	if err != nil || host == "" {
 		host = "tenon"
 	}
+	parts := append([]string{host}, segments...)
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(host))
+	_, _ = h.Write([]byte(strings.Join(parts, "|")))
 	return int64(h.Sum32() % 1024)
 }
 

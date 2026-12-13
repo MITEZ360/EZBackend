@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/MITEZ360/tenon/internal/middleware"
+	"github.com/MITEZ360/tenon/internal/platform/httpx"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/response"
 )
@@ -36,7 +37,7 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 func (h *Handler) Nodes(c *gin.Context) {
 	nodes, err := h.svc.Nodes(c.Request.Context())
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, clusterErr(err, "读取节点列表失败"))
 		return
 	}
@@ -67,14 +68,13 @@ func (h *Handler) Dispatch(c *gin.Context) {
 		Scope   string   `json:"scope" binding:"oneof=all selected" label:"范围"`
 		NodeIDs []string `json:"nodeIds" label:"节点"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		response.Fail(c, errs.BindError(err))
+	if !httpx.BindJSON(c, &body) {
 		return
 	}
 	operator := c.GetString("username")
 	res, err := h.svc.Dispatch(c.Request.Context(), body.Action, body.NodeIDs, body.Scope, operator)
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, clusterErr(err, "下发指令失败"))
 		return
 	}
@@ -109,7 +109,7 @@ func (h *Handler) Dispatch(c *gin.Context) {
 func (h *Handler) Commands(c *gin.Context) {
 	list, err := h.svc.Commands(c.Request.Context(), 20)
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, clusterErr(err, "读取指令记录失败"))
 		return
 	}

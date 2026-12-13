@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { getItem, setItem } from '@/utils/storage'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -44,7 +45,9 @@ function onSwitchEnv(id: string) {
   env.jumpTo(target)
 }
 
-const mini = ref(localStorage.getItem('tenon.side.mini') === '1')
+/** 侧栏折叠状态：本机偏好，不随账号同步 */
+const SIDE_MINI_KEY = 'tenon.side.mini'
+const mini = ref(getItem(SIDE_MINI_KEY) === '1')
 /** 主题面板：外观设置常改常看，做成右侧抽屉而不是独立页面 */
 const themeOpen = ref(false)
 
@@ -84,7 +87,7 @@ const breadcrumbs = computed<string[]>(() => {
 
 function toggleMini() {
   mini.value = !mini.value
-  localStorage.setItem('tenon.side.mini', mini.value ? '1' : '0')
+  setItem(SIDE_MINI_KEY, mini.value ? '1' : '0')
 }
 
 async function onCommand(cmd: string) {

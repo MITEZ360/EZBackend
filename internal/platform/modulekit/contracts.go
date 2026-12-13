@@ -57,6 +57,8 @@ const (
 	TokenRoute Token = "route"
 	// TokenRoutePolicy 路由策略解析器（routemanage 模块提供）。
 	TokenRoutePolicy Token = "routepolicy"
+	// TokenSessionAdmin 会话作废能力（auth 模块提供）。
+	TokenSessionAdmin Token = "sessionadmin"
 )
 
 // String 便于日志与错误信息里直接打印令牌。
@@ -66,6 +68,16 @@ func (t Token) String() string { return string(t) }
 // 返回的菜单是 model.Menu 的只读视图，消费方不得修改。
 type MenuProvider interface {
 	ForUser(ctx context.Context, userID string, super bool) ([]*model.Menu, []string, error)
+}
+
+// SessionAdmin 由认证模块实现，供用户模块在改密/重置时作废会话。
+//
+// 与中间件的 SessionValidator 是两个方向：那个回答「这个会话还有效吗」，
+// 这个执行「让该用户的所有会话失效」。会话缓存必须与数据库状态一起失效，
+// 因此这件事只能由持有缓存的一方做——消费方直接改 sessions 表会留下缓存，
+// 表现为「密码已经重置，旧令牌还能用」。
+type SessionAdmin interface {
+	RevokeUserSessions(ctx context.Context, userID string) error
 }
 
 // Signer 由认证模块实现，供第三方登录模块复用登录签发逻辑。

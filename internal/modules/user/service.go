@@ -15,9 +15,11 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/authz"
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/i18n"
 	"github.com/MITEZ360/tenon/pkg/query"
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
 // Service 用户业务逻辑。
@@ -27,6 +29,9 @@ type Service struct {
 	log   *zap.Logger
 	authz *authz.Loader
 	mem   MembershipFiller
+	// sessions 由认证模块通过契约提供：作废会话必须同时清缓存，而缓存
+	// 归认证模块所有，本模块不直接改 sessions 表。
+	sessions modulekit.SessionAdmin
 }
 
 // MembershipFiller 由会员模块实现：补齐用户列表的等级信息。
@@ -44,6 +49,22 @@ func NewService(db *gorm.DB, cfg *config.Config, log *zap.Logger, al *authz.Load
 		log = zap.NewNop()
 	}
 	return &Service{db: db, cfg: cfg, log: log, authz: al, mem: mem}
+}
+
+// SetSessions 注入会话作废能力。认证模块常驻，Setup 阶段必然注入；
+// 留出 setter 是为了不把 NewService 的签名扩散到全部测试。
+func (s *Service) SetSessions(sa modulekit.SessionAdmin) { s.sessions = sa }
+
+// revokeSessions 作废目标用户的全部会话。
+//
+// 不做「直接 Update sessions.revoked」的本地实现：会话缓存由认证模块持有，
+// 只改库不清缓存会留下一个 TTL 内仍可用的旧令牌——重置密码后旧令牌还能用，
+// 这是比「没重置」更糟的状态。
+func (s *Service) revokeSessions(ctx context.Context, userID string) error {
+	if s.sessions == nil {
+		return errs.Internal("认证模块未提供会话作废能力，请检查模块装配")
+	}
+	return s.sessions.RevokeUserSessions(ctx, userID)
 }
 
 // SetMembershipFiller 在会员模块装配完成后再注入。装配顺序由依赖图决定，
@@ -167,12 +188,7 @@ func (s *Service) List(ctx context.Context, p *query.Params, sc Scope, deptFilte
 	return list, total, nil
 }
 
-func maskPhone(p string) string {
-	if len(p) < 7 {
-		return p
-	}
-	return p[:3] + "****" + p[len(p)-4:]
-}
+func maskPhone(p string) string { return utils.MaskPhone(p) }
 
 // applyMembershipFilter 按会员状态筛选。
 // member=有效会员；none=当前非会员（从未开通、已过期或等级停用）；
@@ -319,6 +335,8 @@ func (s *Service) Create(ctx context.Context, in *CreateInput) (*model.User, err
 		Username: in.Username, Password: hash, Nickname: in.Nickname, RealName: in.RealName,
 		Email: in.Email, Phone: in.Phone, DeptID: in.DeptID, Gender: in.Gender,
 		Status: status, Remark: in.Remark,
+		// 初始口令由管理员设定，本人没设过：首次登录必须先改成自己的。
+		PasswordReset: true,
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Select("*").Create(u).Error; err != nil {
@@ -450,15 +468,15 @@ func (s *Service) ResetPassword(ctx context.Context, id, password string) error 
 	if err != nil {
 		return err
 	}
-	res := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).Update("password", hash)
+	res := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		Updates(map[string]any{"password": hash, "password_reset": true})
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
 		return errs.NotFound("用户不存在")
 	}
-	s.db.WithContext(ctx).Model(&model.Session{}).Where("user_id = ?", id).Update("revoked", true)
-	return nil
+	return s.revokeSessions(ctx, id)
 }
 
 // ResetTOTP 管理员重置指定用户的两步验证配置。
@@ -482,7 +500,7 @@ func (s *Service) ResetTOTP(ctx context.Context, id, operatorID string) error {
 	if u.IsSuper {
 		return errs.Forbidden("不能重置超级管理员的两步验证")
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.User{}).Where("id = ?", id).
 			Updates(map[string]any{"totp_enabled": false, "totp_secret": ""}).Error; err != nil {
 			return err
@@ -490,8 +508,12 @@ func (s *Service) ResetTOTP(ctx context.Context, id, operatorID string) error {
 		if err := tx.Where("user_id = ?", id).Delete(&model.UserRecoveryCode{}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.Session{}).Where("user_id = ?", id).Update("revoked", true).Error
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return s.revokeSessions(ctx, id)
 }
 
 // SetStatus 启用/禁用用户。
@@ -567,24 +589,45 @@ func (s *Service) Export(ctx context.Context, p *query.Params, sc Scope, deptFil
 	}
 	f := excelize.NewFile()
 	sheet := "用户列表"
-	index, _ := f.NewSheet(sheet)
+	index, err := f.NewSheet(sheet)
+	if err != nil {
+		return nil, err
+	}
 	f.SetActiveSheet(index)
-	f.DeleteSheet("Sheet1")
+	if err := f.DeleteSheet("Sheet1"); err != nil {
+		return nil, err
+	}
 	headers := []string{"ID", "用户名", "昵称", "姓名", "手机号", "邮箱", "部门", "角色"}
 	if s.mem != nil {
 		headers = append(headers, "会员等级", "会员到期")
 	}
 	headers = append(headers, "状态", "最后登录", "创建时间")
+	// excelize 每个写操作都可能失败（单元格坐标非法、样式 ID 无效）。
+	// 吞掉错误会产出一个能下载但内容不完整的文件——用户拿到的是一份看起来
+	// 正常、实际缺行的报表，比直接报错更糟。这里逐处返回。
 	for i, h := range headers {
-		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
-		f.SetCellValue(sheet, cell, h)
+		cell, err := excelize.CoordinatesToCellName(i+1, 1)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.SetCellValue(sheet, cell, h); err != nil {
+			return nil, err
+		}
 	}
-	style, _ := f.NewStyle(&excelize.Style{
+	style, err := f.NewStyle(&excelize.Style{
 		Font: &excelize.Font{Bold: true},
 		Fill: excelize.Fill{Type: "pattern", Pattern: 1, Color: []string{"#EEF2F7"}},
 	})
-	lastCol, _ := excelize.CoordinatesToCellName(len(headers), 1)
-	f.SetCellStyle(sheet, "A1", lastCol, style)
+	if err != nil {
+		return nil, err
+	}
+	lastCol, err := excelize.CoordinatesToCellName(len(headers), 1)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.SetCellStyle(sheet, "A1", lastCol, style); err != nil {
+		return nil, err
+	}
 	for i, u := range list {
 		row := i + 2
 		roleNames := make([]string, 0, len(u.Roles))
@@ -620,15 +663,27 @@ func (s *Service) Export(ctx context.Context, p *query.Params, sc Scope, deptFil
 		}
 		values = append(values, status, last, u.CreatedAt.Format("2006-01-02 15:04:05"))
 		for j, v := range values {
-			cell, _ := excelize.CoordinatesToCellName(j+1, row)
-			f.SetCellValue(sheet, cell, v)
+			cell, err := excelize.CoordinatesToCellName(j+1, row)
+			if err != nil {
+				return nil, err
+			}
+			if err := f.SetCellValue(sheet, cell, v); err != nil {
+				return nil, err
+			}
 		}
 	}
-	f.SetColWidth(sheet, "A", "A", 22)
-	f.SetColWidth(sheet, "B", "D", 16)
-	f.SetColWidth(sheet, "G", "H", 18)
+	for _, col := range []struct {
+		from, to string
+		width    float64
+	}{{"A", "A", 22}, {"B", "D", 16}, {"G", "H", 18}} {
+		if err := f.SetColWidth(sheet, col.from, col.to, col.width); err != nil {
+			return nil, err
+		}
+	}
 	if s.mem != nil {
-		f.SetColWidth(sheet, "I", "J", 14)
+		if err := f.SetColWidth(sheet, "I", "J", 14); err != nil {
+			return nil, err
+		}
 	}
 	return f, nil
 }

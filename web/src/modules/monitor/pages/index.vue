@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { usePolling } from '@/composables/usePolling'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { monitorApi } from '@/api/ops'
 import type { MonitorOverview, RouteInfo, SystemInfo } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
-import { fmtDuration, fmtTime } from '@/utils/format'
+import { fmtBytes, fmtDuration, fmtTime } from '@/utils/format'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -16,8 +17,6 @@ const routes = ref<RouteInfo[]>([])
 const loading = ref(false)
 const autoRefresh = ref(true)
 const lastUpdated = ref<Date | null>(null)
-
-let timer: number | undefined
 
 async function load() {
   loading.value = true
@@ -33,15 +32,9 @@ async function load() {
   }
 }
 
-function setupTimer() {
-  if (timer) window.clearInterval(timer)
-  if (!autoRefresh.value) return
-  timer = window.setInterval(load, 10000)
-}
-
-function toggleAuto() {
-  setupTimer()
-}
+// 自动刷新由 usePolling 接管：enabled 关闭时停止，页面可见性变化自动暂停/恢复。
+// 开关的启停由 enabled 的 watch 生效（开启时立即拉一次），模板不需要额外回调。
+const polling = usePolling(load, 10000, { enabled: autoRefresh })
 
 async function restart() {
   try {
@@ -56,7 +49,7 @@ async function restart() {
   try {
     await monitorApi.restart()
     ElMessage.success(t('重启指令已受理，页面将在数秒后恢复'))
-    if (timer) window.clearInterval(timer)
+    polling.stop()
     window.setTimeout(() => window.location.reload(), 3000)
   } catch {
     // 请求拦截器已提示错误
@@ -68,14 +61,14 @@ const fresh = computed(() => (lastUpdated.value ? fmtTime(lastUpdated.value) : '
 /** 堆内存占系统申请内存的比例，用于判断是否有明显的内存滞留 */
 const heapRatio = computed(() => {
   const r = info.value?.runtime
-  if (!r || !r.memSysMB) return 0
-  return Math.min(100, Math.round((r.heapMB / r.memSysMB) * 100))
+  if (!r || !r.sysBytes) return 0
+  return Math.min(100, Math.round((r.heapAllocBytes / r.sysBytes) * 100))
 })
 
 const poolRatio = computed(() => {
   const p = info.value?.database.pool
-  if (!p || !p.max_open) return 0
-  return Math.min(100, Math.round((p.open / p.max_open) * 100))
+  if (!p || !p.maxOpen) return 0
+  return Math.min(100, Math.round((p.openConnections / p.maxOpen) * 100))
 })
 
 const methodGroups = computed(() => {
@@ -94,14 +87,7 @@ const methodSummary = computed(() => {
   return t('{method} {count} · 其余 {rest}', { method: list[0][0], count: list[0][1], rest })
 })
 
-onMounted(async () => {
-  await load()
-  setupTimer()
-})
-
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
-})
+// 首次加载与轮询都由 usePolling 负责（immediate 默认 true）
 </script>
 
 <template>
@@ -113,7 +99,7 @@ onUnmounted(() => {
       </div>
       <div class="page-actions">
         <div class="auto-switch">
-          <el-switch v-model="autoRefresh" size="small" @change="toggleAuto" />
+          <el-switch v-model="autoRefresh" size="small" />
           <span class="as-label">{{ $t('自动刷新') }}</span>
           <span class="as-time">{{ $t('更新于 {time}', { time: fresh }) }}</span>
         </div>
@@ -132,20 +118,20 @@ onUnmounted(() => {
     <div v-if="info" class="stat-row">
       <div class="stat-card">
         <span class="sc-label">{{ $t('运行时长') }}</span>
-        <div class="sc-value">{{ fmtDuration(info.app.uptime) }}</div>
+        <div class="sc-value">{{ fmtDuration(info.app.uptimeSeconds) }}</div>
         <span class="sc-foot">{{ $t('启动于 {time}', { time: fmtTime(info.app.startedAt, false) }) }}</span>
       </div>
       <div class="stat-card">
         <span class="sc-label">{{ $t('内存占用') }}</span>
         <div class="sc-value">
-          {{ info.runtime.memAllocMB.toFixed(1) }}<small> MB</small>
+          {{ fmtBytes(info.runtime.allocBytes) }}
         </div>
-        <span class="sc-foot">{{ $t('系统申请 {mem} MB', { mem: info.runtime.memSysMB.toFixed(1) }) }}</span>
+        <span class="sc-foot">{{ $t('系统申请 {mem}', { mem: fmtBytes(info.runtime.sysBytes) }) }}</span>
       </div>
       <div class="stat-card">
         <span class="sc-label">Goroutine</span>
         <div class="sc-value">{{ info.runtime.goroutines }}</div>
-        <span class="sc-foot">{{ $t('GC 累计 {count} 次', { count: info.runtime.gcCount }) }}</span>
+        <span class="sc-foot">{{ $t('GC 累计 {count} 次', { count: info.runtime.gcCycles }) }}</span>
       </div>
       <div class="stat-card">
         <span class="sc-label">{{ $t('REST 路由') }}</span>
@@ -159,17 +145,17 @@ onUnmounted(() => {
         <div class="stat-card">
           <span class="sc-label">{{ $t('API 调用') }}</span>
           <div class="sc-value">{{ $t('成功率 {rate}', { rate: `${overview.http.successRate.toFixed(1)}%` }) }}</div>
-          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.http.p95Ms.toFixed(0) }) }} · {{ overview.http.total }}</span>
+          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.http.p95Ms.toFixed(0) }) }} · {{ overview.http.count }}</span>
         </div>
         <div class="stat-card">
           <span class="sc-label">{{ $t('数据库调用') }}</span>
           <div class="sc-value">{{ $t('成功率 {rate}', { rate: `${overview.db.successRate.toFixed(1)}%` }) }}</div>
-          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.db.p95Ms.toFixed(0) }) }} · {{ overview.db.total }}</span>
+          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.db.p95Ms.toFixed(0) }) }} · {{ overview.db.count }}</span>
         </div>
         <div class="stat-card">
           <span class="sc-label">{{ $t('外部调用') }}</span>
           <div class="sc-value">{{ $t('成功率 {rate}', { rate: `${overview.outbound.successRate.toFixed(1)}%` }) }}</div>
-          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.outbound.p95Ms.toFixed(0) }) }} · {{ overview.outbound.total }}</span>
+          <span class="sc-foot">{{ $t('P95 {ms} ms', { ms: overview.outbound.p95Ms.toFixed(0) }) }} · {{ overview.outbound.count }}</span>
         </div>
       </div>
       <p class="page-desc">{{ $t('本实例累计 · 重启后重新计数；多实例聚合请查看 Prometheus') }}</p>
@@ -186,7 +172,7 @@ onUnmounted(() => {
           <div><dt>{{ $t('监听端口') }}</dt><dd class="num">{{ info.http.port }}</dd></div>
           <div><dt>{{ $t('数据库') }}</dt><dd class="mono">{{ info.database.driver }}</dd></div>
           <div><dt>{{ $t('缓存类型') }}</dt><dd class="mono">{{ info.cache.kind }}</dd></div>
-          <div><dt>{{ $t('限流实现') }}</dt><dd class="mono">{{ info.ratelimit.kind }}</dd></div>
+          <div><dt>{{ $t('限流实现') }}</dt><dd class="mono">{{ info.rateLimit.kind }}</dd></div>
           <div><dt>{{ $t('文件存储') }}</dt><dd class="mono">{{ info.storage.kind }}</dd></div>
         </dl>
       </div>
@@ -196,9 +182,12 @@ onUnmounted(() => {
         <dl class="kv">
           <div><dt>{{ $t('Go 版本') }}</dt><dd class="mono">{{ info.runtime.goVersion }}</dd></div>
           <div><dt>{{ $t('系统 / 架构') }}</dt><dd class="mono">{{ info.runtime.os }} / {{ info.runtime.arch }}</dd></div>
-          <div><dt>{{ $t('CPU 核心') }}</dt><dd class="num">{{ info.runtime.cpu }}</dd></div>
-          <div><dt>{{ $t('堆内存') }}</dt><dd class="num">{{ info.runtime.heapMB.toFixed(1) }} MB</dd></div>
-          <div><dt>{{ $t('GC 次数') }}</dt><dd class="num">{{ info.runtime.gcCount }}</dd></div>
+          <div><dt>{{ $t('CPU 核心') }}</dt><dd class="num">{{ info.runtime.cpuCores }}</dd></div>
+          <div><dt>{{ $t('堆内存') }}</dt><dd class="num">{{ fmtBytes(info.runtime.heapAllocBytes) }}</dd></div>
+          <div><dt>{{ $t('常驻内存') }}</dt><dd class="num">{{ fmtBytes(info.runtime.residentMemoryBytes) }}</dd></div>
+          <div><dt>{{ $t('GC 次数') }}</dt><dd class="num">{{ info.runtime.gcCycles }}</dd></div>
+          <div><dt>{{ $t('CPU 累计') }}</dt><dd class="num">{{ info.runtime.cpuSecondsTotal.toFixed(1) }} s</dd></div>
+          <div><dt>{{ $t('打开文件') }}</dt><dd class="num">{{ info.runtime.openFileDescriptors }}</dd></div>
           <div><dt>{{ $t('堆占比') }}</dt><dd class="num">{{ heapRatio }}%</dd></div>
         </dl>
         <div class="bar-row">
@@ -212,14 +201,14 @@ onUnmounted(() => {
         <dl class="kv">
           <div><dt>{{ $t('驱动') }}</dt><dd class="mono">{{ info.database.driver }}</dd></div>
           <div><dt>{{ $t('版本') }}</dt><dd class="mono">{{ info.database.version }}</dd></div>
-          <div><dt>{{ $t('打开连接') }}</dt><dd class="num">{{ info.database.pool.open }} / {{ info.database.pool.max_open }}</dd></div>
-          <div><dt>{{ $t('使用中') }}</dt><dd class="num">{{ info.database.pool.in_use }}</dd></div>
+          <div><dt>{{ $t('打开连接') }}</dt><dd class="num">{{ info.database.pool.openConnections }} / {{ info.database.pool.maxOpen }}</dd></div>
+          <div><dt>{{ $t('使用中') }}</dt><dd class="num">{{ info.database.pool.inUse }}</dd></div>
           <div><dt>{{ $t('空闲') }}</dt><dd class="num">{{ info.database.pool.idle }}</dd></div>
-          <div><dt>{{ $t('等待次数') }}</dt><dd class="num">{{ info.database.pool.wait_count }}</dd></div>
+          <div><dt>{{ $t('等待次数') }}</dt><dd class="num">{{ info.database.pool.waitCount }}</dd></div>
         </dl>
         <div class="bar-row">
           <div class="bar"><span class="bar-fill is-teal" :style="{ width: `${poolRatio}%` }" /></div>
-          <span class="bar-hint">{{ $t('连接池使用率 · 累计等待 {duration}', { duration: info.database.pool.wait_duration }) }}</span>
+          <span class="bar-hint">{{ $t('连接池使用率 · 累计等待 {duration}', { duration: fmtDuration(info.database.pool.waitDurationSeconds) }) }}</span>
         </div>
       </div>
 

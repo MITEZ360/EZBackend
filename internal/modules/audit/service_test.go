@@ -257,3 +257,65 @@ func TestHandlerLogEndpoints(t *testing.T) {
 		t.Fatalf("详情不存在应 404，实际 %d", w.Code)
 	}
 }
+
+// TestTraceLogsRestoresRequestSequence 一次请求的动作要能按链路号还原成序列。
+func TestTraceLogsRestoresRequestSequence(t *testing.T) {
+	svc, db := newTestService(t)
+	base := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	// 同一条链路的两步动作，故意倒序写入：结果必须按时间正序，不能按写入顺序
+	mustCreate(t, db, &model.OperationLog{ID: "t2", TraceID: "tr-1", Action: "更新", CreatedAt: base.Add(time.Second)})
+	mustCreate(t, db, &model.OperationLog{ID: "t1", TraceID: "tr-1", Action: "新增", CreatedAt: base})
+	// 另一条链路，不应混进来
+	mustCreate(t, db, &model.OperationLog{ID: "o9", TraceID: "tr-9", Action: "删除", CreatedAt: base})
+
+	got, err := svc.TraceLogs(context.Background(), "tr-1")
+	if err != nil {
+		t.Fatalf("按链路查询失败: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != "t1" || got[1].ID != "t2" {
+		t.Fatalf("应返回该链路两条且按时间正序，实际 %+v", got)
+	}
+}
+
+// TestTraceLogsRejectsEmpty 空链路号是参数错误，不是「查全部」。
+func TestTraceLogsRejectsEmpty(t *testing.T) {
+	svc, _ := newTestService(t)
+	if _, err := svc.TraceLogs(context.Background(), "  "); err == nil {
+		t.Fatal("空链路号应报错")
+	}
+}
+
+// TestOperationLogsKeywordMatchesTrace 搜索框能直接粘链路号定位。
+func TestOperationLogsKeywordMatchesTrace(t *testing.T) {
+	svc, db := newTestService(t)
+	mustCreate(t, db, &model.OperationLog{ID: "k1", TraceID: "tr-abc", Path: "/api/v1/users"})
+	mustCreate(t, db, &model.OperationLog{ID: "k2", TraceID: "tr-xyz", Path: "/api/v1/roles"})
+
+	p := params()
+	p.Keyword = "tr-abc"
+	list, total, err := svc.OperationLogs(context.Background(), p)
+	if err != nil {
+		t.Fatalf("查询失败: %v", err)
+	}
+	if total != 1 || len(list) != 1 || list[0].ID != "k1" {
+		t.Fatalf("关键字应命中链路号，实际 total=%d list=%+v", total, list)
+	}
+}
+
+// TestOperationLogsFilterByTrace 精确过滤与关键字两条路径都要能用：
+// 前者给页面上的筛选器，后者给「粘一串就搜」的输入框。
+func TestOperationLogsFilterByTrace(t *testing.T) {
+	svc, db := newTestService(t)
+	mustCreate(t, db, &model.OperationLog{ID: "f1", TraceID: "tr-1"})
+	mustCreate(t, db, &model.OperationLog{ID: "f2", TraceID: "tr-2"})
+
+	p := params()
+	p.Filters["trace_id"] = "tr-2"
+	list, total, err := svc.OperationLogs(context.Background(), p)
+	if err != nil {
+		t.Fatalf("过滤失败: %v", err)
+	}
+	if total != 1 || len(list) != 1 || list[0].ID != "f2" {
+		t.Fatalf("trace_id 过滤应命中一条，实际 total=%d list=%+v", total, list)
+	}
+}

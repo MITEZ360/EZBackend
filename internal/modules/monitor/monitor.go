@@ -27,6 +27,76 @@ type Service struct {
 	restart func()
 }
 
+// SysInfo 系统信息。
+//
+// 命名原则：每个数值都能在 /metrics 找到对应指标，单位写进字段名
+// （Bytes / Seconds），展示层负责换算成 MB、时长文案。这样接口、指标、页面
+// 三处不会出现「有的地方是 MB、有的地方是字节」的口径漂移。
+type SysInfo struct {
+	App       AppInfo      `json:"app"`
+	Runtime   RuntimeInfo  `json:"runtime"`
+	Database  DatabaseInfo `json:"database"`
+	Cache     KindInfo     `json:"cache"`
+	RateLimit KindInfo     `json:"rateLimit"`
+	Storage   KindInfo     `json:"storage"`
+	HTTP      HTTPInfo     `json:"http"`
+}
+
+// AppInfo 应用标识与运行时长。
+type AppInfo struct {
+	Name          string `json:"name"`
+	Version       string `json:"version"`
+	Env           string `json:"env"`
+	Mode          string `json:"mode"`
+	StartedAt     string `json:"startedAt"`
+	UptimeSeconds int64  `json:"uptimeSeconds"`
+}
+
+// RuntimeInfo 进程运行时指标，来源为 go_* / process_* 标准指标。
+type RuntimeInfo struct {
+	GoVersion string `json:"goVersion"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+	// CPUCores 是核数（runtime.NumCPU），不是使用率；使用率见 CPUSecondsTotal。
+	CPUCores int `json:"cpuCores"`
+	// Goroutines ← go_goroutines
+	Goroutines int `json:"goroutines"`
+	// HeapAllocBytes ← go_memstats_heap_alloc_bytes
+	HeapAllocBytes uint64 `json:"heapAllocBytes"`
+	// AllocBytes ← go_memstats_alloc_bytes
+	AllocBytes uint64 `json:"allocBytes"`
+	// SysBytes ← go_memstats_sys_bytes
+	SysBytes uint64 `json:"sysBytes"`
+	// GCCycles ← go_gc_duration_seconds_count（GC 次数）
+	GCCycles uint64 `json:"gcCycles"`
+	// CPUSecondsTotal ← process_cpu_seconds_total（累计秒数，取差值得使用率）
+	CPUSecondsTotal float64 `json:"cpuSecondsTotal"`
+	// ResidentMemoryBytes ← process_resident_memory_bytes
+	ResidentMemoryBytes uint64 `json:"residentMemoryBytes"`
+	// OpenFileDescriptors ← process_open_fds
+	OpenFileDescriptors int `json:"openFileDescriptors"`
+}
+
+// DatabaseInfo 数据库标识与连接池。
+type DatabaseInfo struct {
+	Driver  string             `json:"driver"`
+	Version string             `json:"version"`
+	Pool    database.PoolStats `json:"pool"`
+	// PoolError 取不到连接池时给出原因，不静默返回零值。
+	PoolError string `json:"poolError,omitempty"`
+}
+
+// KindInfo 组件类型（缓存 / 限流 / 存储）。
+type KindInfo struct {
+	Kind string `json:"kind"`
+}
+
+// HTTPInfo HTTP 服务概况。
+type HTTPInfo struct {
+	Routes int `json:"routes"`
+	Port   int `json:"port"`
+}
+
 // RouteInfo 路由信息。
 type RouteInfo struct {
 	Method string `json:"method"`
@@ -44,38 +114,46 @@ func NewService(db *gorm.DB, c cache.Cache, cfg *config.Config, routes func() []
 }
 
 // System 返回系统概览。
-func (s *Service) System(ctx context.Context) map[string]any {
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	sqlStats := database.Stats(s.db)
+func (s *Service) System(ctx context.Context) SysInfo {
+	sqlStats, poolErr := database.Stats(s.db)
 	var version string
 	_ = s.db.WithContext(ctx).Raw("SELECT sqlite_version()").Scan(&version).Error
 	if version == "" {
 		version = s.cfg.DB.ResolveDriver()
 	}
-	return map[string]any{
-		"app": map[string]any{
-			"name": s.cfg.App.Name, "version": s.cfg.App.Version, "env": s.cfg.App.Env,
-			"mode": s.cfg.Micro.Mode, "startedAt": s.started.Format(time.RFC3339),
-			"uptime": int64(time.Since(s.started).Seconds()),
+	info := SysInfo{
+		App: AppInfo{
+			Name: s.cfg.App.Name, Version: s.cfg.App.Version, Env: s.cfg.App.Env,
+			Mode: s.cfg.Micro.Mode, StartedAt: s.started.Format(time.RFC3339),
+			UptimeSeconds: int64(time.Since(s.started).Seconds()),
 		},
-		"runtime": map[string]any{
-			"goVersion":  runtime.Version(),
-			"os":         runtime.GOOS,
-			"arch":       runtime.GOARCH,
-			"cpu":        runtime.NumCPU(),
-			"goroutines": runtime.NumGoroutine(),
-			"memAllocMB": float64(m.Alloc) / 1024 / 1024,
-			"memSysMB":   float64(m.Sys) / 1024 / 1024,
-			"heapMB":     float64(m.HeapAlloc) / 1024 / 1024,
-			"gcCount":    m.NumGC,
+		Runtime: RuntimeInfo{
+			GoVersion: runtime.Version(),
+			OS:        runtime.GOOS,
+			Arch:      runtime.GOARCH,
+			CPUCores:  runtime.NumCPU(),
+			// 以下全部读标准指标，与 /metrics 同源，不另跑一遍 ReadMemStats。
+			Goroutines:          int(telemetry.MetricValue("go_goroutines")),
+			HeapAllocBytes:      uint64(telemetry.MetricValue("go_memstats_heap_alloc_bytes")),
+			AllocBytes:          uint64(telemetry.MetricValue("go_memstats_alloc_bytes")),
+			SysBytes:            uint64(telemetry.MetricValue("go_memstats_sys_bytes")),
+			GCCycles:            uint64(telemetry.MetricValue("go_gc_duration_seconds_count")),
+			CPUSecondsTotal:     telemetry.MetricValue("process_cpu_seconds_total"),
+			ResidentMemoryBytes: uint64(telemetry.MetricValue("process_resident_memory_bytes")),
+			OpenFileDescriptors: int(telemetry.MetricValue("process_open_fds")),
 		},
-		"database":  map[string]any{"driver": s.cfg.DB.ResolveDriver(), "version": version, "pool": sqlStats},
-		"cache":     map[string]any{"kind": s.cache.Kind()},
-		"ratelimit": map[string]any{"kind": s.cfg.CacheKindHint()},
-		"storage":   map[string]any{"kind": s.cfg.Storage.Kind()},
-		"http":      map[string]any{"routes": len(s.routes()), "port": s.cfg.Server.Port},
+		Database: DatabaseInfo{
+			Driver: s.cfg.DB.ResolveDriver(), Version: version, Pool: sqlStats,
+		},
+		Cache:     KindInfo{Kind: s.cache.Kind()},
+		RateLimit: KindInfo{Kind: s.cfg.CacheKindHint()},
+		Storage:   KindInfo{Kind: s.cfg.Storage.Kind()},
+		HTTP:      HTTPInfo{Routes: len(s.routes()), Port: s.cfg.Server.Port},
 	}
+	if poolErr != nil {
+		info.Database.PoolError = poolErr.Error()
+	}
+	return info
 }
 
 // Overview 返回本进程自启动以来的累计调用概览。
@@ -116,6 +194,13 @@ func (h *Handler) System(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
 // @Security BearerAuth
 // @Router /api/v1/monitor/overview [get]
 // KE:SWAGGER-END

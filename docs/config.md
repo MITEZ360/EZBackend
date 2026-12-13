@@ -36,13 +36,29 @@
 | --- | --- | --- |
 | `stateless` | `auto` | 多实例无状态校验：`auto` 仅告警 / `strict` 拒绝启动 / `off` 不检查 |
 | `instances` | `1` | 计划实例数；大于 1 或 `micro.mode=service` 时触发校验 |
-| `instance_id` | 空 | 实例标识，留空自动生成 `hostname-pid`，写入启动日志 |
+| `instance_id` | 空 | 实例标识，留空自动生成；日志中按语义约定输出为 `service.instance.id` |
+| `region` | 空 | 部署区域（机房）：输出为 `cloud.region`，并参与雪花节点号哈希 |
+| `zone` | 空 | 可用区：输出为 `cloud.availability_zone` |
 
 校验项：进程内缓存、进程内限流、本地磁盘、SQLite。`strict` 适合 CI 的部署清单检查：
 
 ```bash
 TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service.yaml
 ```
+
+### 拓扑与一致性
+
+多机房部署时填 `region` / `zone`，作用是三件事，都只是"打标签"，不改变行为：
+
+1. 日志 Resource 输出 `cloud.region` / `cloud.availability_zone`，指标 `tenon_build_info`
+   带同名字段——按机房切片、定位"只有华东在报错"才有依据；
+2. 雪花节点号把这两个值拼进哈希输入，避免多机房同名主机（都叫 `app-01`）算出同一个
+   节点号导致 ID 重复；
+3. 启动日志打印 `config_fingerprint`：`jwt.secret`、`security.internal_token`、
+   `security.data_encrypt_key` 三项的 8 位 SHA-256 前缀。**多实例必须一致**，
+   不一致的表现是跨实例 401、密文读不出——这类故障不会自己报错，只能靠比对发现。
+
+滚动发布期间新旧实例的指纹短暂不同属正常，因此只暴露、不阻断。
 
 ## 1. app
 
@@ -96,7 +112,8 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 | `idle_timeout` | `120s` | 空闲连接保持 |
 | `shutdown_timeout` | `15s` | 优雅停机等待时长 |
 | `max_body_size` | `33554432`（32MB） | 请求体上限，超过返回 413 |
-| `trust_proxy` | `false` | 位于 Nginx/网关之后时置 `true`，用于取真实 IP |
+| `trusted_proxies` | 空 | 可信代理的 CIDR 列表（如 `["10.42.0.0/16"]`）。**网关之后必须配**，否则取到的是网关 IP |
+| `trust_proxy` | `false` | 旧开关：`true` 等于信任任意来源的 `X-Forwarded-For`，可被伪造绕过限流。仅为兼容保留 |
 | `tls_cert` / `tls_key` | 空 | 同时配置则启用 HTTPS |
 | `web_dir` | `web` | 前端资源目录（已内嵌，仅调试用） |
 
@@ -183,14 +200,64 @@ dsn: host=127.0.0.1 user=tenon password=Tenon@123456 dbname=tenon port=5432 sslm
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `captcha_enabled` | `false` | 登录图形验证码（生产建议 `true`） |
-| `max_login_fail` | `5` | 连续失败次数上限 |
+| `captcha_enabled` | `false` | 强制每次登录都要图形验证码（一般不必开，用下面的失败阶梯即可） |
+| `max_login_fail` | `5` | 旧阈值，`fail_lock_after` 未配置时作为锁定阈值 |
+| `fail_captcha_after` | `3` | 失败到该次数起**要求验证码**（不锁定） |
+| `fail_lock_after` | `8` | 失败到该次数起**锁定账号** |
+| `pow_enabled` | `true` | 失败到 `fail_captcha_after × 2` 起追加 PoW 挑战 |
+| `pow_difficulty` | `16` | PoW 基础难度（sha256 前导零位数），随后续失败每 3 次 +2，上限 24 |
 | `lock_duration` | `15m` | 锁定时长 |
 | `password_min_len` | `8` | 密码最小长度 |
 | `password_strength` | `2` | 1 仅长度 / 2 字母+数字 / 3 大小写+数字+符号 |
 | `data_encrypt_key` | 空 | AES-256-GCM 密钥，用于 TOTP 密钥与敏感参数；空则复用 `jwt.secret` |
 | `session_single` | `false` | 是否只允许一处登录 |
 | `internal_token` | 内置默认值 | 服务间调用令牌（`X-Internal-Token`），**生产必须替换** |
+
+### 7.1 登录失败阶梯
+
+不再「失败几次就锁账号」——那样攻击者故意输错别人的用户名就能把该账号锁掉。
+改成三级：
+
+| 失败次数 | 触发 | 用户感受 |
+| --- | --- | --- |
+| 1–2 | 无 | 正常提示密码错误 |
+| ≥ `fail_captcha_after`（3） | 图形验证码 | 多输一次验证码，仍不锁定 |
+| ≥ 3 × 2（6） | 追加 PoW 挑战 | 浏览器静默计算 50–500ms，无界面变化 |
+| ≥ `fail_lock_after`（8） | 锁定该账号在此来源 | 按 `lock_duration` 解锁；换自己的网络仍可登录 |
+
+PoW 求解规则：`sha256(challenge + ":" + nonce)` 的前导零位数 ≥ 难度，挑战一次性、
+2 分钟过期。前端用同步 SHA-256 实现（`web/src/utils/pow.ts`），后端校验在
+`internal/platform/authn/pow.go`，两侧规则必须一致——改分隔符或 nonce 的进制会
+让前端永远算不出来。
+
+### 7.2 锁定作用域：账号 + 来源
+
+三个计数键各管一件事，混用任何一个都会出问题：
+
+| 键 | 计数范围 | 用途 |
+| --- | --- | --- |
+| `login:fail:u:<用户名>` | 账号全域（跨所有 IP） | 只在「账号被分布式爆破」时并入难度，**不参与锁定** |
+| `login:fail:ip:<来源>` | 来源全域（跨所有账号） | 触发验证码，防扫号；不参与锁定 |
+| `login:fail:u:<用户名>:ip:<来源>` | 账号 + 来源 | **硬锁的唯一依据** |
+
+为什么硬锁不看账号：锁在账号上时，任何人从任何 IP 输错别人的用户名 8 次就能把
+该账号锁死，而且每补一次失败就重置 TTL——等于可以永久锁住一个账号。这比爆破
+便宜得多，是标准的锁定型 DoS。锁在 `(账号, 来源)` 上之后，攻击者只能锁住
+「他自己这个 IP 登这个账号」，受害者从自己的 IP 登录完全不受影响。
+
+那换 IP 是不是就绕过了？每换一次 IP 只换来 8 次尝试机会，而账号全域计数跨 IP
+累加，PoW 难度按它升级（上限 24 位 ≈ 1600 万次哈希），再叠上认证入口按 IP 的
+额度（IPv6 聚合到 `/64`），分布式爆破的边际成本并不划算。
+
+**分布式爆破的兜底**：每个 IP 只试一两次时组合键与来源键都到不了阈值。账号全域
+失败达到 `fail_lock_after × 6`（默认 48）后，该账号的**所有来源**都追加一次 PoW。
+这不是锁定——受害者仍能登录，只是多算一次哈希；攻击者换 IP 也逃不掉。
+
+登录成功后的清理也有讲究：只清账号相关两个键，**不清来源键**。否则攻击者用自己
+的合法账号成功登录一次，就能把整个 NAT 出口的扫号计数一起抹掉。
+
+被锁时会记 `tenon_auth_lockout_total{scope="account_source"}` 并写一条 `Warn`
+日志（带用户名与来源 IP）。指标不带用户名——攻击者用随机用户名会把标签基数打爆。
 
 ## 8. storage
 
@@ -261,8 +328,34 @@ storage:
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 令牌桶限流 |
-| `rps` / `burst` | `200` / `400` | 每秒补充速率与桶容量 |
-| `by_user` | `true` | 登录后按用户限流，否则按 IP |
+| `rps` / `burst` | `200` / `400` | 每秒补充速率与桶容量（登录用户维度） |
+| `by_user` | `true` | 登录后按 `user_id` 限流 |
+| `ip_rps` / `ip_burst` | `100` / `200` | 匿名请求的 **IP 硬上限**。IPv6 自动聚合到 `/64` |
+| `device_rps` / `device_burst` | `10` / `20` | 匿名的 `IP + 设备指纹` 细分额度 |
+| `auth_rps` / `auth_burst` | `10` / `100` | 认证入口与公开写入口的独立额度 |
+
+### 10.1 限流维度
+
+| 场景 | 维度 | 说明 |
+| --- | --- | --- |
+| 已登录 | `user_id` | 可追溯、可封号；不再消耗匿名额度 |
+| 匿名 / 公开接口 | `IP` 硬上限 + `IP+指纹` 细分 | 双桶，任一超限即拒 |
+
+- **IP 桶是安全边界**：指纹可以伪造，出口 IP 不能（至少要先换出口）。所以 `ip_rps`
+  必须显著大于 `device_rps × 预期设备数`，否则设备桶永远先撞，硬上限形同虚设。
+- **指纹只做分摊**：由完整 `User-Agent`（含版本）+ `Accept-Language` +
+  `Sec-CH-UA-Platform` + `Sec-CH-UA-Mobile` 哈希得到。并入版本号是为了区分度——
+  代价是浏览器升级后该设备换一份新额度，这是有意取舍（额度只会更宽松，不会误拒）。
+  同型号同浏览器会碰撞，后果是「两人共用一份额度」而非「一人拿双倍」，对正常用户安全。
+- **被拒可见**：每次拒绝都会让 `tenon_rate_limit_denied_total{scope}`
+  （`ip` / `device` / `user` / `auth` / `pub`）+1，并在访问日志里带
+  `ratelimit_scope` 字段。`device` 桶持续增长通常意味着指纹碰撞或单设备滥用。
+- **IPv6 按 `/64` 聚合**：一个用户通常控制整个 `/64`，按单地址限流换一个地址就能绕过。
+- **认证入口的 `auth_burst` 从 20 提到 100**：NAT 出口的整点集体登录是瞬时突发，
+  令牌桶的 `burst` 决定突发容忍、`rps` 决定长期速率，只该放宽前者。
+- 匿名数据可丢弃：公开写入口（埋点）超限时静默返回 204，不返回 429。
+
+管理端可以在「参数配置」里热更新这些值，下一个请求即生效。
 
 ## 11. metrics
 

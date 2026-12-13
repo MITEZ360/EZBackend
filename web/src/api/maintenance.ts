@@ -1,4 +1,5 @@
 import { api } from './client'
+import { saveBlob } from '@/utils/format'
 
 export interface BackupFile {
   name: string
@@ -105,12 +106,5 @@ export const maintenanceApi = {
 /** 下载备份：走统一请求实例，自动带令牌与错误处理 */
 export async function downloadBackup(name: string) {
   const blob = await api.download(`/maintenance/backups/${encodeURIComponent(name)}/download`)
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
+  saveBlob(blob, name)
 }

@@ -35,7 +35,7 @@ func TestTraceReachesRequestContext(t *testing.T) {
 
 func TestMetricsCountsRequest(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	before := telemetry.Snapshot().HTTP.Total
+	before := telemetry.Snapshot().HTTP.Count
 	r := gin.New()
 	r.Use(Metrics())
 	r.GET("/telemetry-metrics-test", func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -46,7 +46,7 @@ func TestMetricsCountsRequest(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("请求未成功: %d", w.Code)
 	}
-	if got := telemetry.Snapshot().HTTP.Total - before; got != 1 {
+	if got := telemetry.Snapshot().HTTP.Count - before; got != 1 {
 		t.Fatalf("请求量应 +1，实际 +%d", got)
 	}
 }

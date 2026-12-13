@@ -1,8 +1,6 @@
 package news
 
 import (
-	"strconv"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/MITEZ360/tenon/internal/platform/httpx"
@@ -67,12 +65,7 @@ func (h *OpenHandler) Ingest(c *gin.Context) {
 // @Router /api/open/v1/news [get]
 // KE:SWAGGER-END
 func (h *OpenHandler) List(c *gin.Context) {
-	limit := 20
-	if v := c.Query("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			limit = n
-		}
-	}
+	limit := httpx.QueryInt(c, "limit", 20)
 	page, err := h.svc.CursorList(c.Request.Context(), CursorQuery{
 		Cursor:   c.Query("cursor"),
 		Limit:    limit,

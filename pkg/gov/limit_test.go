@@ -62,8 +62,11 @@ func TestLimiterDisabled(t *testing.T) {
 // TestLimiterDefaultBurst 只给速率不给容量时，容量等于速率。
 func TestLimiterDefaultBurst(t *testing.T) {
 	l := NewLimiter(2, 0)
-	if !l.Allow("k") || !l.Allow("k") {
-		t.Fatal("容量应等于速率 2")
+	if !l.Allow("k") {
+		t.Fatal("容量内第 1 次应放行")
+	}
+	if !l.Allow("k") {
+		t.Fatal("容量内第 2 次应放行")
 	}
 	if l.Allow("k") {
 		t.Fatal("超过容量应拒绝")

@@ -153,9 +153,11 @@ func TestGovernanceControlPlane(t *testing.T) {
 	}
 
 	// 6. 快照里应出现 route 分区，且校验和与载荷一致。
-	code, raw = e.callRaw(http.MethodGet, "/internal/gov/snapshot", nil, internalHeaders())
+	_, raw = e.callRaw(http.MethodGet, "/internal/gov/snapshot", nil, internalHeaders())
 	var snap2 gov.Snapshot
-	json.Unmarshal(raw, &snap2)
+	if err := json.Unmarshal(raw, &snap2); err != nil {
+		t.Fatalf("解析快照失败: %v", err)
+	}
 	part, ok := snap2.Parts[gov.PartRoute]
 	if !ok {
 		t.Fatal("发布后应下发 route 分区")
@@ -203,7 +205,9 @@ func TestGovernanceControlPlane(t *testing.T) {
 			t.Fatalf("instance=%s 拉快照失败: %d", instance, code)
 		}
 		var s gov.Snapshot
-		json.Unmarshal(raw, &s)
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatalf("解析响应失败: %v", err)
+		}
 		rp, _ := s.Routes()
 		return rp.Routes
 	}
@@ -308,7 +312,9 @@ func TestGovernanceConfigLifecycle(t *testing.T) {
 		t.Fatalf("拉快照失败: %d", code)
 	}
 	var snap gov.Snapshot
-	json.Unmarshal(raw, &snap)
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatalf("解析快照失败: %v", err)
+	}
 	cfg, ok := snap.Config("e2e")
 	if !ok {
 		t.Fatal("快照应包含 config:e2e 分区")
@@ -322,7 +328,7 @@ func TestGovernanceConfigLifecycle(t *testing.T) {
 	if cfg.Items["feature.flag"].Value != "off" {
 		t.Fatalf("应下发最新值 off，实际 %q", cfg.Items["feature.flag"].Value)
 	}
-	part, _ := snap.Parts[gov.PartConfigPrefix+"e2e"]
+	part := snap.Parts[gov.PartConfigPrefix+"e2e"]
 	if gov.Checksum(part.Payload) != part.Checksum {
 		t.Fatal("解密后应重算校验和")
 	}
@@ -421,6 +427,13 @@ func TestGovernanceMenuAndPermissions(t *testing.T) {
 
 	viewer := &env{t: t, app: e.app, server: e.server}
 	viewer.mustLogin("govviewer", "Viewer@123456")
+	// 管理员建号的初始口令带「必须先改密」标记，这是机制而不是可跳过的提示；
+	// 先按真实流程改掉，再验证权限点是否真的生效。
+	code, body = e.jsonCall(http.MethodPut, "/api/v1/auth/password", map[string]string{
+		"oldPassword": "Viewer@123456", "newPassword": "Viewer@654321",
+	}, viewer.authHeaders())
+	mustOK(t, code, body, "观察员首次改密")
+	viewer.mustLogin("govviewer", "Viewer@654321")
 	vh := viewer.authHeaders()
 
 	// 有 registry:service:list，能看；没有 create，不能建；没有 route 的权限点，看不到路由。

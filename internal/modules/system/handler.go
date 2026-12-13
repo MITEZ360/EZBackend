@@ -628,7 +628,7 @@ func NewEnvironmentHandler(svc *EnvironmentService) *EnvironmentHandler {
 // Public 本环境标识。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Public
-// @Tags 环境
+// @Tags 配置
 // @Accept json
 // @Produce json
 // @Success 200 {object} map[string]interface{}
@@ -653,7 +653,7 @@ func (h *EnvironmentHandler) Public(c *gin.Context) {
 // List 环境清单分页。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary List
-// @Tags 环境
+// @Tags 配置
 // @Accept json
 // @Produce json
 // @Success 200 {object} map[string]interface{}
@@ -664,6 +664,7 @@ func (h *EnvironmentHandler) Public(c *gin.Context) {
 // @Failure 409 {object} map[string]interface{}
 // @Failure 429 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
 // @Router /api/v1/environments [get]
 // KE:SWAGGER-END
 func (h *EnvironmentHandler) List(c *gin.Context) {
@@ -679,7 +680,7 @@ func (h *EnvironmentHandler) List(c *gin.Context) {
 // Switchable 可跳转环境。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Switchable
-// @Tags 环境
+// @Tags 配置
 // @Accept json
 // @Produce json
 // @Success 200 {object} map[string]interface{}
@@ -690,6 +691,7 @@ func (h *EnvironmentHandler) List(c *gin.Context) {
 // @Failure 409 {object} map[string]interface{}
 // @Failure 429 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
 // @Router /api/v1/environments/switchable [get]
 // KE:SWAGGER-END
 func (h *EnvironmentHandler) Switchable(c *gin.Context) {
@@ -706,12 +708,18 @@ func (h *EnvironmentHandler) Switchable(c *gin.Context) {
 // 只给候选，不替用户决定：多网卡机器上"哪个地址对外可达"只有运维知道。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary LocalIPs
-// @Tags 环境
+// @Tags 配置
+// @Accept json
 // @Produce json
 // @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
 // @Failure 401 {object} map[string]interface{}
 // @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
 // @Router /api/v1/environments/local-ips [get]
 // KE:SWAGGER-END
 func (h *EnvironmentHandler) LocalIPs(c *gin.Context) {
@@ -721,7 +729,7 @@ func (h *EnvironmentHandler) LocalIPs(c *gin.Context) {
 // Create 新增环境。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Create
-// @Tags 环境
+// @Tags 配置
 // @Accept json
 // @Produce json
 // @Param body body map[string]interface{} false "请求参数"
@@ -733,6 +741,7 @@ func (h *EnvironmentHandler) LocalIPs(c *gin.Context) {
 // @Failure 409 {object} map[string]interface{}
 // @Failure 429 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
 // @Router /api/v1/environments [post]
 // KE:SWAGGER-END
 func (h *EnvironmentHandler) Create(c *gin.Context) {
@@ -752,7 +761,7 @@ func (h *EnvironmentHandler) Create(c *gin.Context) {
 // Update 更新环境。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Update
-// @Tags 环境
+// @Tags 配置
 // @Accept json
 // @Produce json
 // @Param id path string true "id"
@@ -765,6 +774,7 @@ func (h *EnvironmentHandler) Create(c *gin.Context) {
 // @Failure 409 {object} map[string]interface{}
 // @Failure 429 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
 // @Router /api/v1/environments/{id} [put]
 // KE:SWAGGER-END
 func (h *EnvironmentHandler) Update(c *gin.Context) {
@@ -783,7 +793,7 @@ func (h *EnvironmentHandler) Update(c *gin.Context) {
 // Delete 删除环境。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Delete
-// @Tags 环境
+// @Tags 配置
 // @Accept json
 // @Produce json
 // @Param id path string true "id"
@@ -795,6 +805,7 @@ func (h *EnvironmentHandler) Update(c *gin.Context) {
 // @Failure 409 {object} map[string]interface{}
 // @Failure 429 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
 // @Router /api/v1/environments/{id} [delete]
 // KE:SWAGGER-END
 func (h *EnvironmentHandler) Delete(c *gin.Context) {

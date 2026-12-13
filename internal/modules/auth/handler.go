@@ -58,6 +58,24 @@ func (h *Handler) Captcha(c *gin.Context) {
 	response.OK(c, gin.H{"captchaId": id, "image": img, "enabled": h.captchaEnabled})
 }
 
+// Verification 返回当前来源需要的人机校验（验证码 / PoW 挑战）。
+//
+// 由前端在登录失败后主动调用：把它做成独立接口而不是塞进错误响应，
+// 是因为 PoW 挑战必须一次一换，放进错误体里容易被缓存或重放。
+//
+// 参数用 query 而不是 body：GET 请求可被浏览器缓存策略正确忽略，
+// 也不会把用户名写进服务端访问日志的请求体里。
+// @Summary Verification
+// @Tags 认证
+// @Produce json
+// @Param username query string false "用户名"
+// @Success 200 {object} map[string]interface{}
+// @Router /api/v1/auth/verification [get]
+func (h *Handler) Verification(c *gin.Context) {
+	v := h.svc.Verification(c.Request.Context(), c.Query("username"), ClientMeta{IP: utils.ClientIP(c, h.trustProxy)})
+	response.OK(c, v)
+}
+
 // Login 账号密码登录。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Login

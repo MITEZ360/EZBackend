@@ -158,6 +158,37 @@ livenessProbe:  { httpGet: { path: /healthz, port: http }, periodSeconds: 15 }
 readinessProbe: { httpGet: { path: /readyz,  port: http }, periodSeconds: 10 }
 ```
 
+### 5.1 多机房 / 多区域
+
+每个机房部署一套独立单元（独立配置、独立数据面），跨机房只走治理面或网关。给每个单元
+补三个值，让拓扑在日志和指标里可查、让 ID 不冲突：
+
+```yaml
+env:
+  - name: TENON_RUNTIME_REGION
+    value: "cn-east"        # → cloud.region
+  - name: TENON_RUNTIME_ZONE
+    value: "cn-east-1a"     # → cloud.availability_zone
+  - name: TENON_RUNTIME_INSTANCE_ID
+    valueFrom: { fieldRef: { fieldPath: metadata.name } }   # Pod 名，作为固有实例标识
+```
+
+四条注意点（第三条是限流正确性的前提）：
+
+1. `jwt.secret`、`security.internal_token`、`security.data_encrypt_key` 在三地必须完全
+   一致，否则跨机房调用会 401、加密数据换机房读不出。启动日志里的 `config_fingerprint`
+   三段相同才算配对成功。
+2. 雪花节点号由「宿主名 + region + zone」哈希得出，同名主机在不同机房不会撞号。
+3. **`TENON_SERVER_TRUSTED_PROXIES` 必须配成 Ingress 网段**（如 `10.42.0.0/16`）。
+   不配的话，进程看到的来源 IP 全是 Ingress 地址，全站会退化成一个限流桶，
+   审计日志里的来源 IP 也全是网关。用 `trust_proxy=true` 代替则更糟——
+   攻击者换一个 `X-Forwarded-For` 就换一份额度。
+4. 数据源（DB / Redis / 对象存储）指到本机房即可；跨机房读写在应用层不可见，如需
+   多活请走数据库自身的复制方案，而不是让实例跨机房访问。
+
+若各机房共用一套数据库，`runtime.config` 的运行期覆盖是**全局**的：一处修改对所有
+机房生效。需要按机房差异化时，用环境变量在本机房内覆盖，不要改共享的覆盖表。
+
 - `startupProbe` 给慢启动留 60s（首次建表 + 种子数据）。
 - `readinessProbe` 依次检查数据库、缓存、文件存储，任一不可用即摘流量。
 
@@ -221,43 +252,75 @@ scrape_configs:
       - targets: ["tenon:9000"]
 ```
 
-指标：
+指标（HTTP / DB / 出站三类直接采用 OpenTelemetry 语义约定名称，按 prometheus
+兼容规范转换：点换下划线、单位 `s` 换 `_seconds`）：
 
 | 指标 | 类型 | 说明 |
 | --- | --- | --- |
-| `tenon_http_requests_total` | counter | 按 `method` / `route` / `status` 维度，算 API 成功率与失败率 |
-| `tenon_http_request_duration_seconds` | histogram | API 分位数延迟 |
-| `tenon_http_inflight_requests` | gauge | 在途请求数 |
-| `tenon_business_operations_total` | counter | 关键业务动作计数 |
-| `tenon_db_queries_total` | counter | 按 `operation` / `result` 维度，`not_found` 算正常 |
-| `tenon_db_query_duration_seconds` | histogram | 数据库分位数延迟 |
-| `tenon_outbound_requests_total` | counter | 按 `target` / `result` 维度，外部调用成功率与失败率 |
-| `tenon_outbound_request_duration_seconds` | histogram | 出站调用分位数延迟 |
+| `http_server_request_duration_seconds` | histogram | 入站请求耗时。标签 `http_request_method` / `http_route` / `http_response_status_code`；桶边界用语义约定推荐值 |
+| `http_server_active_requests` | gauge | 在途请求数（语义约定为 UpDownCounter，Prometheus 侧导出 gauge） |
+| `http_client_request_duration_seconds` | histogram | 出站调用耗时。标签 `http_request_method` / `server_address` / `http_response_status_code` / `error_type` |
+| `db_client_operation_duration_seconds` | histogram | 数据库操作耗时。标签 `db_system_name` / `db_operation_name` / `error_type` |
+| `db_client_connection_count` | gauge | 连接数，`state="idle"` / `state="used"` |
+| `db_client_connection_limit` | gauge | 最大打开连接数 |
+| `db_client_connection_pending_requests` | gauge | 等待获取连接的累计次数 |
+| `tenon_business_operations_total` | counter | 业务动作计数（无对应语义约定，属自定义域） |
+| `tenon_build_info` | gauge | 恒为 1，标签 `version` / `env` / `region` / `zone` / `instance` |
+| `go_*` / `process_*` | — | 由 client_golang 默认注册器提供：`go_goroutines`、`go_memstats_*`、`go_gc_duration_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`（后三项仅 Linux） |
 
-标签不含 SQL 文本与完整 URL，避免基数爆炸。管理端「服务监控」页的概览接口
-`GET /api/v1/monitor/overview` 只读当前实例的自启动累计值；多实例聚合请用
-`/metrics` 抓到 Prometheus 后计算，例如 5 分钟失败率：
+**没有独立的请求计数器**：语义约定不定义 `*_requests_total`，请求量由直方图的
+`_count` 派生。这样只有一份事实，不会出现「counter 与 histogram 对不上」。标签不含
+SQL 文本与完整 URL，避免基数爆炸与敏感信息。
+
+管理端「服务监控」页的 `GET /api/v1/monitor/system` 与 `/monitor/overview` 读的是
+同一个注册表（`prometheus.DefaultGatherer`），与采集器看到的数据一致；多实例聚合
+仍然要走 Prometheus：
 
 ```promql
-sum(rate(tenon_http_requests_total{status=~"5.."}[5m]))
+# 5 分钟 5xx 比例
+sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
 /
-sum(rate(tenon_http_requests_total[5m]))
+sum(rate(http_server_request_duration_seconds_count[5m]))
+
+# 出站失败率（error_type 非空即失败）
+sum(rate(http_client_request_duration_seconds_count{error_type!=""}[5m]))
+/
+sum(rate(http_client_request_duration_seconds_count[5m]))
 ```
 
-数据库、出站调用同理，把指标名与结果标签换成 `result!="success"` /
-`result="error"` 即可。常用告警：
+常用告警：
 
 ```promql
-# P99 延迟 > 500ms
-histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 0.5
+# P99 > 500ms
+histogram_quantile(0.99,
+  sum by (le) (rate(http_server_request_duration_seconds_bucket[5m]))) > 0.5
+
 # 5xx 比例 > 1%
-sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])) > 0.01
+sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+/ sum(rate(http_server_request_duration_seconds_count[5m])) > 0.01
+
+# goroutine 泄漏（持续 10 分钟上涨）
+deriv(go_goroutines[10m]) > 0
+
+# 连接池打满
+db_client_connection_count{state="used"} / db_client_connection_limit > 0.9
+
+# 限流被触发（按桶）：ip 桶增长说明有单出口滥用；device 桶增长通常是
+# 指纹碰撞或单设备刷量；auth 桶增长要警惕撞库
+sum by (scope) (rate(tenon_rate_limit_denied_total[5m])) > 5
+
+# 前端错误突增
+sum by (page) (rate(tenon_frontend_errors_total[5m])) > 1
+
+# 登录锁定持续发生：说明有账号正在被爆破。指标不带用户名（随机用户名会打爆
+# 标签基数），具体是哪个账号去登录日志里按 status=0 过滤
+rate(tenon_auth_lockout_total{scope="account_source"}[5m]) > 0.2
 ```
 
 ### 6.3 日志
 
 - 默认 JSON 落 `logs/tenon.log`，按 64MB 轮转、保留 14 天、gzip 压缩。
-- 关键字段：`level / time / caller / msg / trace_id / method / path / route / status / cost_ms / ip / ua`。
+- 关键字段（OTel Logs Data Model 命名）：`time / severity_text / severity_number / body / trace_id / span_id / trace_flags / caller`，Resource 为 `service.name / service.instance.id / deployment.environment.name`；访问日志另带 `method / path / route / status / cost_ms / ip / ua`。
 - 采集参考（Loki / Filebeat）：
 
 ```yaml

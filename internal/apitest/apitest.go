@@ -130,6 +130,10 @@ func call(
 	}
 
 	handler(c)
+	// 只写状态码不写体（如 204）的处理器不会自动落到 recorder：gin 的
+	// ResponseWriter 把 header 延迟到 WriteHeaderNow。真实服务里由引擎收尾，
+	// 测试直接调 handler 时必须自己补这一下，否则永远读到默认的 200。
+	c.Writer.WriteHeaderNow()
 
 	var env Envelope
 	_ = json.Unmarshal(w.Body.Bytes(), &env)

@@ -10,6 +10,7 @@ import { setUnauthorizedHandler } from './api/client'
 import { useAuthStore } from './stores/auth'
 import { useThemeStore } from './stores/theme'
 import { permDirective } from './directives/perm'
+import { installTelemetry, reportError } from './utils/telemetry'
 
 import 'element-plus/dist/index.css'
 import './styles/index.scss'
@@ -36,6 +37,13 @@ setUnauthorizedHandler(() => {
     router.replace({ name: 'login', query: { redirect: current.fullPath } })
   }
 })
+
+// 组件渲染/watch 里的异常不会冒泡到 window.onerror，必须由框架钩子捕获。
+// 两者都挂，覆盖「渲染期崩」与「回调里崩」。
+app.config.errorHandler = (err, _instance, info) => {
+  reportError('vue', err, info)
+}
+installTelemetry()
 
 app.use(router)
 app.use(ElementPlus)

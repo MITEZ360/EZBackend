@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -23,8 +22,7 @@ func Metrics() gin.HandlerFunc {
 		if route == "" {
 			route = "unmatched"
 		}
-		status := strconv.Itoa(c.Writer.Status())
-		telemetry.ObserveHTTP(c.Request.Method, route, status, time.Since(start))
+		telemetry.ObserveHTTP(c.Request.Method, route, c.Writer.Status(), time.Since(start))
 	}
 }
 

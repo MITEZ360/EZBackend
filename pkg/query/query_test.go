@@ -92,7 +92,7 @@ func TestFilter(t *testing.T) {
 	}{
 		{"status=1", 2},
 		{"dept_id=d1", 2},
-		{"deptId=d1", 2},      // camelCase 应归一化为 dept_id
+		{"deptId=d1", 2},       // camelCase 应归一化为 dept_id
 		{"deptId_in=d1,d2", 3}, // 后缀与 camelCase 组合
 		{"name_like=li", 1},
 		{"name_prefix=ca", 1},
@@ -138,5 +138,20 @@ func TestSearchEscape(t *testing.T) {
 	_ = Search(db.Model(&sampleUser{}), "%", "name").Count(&n).Error
 	if n != 0 {
 		t.Fatalf("通配符未转义，命中 %d 条", n)
+	}
+}
+
+// TestPageSizeAcceptsCamelCase 对外接口同时接受 page_size 与 pageSize：
+// 按驼峰写的调用方不该静默拿到默认 20 条。
+func TestPageSizeAcceptsCamelCase(t *testing.T) {
+	if got := Parse(newCtx("pageSize=50")).PageSize; got != 50 {
+		t.Fatalf("pageSize 应生效，实际 %d", got)
+	}
+	if got := Parse(newCtx("page_size=30")).PageSize; got != 30 {
+		t.Fatalf("page_size 仍应生效，实际 %d", got)
+	}
+	// 两个都给时以下划线为准（既有约定优先）
+	if got := Parse(newCtx("page_size=30&pageSize=50")).PageSize; got != 30 {
+		t.Fatalf("冲突时应优先 page_size，实际 %d", got)
 	}
 }

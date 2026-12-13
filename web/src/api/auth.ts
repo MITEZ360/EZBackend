@@ -6,6 +6,9 @@ export interface LoginPayload {
   password: string
   captchaId?: string
   captchaCode?: string
+  /** 失败到阈值后由服务端下发的 PoW 挑战与解答 */
+  powChallenge?: string
+  powNonce?: number
   totpCode?: string
   recoveryCode?: string
 }
@@ -13,6 +16,13 @@ export interface LoginPayload {
 export interface LoginResult {
   token: TokenPair
   user: UserInfo
+}
+
+export interface VerificationResult {
+  captchaRequired: boolean
+  powRequired: boolean
+  powDifficulty?: number
+  powChallenge?: string
 }
 
 export interface CaptchaResult {
@@ -34,6 +44,10 @@ export const authApi = {
   profile: () => api.get<ProfileResult>('/auth/profile'),
 
   captcha: () => api.get<CaptchaResult>('/auth/captcha'),
+
+  /** 登录失败后查询需要的人机校验（验证码 / PoW 挑战），每次调用都会下发新挑战 */
+  verification: (username: string) =>
+    api.get<VerificationResult>('/auth/verification', { username }, { silent: true }),
 
   /** 登录页展示的系统名称等公开配置 */
   publicConfig: () => api.get<Record<string, string>>('/public/config'),

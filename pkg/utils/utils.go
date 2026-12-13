@@ -29,6 +29,26 @@ func ClientIP(c *gin.Context, _ bool) string {
 	return host
 }
 
+// ClientKey 返回限流用的来源标识。
+//
+// IPv4 用单地址；IPv6 聚合到 /64 前缀——一个用户通常控制整个 /64，
+// 里面有 2^64 个地址，按单地址限流等于没限（换一个地址就是新额度）。
+// 这是 Cloudflare 等边缘服务的通行做法。
+//
+// 与 ClientIP 分开：日志与审计要看到真实地址，限流要用聚合后的网络标识，
+// 混用会让日志里出现被截断的地址。
+func ClientKey(c *gin.Context, trustProxy bool) string {
+	ip := ClientIP(c, trustProxy)
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return ip
+	}
+	if parsed.To4() != nil {
+		return ip
+	}
+	return parsed.Mask(net.CIDRMask(64, 128)).String()
+}
+
 // BuildTree 将扁平列表组装为树，适用于菜单、部门等层级数据。
 // parentOf 返回空字符串或根标记表示顶层。
 func BuildTree[T any](items []T, id func(T) string, parentOf func(T) string, setChildren func(T, []T), isRoot func(string) bool) []T {
@@ -58,6 +78,23 @@ func BuildTree[T any](items []T, id func(T) string, parentOf func(T) string, set
 
 // DefaultIsRoot 判断父级标识是否表示根节点。
 func DefaultIsRoot(pid string) bool { return pid == "" || pid == "0" }
+
+// MaskedPlaceholder 是管理端读回敏感字段时的占位符。
+//
+// 之前这个字面量分散在 system / recharge / govconfig 三处各写一遍。分散的后果
+// 不是"不好看"，而是保存时的比对可能失配：一边写 "******"、另一边写 "****** "
+// （多一个空格），占位符就会被当成真实值写进数据库，把用户的密钥覆盖掉。
+const MaskedPlaceholder = "******"
+
+// MaskIfSet 非空时返回占位符，空值原样返回。
+//
+// 空值必须保持空：前端用空值判断"未配置"，统一换成占位符会让用户以为已经配过。
+func MaskIfSet(v string) string {
+	if v == "" {
+		return ""
+	}
+	return MaskedPlaceholder
+}
 
 // MaskPhone 手机号脱敏：138****8000。
 func MaskPhone(phone string) string {
@@ -132,13 +169,27 @@ func FormatBytes(n int64) string {
 	return strconv.FormatFloat(v, 'f', 1, 64) + string("KMGTP"[exp]) + "B"
 }
 
-// Truncate 按字符数截断字符串。
+// TruncateRunes 按字符数静默截断，不加省略号。
+//
+// 与 Truncate 分开：写进日志字段、指标标签、数据库列的值不能带 "..."，
+// 那会污染内容（前端展示截断才需要提示"还有更多"）。按 rune 截断，
+// 不会切出半个汉字。
+func TruncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	return string([]rune(s)[:max])
+}
+
+// Truncate 按字符数截断字符串，超长时追加省略号，用于展示文案。
 func Truncate(s string, max int) string {
 	if utf8.RuneCountInString(s) <= max {
 		return s
 	}
-	r := []rune(s)
-	return string(r[:max]) + "..."
+	return TruncateRunes(s, max) + "..."
 }
 
 // SafeFilename 清理文件名，防止路径穿越。

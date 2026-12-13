@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/MITEZ360/tenon/internal/middleware"
+	"github.com/MITEZ360/tenon/internal/platform/httpx"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/query"
 	"github.com/MITEZ360/tenon/pkg/response"
@@ -37,7 +38,7 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 func (h *Handler) Overview(c *gin.Context) {
 	out, err := h.svc.Overview(c.Request.Context())
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, cacheErr(err, "读取缓存概况失败"))
 		return
 	}
@@ -70,7 +71,7 @@ func (h *Handler) Keys(c *gin.Context) {
 		Namespace: c.Query("namespace"),
 	})
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, cacheErr(err, "读取缓存键失败"))
 		return
 	}
@@ -98,13 +99,12 @@ func (h *Handler) Delete(c *gin.Context) {
 	var body struct {
 		Keys []string `json:"keys"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		response.Fail(c, errs.BindError(err))
+	if !httpx.BindJSON(c, &body) {
 		return
 	}
 	n, err := h.svc.Delete(c.Request.Context(), body.Keys)
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, cacheErr(err, "删除缓存键失败"))
 		return
 	}
@@ -135,8 +135,7 @@ func (h *Handler) Flush(c *gin.Context) {
 		Namespace string `json:"namespace"`
 		Confirm   bool   `json:"confirm"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		response.Fail(c, errs.BindError(err))
+	if !httpx.BindJSON(c, &body) {
 		return
 	}
 	if !body.Confirm {
@@ -145,7 +144,7 @@ func (h *Handler) Flush(c *gin.Context) {
 	}
 	n, err := h.svc.Flush(c.Request.Context(), body.Namespace)
 	if err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 		response.Fail(c, cacheErr(err, "清空缓存失败"))
 		return
 	}

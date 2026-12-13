@@ -1,3 +1,4 @@
+import { getItem, removeItem, setItem } from '@/utils/storage'
 import axios, {
   type AxiosError,
   type AxiosRequestConfig,
@@ -47,15 +48,18 @@ const ACCESS_KEY = 'tenon.access.token'
 const REFRESH_KEY = 'tenon.refresh.token'
 
 export const tokenStore = {
-  access: () => localStorage.getItem(ACCESS_KEY) ?? '',
-  refresh: () => localStorage.getItem(REFRESH_KEY) ?? '',
+  access: () => getItem(ACCESS_KEY) ?? '',
+  refresh: () => getItem(REFRESH_KEY) ?? '',
   save(access: string, refresh?: string) {
-    localStorage.setItem(ACCESS_KEY, access)
-    if (refresh) localStorage.setItem(REFRESH_KEY, refresh)
+    // 存储不可用时不抛异常：写不进持久存储就退到内存，本次会话仍是登录态。
+    // 之前直接调 localStorage，Safari 无痕模式下会抛 QuotaExceededError，
+    // 表现成"登录成功但下一次请求没令牌"。
+    setItem(ACCESS_KEY, access)
+    if (refresh) setItem(REFRESH_KEY, refresh)
   },
   clear() {
-    localStorage.removeItem(ACCESS_KEY)
-    localStorage.removeItem(REFRESH_KEY)
+    removeItem(ACCESS_KEY)
+    removeItem(REFRESH_KEY)
   },
 }
 

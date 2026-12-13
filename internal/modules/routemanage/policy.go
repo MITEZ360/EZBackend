@@ -59,7 +59,10 @@ type PolicyRow struct {
 	DefaultKind string `json:"defaultKind"`
 	DefaultPerm string `json:"defaultPerm,omitempty"`
 	// Fixed 为 true 时后台不可改。
-	Fixed  bool   `json:"fixed"`
+	Fixed bool `json:"fixed"`
+	// Group 是接口所在的路由组（public / authed / open）。前端按组分筛，
+	// 也用它生成下拉枚举——不带这个字段，前端的组分筛选就是空转。
+	Group  string `json:"group"`
 	Module string `json:"module"`
 	// Stale 为 true 表示覆盖行指向的路由已不存在（改名或删除）。
 	Stale bool `json:"stale,omitempty"`
@@ -169,7 +172,7 @@ func (s *PolicyService) List() []PolicyRow {
 		row := PolicyRow{
 			Method: r.Method, Path: r.Path, Kind: r.Kind, Perm: r.Perm, Reason: r.Reason,
 			Source: routekit.SourceDefault, DefaultKind: r.Kind, DefaultPerm: r.Perm,
-			Fixed: r.Fixed, Module: r.Module,
+			Fixed: r.Fixed, Group: r.Group, Module: r.Module,
 		}
 		if o, ok := overrides[k]; ok {
 			row.Kind, row.Perm, row.Source = o.Kind, o.Perm, routekit.SourceOverride

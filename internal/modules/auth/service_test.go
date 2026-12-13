@@ -71,6 +71,9 @@ func newHarness(t *testing.T, tune ...func(*config.Config)) *harness {
 		PasswordMinLen:   8,
 		PasswordStrength: 2,
 		MaxLoginFail:     3,
+		// 默认把验证码阶梯关掉（阈值调高），让既有用例只验证凭据与锁定逻辑；
+		// 阶梯本身由 TestLoginFailLadder 显式配置验证。
+		FailCaptchaAfter: 100,
 		LockDuration:     time.Minute,
 		DataEncryptKey:   "unit-test-data-encrypt-key-0001",
 	}
@@ -278,13 +281,13 @@ func TestLoginRejectsBadCredentialsAndLocksAccount(t *testing.T) {
 	}
 
 	// 解锁（等锁过期或管理端清计数）后能正常登录，且计数被清零。
-	h.clearFail(ctx, "bob")
+	h.clearFail(ctx, "bob", meta().IP)
 	pair, _, err := h.Login(ctx, &LoginInput{Username: "bob", Password: testPassword}, meta())
 	wantOK(t, err)
 	if pair.AccessToken == "" {
 		t.Fatal("解锁后应能签发令牌")
 	}
-	if locked, _ := h.isLocked(ctx, "bob"); locked {
+	if locked, _ := h.failureState(ctx, "bob", meta().IP); locked {
 		t.Fatal("成功登录后失败计数应清零")
 	}
 	var got model.User
@@ -872,8 +875,10 @@ func TestChangePassword(t *testing.T) {
 	if err := h.db.First(&current, "id = ?", currentSID).Error; err != nil {
 		t.Fatalf("读当前会话失败: %v", err)
 	}
-	if current.Revoked {
-		t.Fatal("当前会话不该被自己踢掉")
+	if !current.Revoked {
+		// 改密的语义是「凭据变了」，旧令牌必须立即失效，包括发起改密的这一条；
+		// 只踢其它会话会留下一个 TTL 内仍可用的旧令牌，等于没改。
+		t.Fatal("改密后当前会话也必须失效")
 	}
 
 	// 新密码可以登录，旧密码不行。
@@ -1119,12 +1124,14 @@ func TestLockedTTLFallsBackToConfig(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
+	// 锁定只看 (账号, 来源) 的组合键，所以这里也要往组合键写。
+	const ip = "192.0.2.9"
 	// 计数已达标但缓存没 TTL（进程内 LRU 可能给 -1）：应回落到配置的锁定时长，
 	// 不能因为取不到 TTL 就返回 0 分钟锁（前端会显示「请 1 分钟后再试」但实际 0 分钟）。
-	if _, err := h.cache.Incr(ctx, h.failKey("zoe"), 3); err != nil {
+	if _, err := h.cache.Incr(ctx, pairFailKey("zoe", ip), 3); err != nil {
 		t.Fatalf("写失败计数失败: %v", err)
 	}
-	locked, ttl := h.isLocked(ctx, "zoe")
+	locked, ttl := h.failureState(ctx, "zoe", ip)
 	if !locked {
 		t.Fatal("计数达阈值应判定为锁定")
 	}
@@ -1133,10 +1140,199 @@ func TestLockedTTLFallsBackToConfig(t *testing.T) {
 	}
 
 	// 用户名大小写不敏感：登录名大小写混输不该绕过计数。
-	if _, err := h.cache.Incr(ctx, h.failKey("ZOE"), 0); err != nil {
+	if _, err := h.cache.Incr(ctx, pairFailKey("ZOE", ip), 0); err != nil {
 		t.Fatalf("写失败计数失败: %v", err)
 	}
-	if locked, _ := h.isLocked(ctx, "zoe"); !locked {
+	if locked, _ := h.failureState(ctx, "zoe", ip); !locked {
 		t.Fatal("大小写不同的用户名应共用同一个失败计数")
+	}
+
+	// 换一个来源不该继承别人的锁定：这是「锁不到别人」的最直接断言。
+	if locked, _ := h.failureState(ctx, "zoe", "198.51.100.7"); locked {
+		t.Fatal("其他来源不应被这个组合锁影响")
+	}
+}
+
+// TestLoginFailLadder 失败阶梯：3 次起要验证码，6 次起要 PoW，8 次才锁定。
+//
+// 两个关键取舍通过这个用例钉住：
+//   - 不再「失败几次就锁」，否则攻击者故意输错别人的用户名就能锁死该账号；
+//   - IP 计数不参与锁定（NAT 下一个人被爆破会让整栋楼被锁），只推动人机校验。
+func TestLoginFailLadder(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) {
+		c.Security.FailCaptchaAfter = 3
+		c.Security.FailLockAfter = 8
+		c.Security.POWEnabled = true
+		c.Security.POWDifficulty = 12
+	})
+	ctx := context.Background()
+	newUser(t, h.db, "ladder")
+
+	login := func() error {
+		_, _, err := h.Login(ctx, &LoginInput{Username: "ladder", Password: "WrongPass9"}, meta())
+		return err
+	}
+
+	// 前两次：只报密码错误，不提任何校验要求
+	for i := 0; i < 2; i++ {
+		wantCode(t, login(), errs.CodeUnauthorized)
+		if v := h.Verification(ctx, "ladder", meta()); v.CaptchaRequired {
+			t.Fatalf("失败 %d 次不应要求验证码: %+v", i+1, v)
+		}
+	}
+
+	// 第三次之后：要求验证码，但仍不锁定
+	wantCode(t, login(), errs.CodeUnauthorized)
+	v := h.Verification(ctx, "ladder", meta())
+	if !v.CaptchaRequired || v.POWRequired {
+		t.Fatalf("3 次失败后应只要求验证码: %+v", v)
+	}
+
+	// 第 6 次之后：追加 PoW 挑战。
+	// 此时不带验证码会被拦在 40000，但它同样计入失败次数——否则攻击者
+	// 只要不带验证码就能把风险分卡在阈值上，永远见不到 PoW。
+	for i := 0; i < 3; i++ {
+		if err := login(); err == nil {
+			t.Fatal("未带验证码不应通过")
+		}
+	}
+	v = h.Verification(ctx, "ladder", meta())
+	if !v.POWRequired || v.POWChallenge == "" || v.POWDifficulty < 12 {
+		t.Fatalf("6 次失败后应下下发 PoW 挑战: %+v", v)
+	}
+
+	// 没有 PoW 解答时登录被拒，且提示需要人机校验
+	_, _, err := h.Login(ctx, &LoginInput{Username: "ladder", Password: testPassword}, meta())
+	if err == nil || !strings.Contains(err.Error(), "人机校验") {
+		t.Fatalf("缺少 PoW 应被拒，实际 %v", err)
+	}
+
+	// 累计到 8 次才锁定
+	for i := 0; i < 2; i++ {
+		_ = login()
+	}
+	locked, _ := h.failureState(ctx, "ladder", meta().IP)
+	if !locked {
+		t.Fatalf("失败达 %d 次应锁定", h.cfg.Security.FailLockAfter)
+	}
+}
+
+// TestLockIgnoresOtherAccountsOnSameIP NAT 出口下别人被爆破，不应把自己锁死。
+func TestLockIgnoresOtherAccountsOnSameIP(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) {
+		c.Security.FailCaptchaAfter = 3
+		// 锁定阈值给高：本用例要看的是 IP 维度，对象被锁后就不再计数了
+		c.Security.FailLockAfter = 20
+	})
+	ctx := context.Background()
+	newUser(t, h.db, "victim")
+
+	// 同一 IP 上把另一个账号刷到爆
+	for i := 0; i < 12; i++ {
+		_, _, _ = h.Login(ctx, &LoginInput{Username: "attacker-target", Password: "WrongPass9"}, meta())
+	}
+	if locked, _ := h.failureState(ctx, "victim", meta().IP); locked {
+		t.Fatal("同 IP 的其他账号失败不应锁定本账号")
+	}
+	// 但该来源会被要求人机校验（IP 折半后仍需达到阈值）
+	if v := h.Verification(ctx, "victim", meta()); !v.CaptchaRequired {
+		t.Fatal("同一出口的持续失败应触发验证码")
+	}
+}
+
+// TestAttackerCannotLockVictimAccount 这是「锁定能不能被用来 DoS」的直接回答。
+//
+// 硬锁只认 (账号, 来源) 组合键：攻击者从自己的 IP 把别人的用户名输错 20 次，
+// 被锁的是「他自己这个 IP 登这个账号」，受害者从自己的 IP 用正确密码照常登录，
+// 也不会被要求验证码或 PoW。
+//
+// 旧实现锁在账号上，攻击者只要反复输错就能把账号永久锁死（每补一次失败就重置
+// TTL），这是比爆破更便宜的 DoS。
+func TestAttackerCannotLockVictimAccount(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) {
+		c.Security.FailCaptchaAfter = 3
+		c.Security.FailLockAfter = 8
+		c.Security.POWEnabled = true
+		c.Security.POWDifficulty = 12
+	})
+	ctx := context.Background()
+	newUser(t, h.db, "victim")
+
+	attacker := meta()
+	attacker.IP = "203.0.113.66"
+	for i := 0; i < 20; i++ {
+		_, _, _ = h.Login(ctx, &LoginInput{Username: "victim", Password: "WrongPass9"}, attacker)
+	}
+
+	// 攻击者自己的来源被锁住了
+	if locked, _ := h.failureState(ctx, "victim", attacker.IP); !locked {
+		t.Fatal("攻击者的来源应被锁定")
+	}
+
+	// 受害者换自己的 IP：既不被锁，也不该被要求任何校验
+	own := meta()
+	own.IP = "198.51.100.20"
+	if v := h.Verification(ctx, "victim", own); v.CaptchaRequired || v.POWRequired {
+		t.Fatalf("受害者不应被攻击者的失败次数波及: %+v", v)
+	}
+	pair, _, err := h.Login(ctx, &LoginInput{Username: "victim", Password: testPassword}, own)
+	wantOK(t, err)
+	if pair.AccessToken == "" {
+		t.Fatal("受害者应能正常登录")
+	}
+}
+
+// TestDistributedAttackRaisesBarForAllSources 分布式爆破的兜底：
+// 每个 IP 只试一两次时组合键与来源键都到不了阈值，单看来源永远拦不住。
+// 账号全域失败到阈值后，所有来源都要过一次 PoW——受害者仍能登录，
+// 只是多算一次哈希；攻击者换 IP 也逃不掉。
+func TestDistributedAttackRaisesBarForAllSources(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) {
+		c.Security.FailCaptchaAfter = 3
+		c.Security.FailLockAfter = 8
+		c.Security.POWEnabled = true
+		c.Security.POWDifficulty = 12
+	})
+	ctx := context.Background()
+	newUser(t, h.db, "victim")
+
+	// 模拟大量不同来源各失败一次：账号全域计数到攻击阈值
+	for i := 0; i <= h.accountAttackThreshold(); i++ {
+		if _, err := h.cache.Incr(ctx, accountFailKey("victim"), 1); err != nil {
+			t.Fatalf("写账号全域计数失败: %v", err)
+		}
+	}
+
+	clean := meta()
+	clean.IP = "198.51.100.20"
+	v := h.Verification(ctx, "victim", clean)
+	if !v.POWRequired || v.POWChallenge == "" {
+		t.Fatalf("账号被分布式爆破时所有来源都应要求 PoW: %+v", v)
+	}
+	// 但仍是「要算一次」而不是「登不进来」：组合键没到锁定阈值
+	if locked, _ := h.failureState(ctx, "victim", clean.IP); locked {
+		t.Fatal("分布式爆破不该把干净来源锁死")
+	}
+}
+
+// TestClearFailKeepsSourceCounter 成功登录只清账号相关计数，不清来源计数。
+//
+// 否则攻击者用自己的合法账号成功登录一次，就能把整个 NAT 出口（几百人）
+// 的扫号计数一起抹掉。
+func TestClearFailKeepsSourceCounter(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	const ip = "203.0.113.9"
+
+	if _, err := h.cache.Incr(ctx, sourceFailKey(ip), 10); err != nil {
+		t.Fatalf("写来源计数失败: %v", err)
+	}
+	h.clearFail(ctx, "someone", ip)
+
+	if got := h.countKey(ctx, sourceFailKey(ip)); got != 10 {
+		t.Fatalf("来源计数不应被单次成功登录清除，实际 %d", got)
+	}
+	if got := h.countKey(ctx, pairFailKey("someone", ip)); got != 0 {
+		t.Fatalf("组合计数应被清除，实际 %d", got)
 	}
 }

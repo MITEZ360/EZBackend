@@ -2,8 +2,12 @@ package bootstrap
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
+	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 )
 
@@ -353,32 +358,49 @@ func seed(db *gorm.DB, log *zap.Logger, reg *ModuleRegistry) error {
 			}
 		})
 
-		adminPwd, err := authn.HashPassword("Admin@123456")
+		adminPwd, err := initialAdminPassword(log, config.Get())
 		if err != nil {
 			return err
 		}
-		demoPwd, _ := authn.HashPassword("Demo@123456")
+		hashedAdmin, err := authn.HashPassword(adminPwd)
+		if err != nil {
+			return fmt.Errorf("生成管理员口令失败: %w", err)
+		}
 		admin := model.User{
-			Username: "admin", Password: adminPwd, Nickname: "系统管理员", RealName: "Admin",
+			Username: "admin", Password: hashedAdmin, Nickname: "系统管理员", RealName: "Admin",
 			Email: "admin@tenon.dev", Phone: "13800138000", DeptID: "d_tech",
 			Status: model.StatusEnabled, IsSuper: true, Remark: "系统内置超级管理员",
+			// prod 下口令是生成的（或由部署方注入），必须让本人在首次登录后改掉；
+			// dev/test 用公开的演示口令，强制改密只会破坏「30 秒跑起来」。
+			PasswordReset: config.Get() != nil && config.Get().IsProd(),
 		}
-		demo := model.User{
-			Username: "demo", Password: demoPwd, Nickname: "演示账号", RealName: "Demo",
-			Email: "demo@tenon.dev", Phone: "13900139000", DeptID: "d_product",
-			Status: model.StatusEnabled,
-		}
-		for _, u := range []*model.User{&admin, &demo} {
-			u.CreatedAt, u.UpdatedAt = now, now
-			if err := tx.Create(u).Error; err != nil {
-				return fmt.Errorf("初始化用户失败: %w", err)
-			}
+		admin.CreatedAt, admin.UpdatedAt = now, now
+		if err := tx.Create(&admin).Error; err != nil {
+			return fmt.Errorf("初始化用户失败: %w", err)
 		}
 		if err := tx.Create(&model.UserRole{UserID: admin.ID, RoleID: "r_super"}).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&model.UserRole{UserID: demo.ID, RoleID: "r_user"}).Error; err != nil {
-			return err
+
+		// 演示账号是本地体验用的：固定口令 + 普通角色，任何生产实例都不该有它。
+		// 早期版本不区分环境，prod 首次启动同样会建出 demo/Demo@123456。
+		if shouldSeedDemo(config.Get()) {
+			demoPwd, err := authn.HashPassword("Demo@123456")
+			if err != nil {
+				return fmt.Errorf("生成演示口令失败: %w", err)
+			}
+			demo := model.User{
+				Username: "demo", Password: demoPwd, Nickname: "演示账号", RealName: "Demo",
+				Email: "demo@tenon.dev", Phone: "13900139000", DeptID: "d_product",
+				Status: model.StatusEnabled,
+			}
+			demo.CreatedAt, demo.UpdatedAt = now, now
+			if err := tx.Create(&demo).Error; err != nil {
+				return fmt.Errorf("初始化演示用户失败: %w", err)
+			}
+			if err := tx.Create(&model.UserRole{UserID: demo.ID, RoleID: "r_user"}).Error; err != nil {
+				return err
+			}
 		}
 
 		for _, d := range dictSeeds {
@@ -430,4 +452,113 @@ func seed(db *gorm.DB, log *zap.Logger, reg *ModuleRegistry) error {
 		return err
 	}
 	return syncModuleData(db, log, reg)
+}
+
+// defaultAdminPassword 只在 dev/test 使用：README、演示脚本、种子数据都依赖
+// 它，固定值换来的是「30 秒跑起来」。prod 绝不能落到这里。
+const defaultAdminPassword = "Admin@123456"
+
+// initialAdminPassword 决定首个管理员的初始口令。
+//
+// prod 环境不接受内置默认口令：仓库里能查到的字符串一旦被部署到公网，后台
+// 入口就等于公开。取值顺序——
+//  1. TENON_ADMIN_PASSWORD：由部署方显式提供，并按当前口令策略校验；
+//  2. 否则生成一次性随机口令，写入 0600 文件并打 Warn，部署者取走后删除。
+//
+// 写文件失败时直接拒绝启动（fail-closed）：没有可用的初始口令就起来，等于
+// 让运维猜密码，比启动失败更难排查。
+func initialAdminPassword(log *zap.Logger, cfg *config.Config) (string, error) {
+	if cfg == nil || !cfg.IsProd() {
+		return defaultAdminPassword, nil
+	}
+	if pwd := strings.TrimSpace(os.Getenv("TENON_ADMIN_PASSWORD")); pwd != "" {
+		policy := authn.PasswordPolicy{
+			MinLen: cfg.Security.PasswordMinLen,
+			Level:  cfg.Security.PasswordStrength,
+		}
+		if err := authn.ValidatePassword(pwd, policy); err != nil {
+			return "", fmt.Errorf("TENON_ADMIN_PASSWORD 不满足口令策略: %w", err)
+		}
+		return pwd, nil
+	}
+
+	pwd, err := randomPassword(24)
+	if err != nil {
+		return "", fmt.Errorf("生成初始管理员口令失败: %w", err)
+	}
+	path := adminPasswordFile()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("创建初始口令目录失败: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(pwd+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("写入初始口令失败: %w", err)
+	}
+	if log != nil {
+		log.Warn("已生成一次性管理员口令",
+			zap.String("user", "admin"),
+			zap.String("file", path),
+			zap.String("hint", "登录后立即改密并删除该文件；也可用 TENON_ADMIN_PASSWORD 直接指定"))
+	}
+	return pwd, nil
+}
+
+// shouldSeedDemo 决定是否创建演示账号。prod 一律不建：它是带固定口令的
+// 普通权限入口，对演示有用，对线上只是多一个可被扫描到的账号。
+func shouldSeedDemo(cfg *config.Config) bool {
+	return cfg == nil || !cfg.IsProd()
+}
+
+// adminPasswordFile 返回一次性口令的落盘位置。
+func adminPasswordFile() string {
+	if p := strings.TrimSpace(os.Getenv("TENON_ADMIN_PASSWORD_FILE")); p != "" {
+		return p
+	}
+	return filepath.Join("data", "initial-admin-password.txt")
+}
+
+// randomPassword 生成同时包含大写、小写、数字、符号的随机口令。
+//
+// 先按类别各取一位保证满足强度策略，再补齐到目标长度并打散位置；用
+// crypto/rand 而不是 math/rand——口令生成不允许可预测。
+func randomPassword(n int) (string, error) {
+	const (
+		upper   = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+		lower   = "abcdefghijkmnpqrstuvwxyz"
+		digit   = "23456789"
+		special = "!@#$%^&*-_=+"
+	)
+	sets := []string{upper, lower, digit, special}
+	all := upper + lower + digit + special
+
+	pick := func(set string) (byte, error) {
+		i, err := rand.Int(rand.Reader, big.NewInt(int64(len(set))))
+		if err != nil {
+			return 0, err
+		}
+		return set[i.Int64()], nil
+	}
+
+	out := make([]byte, 0, n)
+	for _, set := range sets {
+		c, err := pick(set)
+		if err != nil {
+			return "", err
+		}
+		out = append(out, c)
+	}
+	for len(out) < n {
+		c, err := pick(all)
+		if err != nil {
+			return "", err
+		}
+		out = append(out, c)
+	}
+	for i := len(out) - 1; i > 0; i-- {
+		j, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return "", err
+		}
+		out[i], out[j.Int64()] = out[j.Int64()], out[i]
+	}
+	return string(out), nil
 }

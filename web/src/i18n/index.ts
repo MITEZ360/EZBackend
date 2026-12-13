@@ -1,3 +1,4 @@
+import { getItem, setItem } from '@/utils/storage'
 import { createI18n } from 'vue-i18n'
 import en from 'element-plus/es/locale/lang/en'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
@@ -19,7 +20,7 @@ export function normalizeLocale(value?: string | null): AppLocale {
 }
 
 function initialLocale(): AppLocale {
-  const saved = localStorage.getItem(LOCALE_KEY)
+  const saved = getItem(LOCALE_KEY)
   if (saved) return normalizeLocale(saved)
   const browser = typeof navigator !== 'undefined' ? navigator.language : ''
   return browser.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en'
@@ -49,7 +50,7 @@ export function elementLocale() {
 
 export function setLocale(value: AppLocale) {
   i18n.global.locale.value = value
-  localStorage.setItem(LOCALE_KEY, value)
+  setItem(LOCALE_KEY, value)
   document.documentElement.lang = value
 }
 

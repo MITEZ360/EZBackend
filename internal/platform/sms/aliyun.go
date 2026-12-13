@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/pkg/httpc"
 )
 
 const (
@@ -33,7 +33,7 @@ const (
 type aliyunSender struct {
 	cfg      config.SMS
 	log      *zap.Logger
-	client   *http.Client
+	client   *httpc.Client
 	endpoint string
 }
 
@@ -114,7 +114,7 @@ func newAliyun(cfg config.SMS, log *zap.Logger) (Sender, error) {
 	return &aliyunSender{
 		cfg:      cfg,
 		log:      log,
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   httpc.New("sms.aliyun", 10*time.Second),
 		endpoint: strings.TrimRight(endpoint, "/"),
 	}, nil
 }
@@ -147,19 +147,10 @@ func (a *aliyunSender) Send(ctx context.Context, phone, code string) error {
 	signature := aliyunSignature(a.cfg.AccessKeySecret, aliyunStringToSign(canonical))
 	url := a.endpoint + "?" + canonical + "&Signature=" + percentEncode(signature)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	// 统一出站客户端：链路注入与耗时指标在这里完成。
+	body, _, err := a.client.Do(ctx, http.MethodGet, url, nil, nil)
 	if err != nil {
-		return fmt.Errorf("sms aliyun: build request: %w", err)
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("sms aliyun: do request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return fmt.Errorf("sms aliyun: read response: %w", err)
+		return fmt.Errorf("sms aliyun: %w", err)
 	}
 	var out struct {
 		Code      string `json:"Code"`

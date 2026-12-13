@@ -127,4 +127,9 @@ export default {
   '（无响应体）': '(no response body)',
   '（无请求体）': '(no request body)',
   '（无输出）': '(no output)',
+  // 操作日志的链路视图
+  '搜索账号 / 路径 / 动作 / 链路号': 'Search account / path / action / trace',
+  '同一链路': 'Trace timeline',
+  '该链路没有其他审计记录（读请求不记录）': 'No other audit records in this trace (read requests are not audited).',
+  '查看详情': 'View details',
 }

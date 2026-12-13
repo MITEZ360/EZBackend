@@ -34,6 +34,9 @@ type UserInfo struct {
 	// 前端据此清掉本机缓存；字段缺席则无法与「老版本没这个字段」区分。
 	Theme       string `json:"theme"`
 	TOTPEnabled bool   `json:"totpEnabled"`
+	// PasswordReset 为真时前端必须跳强制改密页；后端的闸门在
+	// middleware.RequirePasswordChanged，前端只负责体验，不负责安全。
+	PasswordReset bool `json:"passwordReset"`
 	// RecoveryCodesLeft 剩余可用恢复码数量，仅在个人中心返回。
 	RecoveryCodesLeft int      `json:"recoveryCodesLeft,omitempty"`
 	Roles             []string `json:"roles"`

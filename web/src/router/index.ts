@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { translate } from '@/i18n'
+import { reportPageview, setCurrentPage } from '@/utils/telemetry'
 import type { MenuNode } from '@/api/types'
 import { MODULE_PUBLIC_ROUTES, MODULE_ROUTES } from '@/modules/registry'
 
@@ -35,6 +36,13 @@ const routes: RouteRecordRaw[] = [
     name: 'oauth-callback',
     component: () => import('@/pages/oauth/callback.vue'),
     meta: { title: '第三方登录', public: true, hidden: true },
+  },
+  {
+    // 强制改密独立成页：不套布局，避免用户在侧栏里点到别的菜单再被弹回来。
+    path: '/change-password',
+    name: 'change-password',
+    component: () => import('@/pages/change-password/index.vue'),
+    meta: { title: '修改初始密码', hidden: true },
   },
   {
     path: '/',
@@ -74,6 +82,49 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
   const hasToken = Boolean(localStorage.getItem('tenon.access.token'))
 
+  // 需要身份的页面才预加载资料；公开页（登录、404）不查库也不查缓存。
+  if (!to.meta.public && hasToken && !auth.loaded) {
+    try {
+      await auth.loadProfile()
+    } catch {
+      auth.reset()
+      return { name: 'login', query: { redirect: to.fullPath } }
+    }
+  }
+
+  return decideRoute(
+    { path: to.path, name: to.name as string | null | undefined, fullPath: to.fullPath, meta: to.meta },
+    { mustChangePassword: auth.mustChangePassword, menus: auth.menus },
+    hasToken,
+  )
+})
+
+/** 守卫判定所需的用户态，抽出来是为了让 decideRoute 可以脱离 Pinia 单测。 */
+export interface GuardContext {
+  mustChangePassword: boolean
+  menus: MenuNode[]
+}
+
+/** 守卫能看到的导航目标（只取用到的字段，便于在测试里构造） */
+export interface GuardTarget {
+  path: string
+  name?: string | null
+  fullPath: string
+  meta: { public?: boolean }
+}
+
+/**
+ * decideRoute 决定一次导航：放行返回 true，否则返回重定向目标。
+ *
+ * 把判定抽成纯函数的原因：这段逻辑有 6 个分支（公开页、未登录、强制改密、
+ * 首页兜底、菜单权限、免菜单），写在 beforeEach 里只能靠端到端点，而端到端
+ * 跑不到「强制改密」这种需要特定账号状态的路径。纯函数可以被逐条断言。
+ */
+export function decideRoute(
+  to: GuardTarget,
+  ctx: GuardContext,
+  hasToken: boolean,
+): true | { path: string } | { name: string; query?: Record<string, string> } {
   if (to.meta.public) {
     // 已登录再访问登录页，直接进控制台
     if (to.name === 'login' && hasToken) return { path: '/dashboard' }
@@ -84,28 +135,28 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: to.fullPath === '/' ? undefined : { redirect: to.fullPath } }
   }
 
-  if (!auth.loaded) {
-    try {
-      await auth.loadProfile()
-    } catch {
-      auth.reset()
-      return { name: 'login', query: { redirect: to.fullPath } }
-    }
+  // 强制改密：口令由别人设定的会话只能待在这一页；后端闸门会拦下其它接口，
+  // 这里负责别让用户看到一堆 403。改完密码标记消失，再放行到正常页面。
+  if (ctx.mustChangePassword && to.path !== '/change-password') {
+    return { path: '/change-password' }
+  }
+  if (!ctx.mustChangePassword && to.name === 'change-password') {
+    return { path: homePath(ctx.menus) }
   }
 
   // 首页兜底：定制发行版未必含 dashboard 模块（make dist 按需组装），
   // 写死 /dashboard 会让登录后直接撞上 403。落到菜单里第一个可访问页面。
-  if ((to.path === '/' || to.path === '/dashboard') && !inMenus(to.path)) {
-    const home = homePath()
+  if ((to.path === '/' || to.path === '/dashboard') && !inMenus(to.path, ctx.menus)) {
+    const home = homePath(ctx.menus)
     if (home !== to.path) return { path: home }
   }
 
   // 页面级权限：以服务端返回的菜单树为唯一依据，避免用户点到空白页
-  if (to.name !== 'forbidden' && !isFreeRoute(to.path) && !inMenus(to.path)) {
+  if (to.name !== 'forbidden' && !isFreeRoute(to.path) && !inMenus(to.path, ctx.menus)) {
     return { name: 'forbidden' }
   }
   return true
-})
+}
 
 /** 菜单树里第一个可访问的页面路径 */
 function homePath(nodes: MenuNode[] = useAuthStore().menus): string {
@@ -128,7 +179,7 @@ function pickPath(nodes: MenuNode[]): string {
 
 /** profile 等不在菜单中的页面放行 */
 function isFreeRoute(path: string): boolean {
-  return path === '/profile'
+  return path === '/profile' || path === '/change-password'
 }
 
 /** 判断路径是否出现在当前用户的菜单树中（含子节点） */
@@ -148,6 +199,10 @@ export function applyDocumentTitle(title?: string) {
 
 router.afterEach((to) => {
   applyDocumentTitle(to.meta.title)
+  // 埋点用路由模板（/system/user/:id）而不是完整 URL：查询参数不进指标标签。
+  const page = to.matched.length > 0 ? to.matched[to.matched.length - 1].path : to.path
+  setCurrentPage(page)
+  reportPageview(page)
 })
 
 export default router

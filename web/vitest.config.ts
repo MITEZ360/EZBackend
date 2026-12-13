@@ -42,8 +42,17 @@ export default defineConfig({
     setupFiles: ['tests/setup.ts'],
     coverage: {
       provider: 'v8',
-      reporter: ['text-summary', 'html'],
-      reportsDirectory: './coverage',
+      // 不要 html 报告：它会生成上百个小文件，本地沙箱会把它当成批量删除，
+      // CI 也只是多传一份没人看的产物；要逐行看覆盖率时临时加回即可。
+      reporter: ['text-summary', 'json-summary'],
+      reportsDirectory: './.coverage',
+      // 阈值是棘轮，不是目标：按当前实测（语句 74% / 分支 86%）留一点余量。
+      // 新增未测代码会把数字拉下去，先红一次，让人决定是补测试还是调阈值——
+      // 调阈值要在提交说明里写原因，不能默默调。
+      thresholds: {
+        lines: 72,
+        branches: 82,
+      },
       include: ['src/**/*.{ts,vue}'],
       exclude: [
         'src/**/*.d.ts',

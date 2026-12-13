@@ -335,19 +335,27 @@ func FailTable(db *gorm.DB, op, table string, err error) {
 	name := "testkit:fail_" + op + "_" + strconv.FormatInt(atomic.AddInt64(&cbSeq, 1), 10)
 	fail := func(tx *gorm.DB) {
 		if table == "" || tableOf(tx) == table {
-			tx.AddError(err)
+			_ = tx.AddError(err)
 		}
 	}
 	// 不引入中间变量：GORM 的回调处理器类型未导出，直接链式注册。
 	switch op {
 	case "query":
-		db.Callback().Query().Before("gorm:query").Register(name, fail)
+		if err := db.Callback().Query().Before("gorm:query").Register(name, fail); err != nil {
+			panic("testkit: 注册故障注入回调失败: " + err.Error())
+		}
 	case "create":
-		db.Callback().Create().Before("gorm:create").Register(name, fail)
+		if err := db.Callback().Create().Before("gorm:create").Register(name, fail); err != nil {
+			panic("testkit: 注册故障注入回调失败: " + err.Error())
+		}
 	case "update":
-		db.Callback().Update().Before("gorm:update").Register(name, fail)
+		if err := db.Callback().Update().Before("gorm:update").Register(name, fail); err != nil {
+			panic("testkit: 注册故障注入回调失败: " + err.Error())
+		}
 	case "delete":
-		db.Callback().Delete().Before("gorm:delete").Register(name, fail)
+		if err := db.Callback().Delete().Before("gorm:delete").Register(name, fail); err != nil {
+			panic("testkit: 注册故障注入回调失败: " + err.Error())
+		}
 	}
 }
 

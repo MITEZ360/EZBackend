@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/MITEZ360/tenon/internal/model"
-	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/gov"
 )
 
@@ -299,20 +298,4 @@ func TestPublishedRouteCanReachGatewayCompile(t *testing.T) {
 		map[string][]string{"X-Tenant": {"t1"}}, map[string][]string{"debug": {"1"}}) != nil {
 		t.Fatal("方法不匹配时不应命中")
 	}
-}
-
-// asErr 判断错误是否为业务错误并取出状态码。
-func asErr(err error, target **errs.Error) bool {
-	for err != nil {
-		if e, ok := err.(*errs.Error); ok {
-			*target = e
-			return true
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
-	}
-	return false
 }

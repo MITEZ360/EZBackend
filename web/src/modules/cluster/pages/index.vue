@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { usePolling } from '@/composables/usePolling'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, RefreshRight, VideoPlay } from '@element-plus/icons-vue'
@@ -15,8 +16,6 @@ const data = ref<ClusterNodesResult | null>(null)
 const commands = ref<ClusterCommand[]>([])
 const loading = ref(false)
 const busy = ref(false)
-
-let timer: number | undefined
 
 const onlineCount = computed(() => data.value?.nodes.filter((n) => n.online).length ?? 0)
 const staleCount = computed(() => data.value?.nodes.filter((n) => n.lagging).length ?? 0)
@@ -129,17 +128,9 @@ function reloadAll() {
   dispatch('reload-config', 'all')
 }
 
-onMounted(() => {
-  load()
-  timer = window.setInterval(() => {
-    // 有未完成指令时轮询更勤，便于看到节点逐个完成。
-    load()
-  }, 5000)
-})
-
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
-})
+// 5 秒轮询节点与指令状态。可见性暂停/恢复由 usePolling 统一处理，
+// 之前页面隐藏后仍在持续请求。
+usePolling(load, 5000)
 </script>
 
 <template>
