@@ -96,14 +96,20 @@ docker build -t tenon:1.0.0 .
 docker run -d --name tenon -p 9000:9000 \
   -e TENON_APP_ENV=prod \
   -e TENON_JWT_SECRET="$(openssl rand -base64 48)" \
-  -v $PWD/data:/app/data -v $PWD/logs:/app/logs \
+  -e TENON_LOG_DIR="" \
+  -v $PWD/data:/app/data \
+  --log-driver json-file --log-opt max-size=64m --log-opt max-file=5 \
   tenon:1.0.0
 ```
+
+`TENON_LOG_DIR=""` 让进程只写 stdout，日志由 Docker 的 json-file 驱动交给采集端；
+不挂 `/app/logs`，否则日志留在容器里，`docker logs` 与节点采集器都拿不到。
 
 镜像特点：
 
 - 多阶段构建，运行层只有 `alpine + ca-certificates + tzdata + 二进制`，约 **42MB**。
 - 非 root 运行（uid 10001），内置 `HEALTHCHECK` 调用 `/healthz`。
+- 只声明 `/app/data` 卷；日志不进卷。
 
 ---
 
@@ -319,12 +325,28 @@ rate(tenon_auth_lockout_total{scope="account_source"}[5m]) > 0.2
 
 ### 6.3 日志
 
-- 默认 JSON 落 `logs/tenon.log`，按 64MB 轮转、保留 14 天、gzip 压缩。
-- 关键字段（OTel Logs Data Model 命名）：`time / severity_text / severity_number / body / trace_id / span_id / trace_flags / caller`，Resource 为 `service.name / service.instance.id / deployment.environment.name`；访问日志另带 `method / path / route / status / cost_ms / ip / ua`。
-- 采集参考（Loki / Filebeat）：
+- **容器/K8s 只写 stdout**：`log.dir: ""`（或 `TENON_LOG_DIR=""`）+ `console: true`，
+  由 container runtime 落盘、节点级采集器（Alloy / Fluent Bit / Filebeat）读取。
+  落盘到容器内文件会让节点采集器读不到，`kubectl logs` 也是空的。
+- 裸机/VM 才保留文件轮转：`logs/tenon.log`，64MB 轮转、14 天、gzip；此时建议
+  `compress: false`，tail 型采集器不读归档。
+- stdout 与文件都是 **JSON 一行一条**。`format: console` 只在 stdout 是终端时输出彩色，
+  容器里的管道形态强制 JSON——否则采集端解析会全部失效。
+- 关键字段（OTel Logs Data Model 命名）：`time / severity_text / severity_number / body /
+  trace_id / span_id / trace_flags / caller`，Resource 为 `service.name / service.version /
+  service.instance.id / deployment.environment.name / host.name`。
+- 访问日志用语义约定属性名：`http.request.method / url.path / http.route /
+  http.response.status_code / http.server.request.duration`（秒）`/ http.response.body.size /
+  client.address / user_agent.original / enduser.id`。
+- 错误三件套：`exception.type / exception.message / exception.stacktrace`。
+- 时间格式 RFC3339，采集端的时间解析按默认配置即可；`trace_id` / `span_id` /
+  `trace_flags` 三个字段需要从 attributes 提到顶层（Collector 见
+  [logging.md](logging.md) 第四节的完整片段）。
+
+采集侧只需配置时间解析与 label 策略，不需要字段映射表：
 
 ```yaml
-# docker-compose 里追加
+# docker-compose 里追加（有界轮转，别用默认的无限 json-file）
 logging:
   driver: json-file
   options: { max-size: "64m", max-file: "5" }
@@ -333,6 +355,9 @@ logging:
 按 traceId 串一次请求：
 
 ```bash
+# 容器形态
+docker logs tenon-app 2>&1 | jq -c 'select(.trace_id=="0f3a1c9e-...")'
+# 裸机形态
 jq -c 'select(.trace_id=="0f3a1c9e-...")' logs/tenon.log
 ```
 

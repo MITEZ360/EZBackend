@@ -121,11 +121,13 @@ func (h *Handler) ReceiveFrontendEvents(c *gin.Context) {
 			}
 			telemetry.ObserveFrontendError(page, truncate(kind, 32))
 			// 错误明细进日志：指标只能回答「多了没有」，回答不了「报什么错」。
+			// 字段按语义约定的 exception.* 命名，采集端可直接套异常聚合规则；
+			// page 与 frontend_trace_id 没有标准对应，保留自定义键。
 			log.Warn("前端错误",
 				zap.String("page", page),
-				zap.String("kind", kind),
-				zap.String("message", truncate(e.Message, frontendMessageMaxLen)),
-				zap.String("stack", truncate(e.Stack, frontendStackMaxLen)),
+				zap.String("exception.type", kind),
+				zap.String("exception.message", truncate(e.Message, frontendMessageMaxLen)),
+				zap.String("exception.stacktrace", truncate(e.Stack, frontendStackMaxLen)),
 				zap.String("frontend_trace_id", truncate(e.TraceID, 64)))
 		case "web-vital":
 			telemetry.ObserveWebVital(truncate(e.Name, 32), e.Value)

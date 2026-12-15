@@ -87,6 +87,25 @@ func TestEnvOverride(t *testing.T) {
 	}
 }
 
+// TestLogDirEnvEmpty 容器形态用 TENON_LOG_DIR="" 关掉文件出口。
+//
+// 空字符串必须是「显式覆盖」，而不是被当成「未设置」退回默认 logs 目录：
+// 容器里一旦落盘，日志就留在 Pod 内，节点采集器读不到，kubectl logs 也是空的。
+func TestLogDirEnvEmpty(t *testing.T) {
+	t.Setenv("TENON_LOG_DIR", "")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if cfg.Log.Dir != "" {
+		t.Fatalf("空环境变量应覆盖默认日志目录，实际 %q", cfg.Log.Dir)
+	}
+	if !cfg.Log.Console || !cfg.Log.Redact {
+		t.Fatalf("容器形态仍应写 stdout 并开启脱敏，实际 console=%v redact=%v",
+			cfg.Log.Console, cfg.Log.Redact)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	if err := (&Config{Server: Server{Port: 0}}).Validate(); err == nil {
 		t.Fatal("非法端口应报错")

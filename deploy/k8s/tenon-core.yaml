@@ -27,7 +27,11 @@ data:
   TENON_STORAGE_S3_USE_SSL: "false"
   TENON_RUNTIME_INSTANCES: "2"
   TENON_LOG_LEVEL: "info"
-  TENON_LOG_CONSOLE: "false"
+  # 容器里只写 stdout：由 container runtime 落盘、节点级 DaemonSet 采集。
+  # 曾经是 console=false + emptyDir 挂 /app/logs，日志在 Pod 内，节点采集器
+  # 读不到，`kubectl logs` 也是空的。
+  TENON_LOG_CONSOLE: "true"
+  TENON_LOG_DIR: ""
   TENON_MICRO_MODE: "mono"
   TENON_METRICS_ENABLED: "true"
 ---
@@ -129,15 +133,12 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
-            # 文件走对象存储后，容器内不再需要持久卷；/app/data 仅放临时文件
+            # 文件走对象存储后，容器内不再需要持久卷；/app/data 仅放临时文件。
+            # 日志不挂卷：出口是 stdout，由节点采集器统一收集。
             - name: data
               mountPath: /app/data
-            - name: logs
-              mountPath: /app/logs
       volumes:
         - name: data
-          emptyDir: {}
-        - name: logs
           emptyDir: {}
 
 ---

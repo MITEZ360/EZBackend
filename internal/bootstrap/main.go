@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/MITEZ360/tenon/internal/platform/logger"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/pkg/version"
 )
@@ -65,15 +66,20 @@ func Main(distName, product string) {
 			os.Exit(2)
 		}
 	}
-	// 发行版名称与模块集都是编译期决定的，启动时先亮明身份，便于核对跑的是哪个产品。
-	fmt.Printf("%s %s %s（配置文件 %s）\n", version.Name, distName, version.Version, *configPath)
+	// 发行版名称与模块集都是编译期决定的，但身份不在这里打印：stdout 是采集端
+	// 的输入流，一行裸文本就会让 JSON 解析断掉。产品名与配置文件路径由
+	// initLogging 之后的第一条结构化日志（"运行标识"）输出。
 	app, err := New(*configPath, product)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "启动失败: %v\n", err)
+		// 此时 logger 可能还没建起来（配置解析、过早的失败），用最小 JSON 输出，
+		// 保证 stderr 也不会在采集流里留下一行裸文本。
+		logger.EmitFatal("启动失败", err)
 		os.Exit(1)
 	}
 	if err := app.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "运行失败: %v\n", err)
+		// logger 已就绪，走正式出口：字段、Resource、脱敏一并生效。
+		app.Log.Error("运行失败", logger.ErrorFields(err)...)
+		_ = app.Log.Sync()
 		os.Exit(1)
 	}
 }

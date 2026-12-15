@@ -1024,6 +1024,11 @@ git push origin main --tags
 | 攻击者故意输错别人的用户名就能锁死该账号 | 锁定按账号判定，任何来源都能触发，且每补一次失败就重置 TTL | 锁定键改为 `(账号, 来源)`；账号全域计数只用于提升挑战难度 |
 | Base 版页面去调 `/membership/me`，后端返回 404 | 二进制嵌的是全量前端：`VITE_MODULES` 为空，`hasModule()` 把空清单解释成"全量"，守卫全部放行 | `make web` 全量构建显式注入默认产品（`cmd/tenon`）的模块清单；`dist/modules.json` 随产物嵌入，启动时与编译期模块集合比对，不一致拒绝启动 |
 | `make -j dist` 产出的二进制页面与发行版不符 | 四个产品共用 `web/dist`，"裁前端 → 编译 → 恢复"没有互斥，A 产品可能嵌入 B 产品的页面 | 用 `scripts/build_product.py` 的 fcntl 文件锁把整段串行化；锁随进程退出自动释放，不留脏锁 |
+| 接入采集端时每套部署都要写时间格式 | zap 的 ISO8601TimeEncoder 把偏移写成 `+0800`，不是 RFC3339；Loki/Filebeat/Collector 的默认时间解析都不认 | `EncodeTime` 改 `RFC3339NanoTimeEncoder`；用 `time.Parse(RFC3339Nano)` 断言，ISO8601 的紧凑偏移会被它拒绝 |
+| 改了 `format: console`，容器里的日志解析全挂 | 彩色编码器只看配置不看输出目标，stdout 是管道时照样写 ANSI 转义 | 彩色条件改为「`format=console` 且 stdout 是终端」；文件出口永远 JSON |
+| 配了采样，Error 日志却少了很多 | `zapcore.NewSamplerWithOptions` 按「级别 + body」计数，对 Error 一样生效，异常风暴时按 1/100 丢 | 采样拆成两条路径：阈值及以上直通，Warn 及以下才进 sampler |
+| 脱敏 core 包上了，字段还是明文 | 只嵌入 `zapcore.Core` 的包装没有自己的 `Check`，`CheckedEntry` 记的是内层 core，`Write` 直接绕过这一层 | 包装必须实现 `Check` 并 `AddCore(e, c)` 把自己登记为写入目标；同时不能包在采样器外层，否则 `Check` 短路掉采样计数 |
+| K8s 里 `kubectl logs` 是空的 | ConfigMap 写了 `TENON_LOG_CONSOLE=false`，日志只进 emptyDir 的 `/app/logs`，节点采集器读不到 Pod 内卷 | 容器形态统一 `console: true` + `dir: ""`；空环境变量在配置层是显式覆盖，不会退回默认目录 |
 
 ---
 

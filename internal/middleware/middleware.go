@@ -129,23 +129,39 @@ func AccessLog(log *zap.Logger, slowThreshold time.Duration) gin.HandlerFunc {
 		start := time.Now()
 		c.Next()
 		cost := time.Since(start)
+		route := c.FullPath()
+		if route == "" {
+			// 未匹配路由时与指标侧保持一致，避免同一请求在日志与指标里
+			// 出现「空 route」和「unmatched」两种写法。
+			route = "unmatched"
+		}
+		size := c.Writer.Size()
+		if size < 0 {
+			// 处理器没有写 body 时 gin 返回 -1；语义约定的 size 是字节数。
+			size = 0
+		}
+		// 字段名一律用语义约定的属性名，采集端不需要再写映射表：
+		// http.request.method / url.path / http.route / http.response.status_code /
+		// http.server.request.duration（秒）/ http.response.body.size /
+		// client.address / user_agent.original。
 		fields := []zap.Field{
 			zap.String("trace_id", c.GetString("trace_id")),
 			zap.String("span_id", c.GetString("span_id")),
 			zap.String("trace_flags", c.GetString("trace_flags")),
-			zap.String("method", c.Request.Method),
-			zap.String("path", c.Request.URL.Path),
-			zap.String("route", c.FullPath()),
-			zap.Int("status", c.Writer.Status()),
-			zap.Int64("cost_ms", cost.Milliseconds()),
-			zap.Int("bytes", c.Writer.Size()),
-			zap.String("ip", utils.ClientIP(c, true)),
-			zap.String("ua", c.Request.UserAgent()),
+			zap.String("http.request.method", c.Request.Method),
+			zap.String("url.path", c.Request.URL.Path),
+			zap.String("http.route", route),
+			zap.Int("http.response.status_code", c.Writer.Status()),
+			zap.Float64("http.server.request.duration", cost.Seconds()),
+			zap.Int("http.response.body.size", size),
+			zap.String("client.address", utils.ClientIP(c, true)),
+			zap.String("user_agent.original", c.Request.UserAgent()),
 		}
 		if uid := c.GetString("user_id"); uid != "" {
-			fields = append(fields, zap.String("user_id", uid))
+			fields = append(fields, zap.String("enduser.id", uid))
 		}
 		if scope := c.GetString("ratelimit_scope"); scope != "" {
+			// 语义约定里没有限流桶的属性，保留自定义键，不硬套一个相近的标准名。
 			fields = append(fields, zap.String("ratelimit_scope", scope))
 		}
 		switch {

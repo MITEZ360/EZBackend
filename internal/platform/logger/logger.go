@@ -4,11 +4,12 @@ package logger
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -59,22 +60,29 @@ func SetLevel(s string) bool {
 	return true
 }
 
-// Level 返回当前日志级别名。
-func Level() string { return level.Level().String() }
-
-// New 创建日志器。文件输出为 JSON（便于采集），控制台按 format 决定是否彩色。
+// New 创建日志器。
+//
+// 出口固定两路：stdout（供容器运行时与采集端）与文件（裸机 tail）。
+// 两路的编码规则不同：
+//   - 文件**永远是 JSON**，`format` 不影响它；
+//   - stdout 只有在 `format: console` 且确实连着终端时才输出彩色文本，
+//     其余情况一律 JSON。
+//
+// 这条约束是为了「接入采集端不需要额外适配」：容器里的 stdout 是管道，
+// 一旦输出彩色文本，filelog / ndjson 解析全部失效，而运维只是改了一个
+// 看起来无害的 format 开关。
 func New(o Options) (*zap.Logger, error) {
 	// 复用全局 AtomicLevel：管理端热改级别后，重建 logger 也不会丢设置。
 	lvl := level
 	lvl.SetLevel(parseLevel(o.Config.Level))
 
-	consoleEnc := newEncoder(o.Config.Format == "console")
+	// 彩色只给「人在终端前面看」这一种场景。
+	stdoutEnc := stdoutEncoder(o.Config)
 	fileEnc := newEncoder(false)
 
 	var cores []zapcore.Core
-	consoleEnabled := o.Config.Console
-	if consoleEnabled {
-		cores = append(cores, zapcore.NewCore(consoleEnc, zapcore.Lock(os.Stdout), lvl))
+	if o.Config.Console {
+		cores = append(cores, outputCore(stdoutEnc, zapcore.Lock(os.Stdout), lvl, o.Config.Redact))
 	}
 	if o.Config.Dir != "" {
 		if err := os.MkdirAll(o.Config.Dir, 0o755); err != nil {
@@ -92,18 +100,21 @@ func New(o Options) (*zap.Logger, error) {
 			Compress:   o.Config.Compress,
 			LocalTime:  true,
 		}
-		cores = append(cores, zapcore.NewCore(fileEnc, zapcore.AddSync(w), lvl))
+		cores = append(cores, outputCore(fileEnc, zapcore.AddSync(w), lvl, o.Config.Redact))
 	}
 	if len(cores) == 0 {
-		cores = append(cores, zapcore.NewCore(consoleEnc, zapcore.Lock(os.Stdout), lvl))
+		cores = append(cores, outputCore(stdoutEnc, zapcore.Lock(os.Stdout), lvl, o.Config.Redact))
 	}
 
 	core := zapcore.NewTee(cores...)
 	// severity_number 必须在采样之前补：采样后丢弃的记录本就不写出，
 	// 放后面只会让保留下来的那条少一个字段。
 	core = severityNumberCore{core}
-	// 采样：每秒前 100 条全量，之后同类日志每 100 条保留 1 条，防止突发流量打爆磁盘
-	core = zapcore.NewSamplerWithOptions(core, time.Second, 100, 100)
+	// 采样只作用于 Warn 及以下；Error 及以上全量保留——异常风暴时被丢掉的
+	// 恰恰是最该留下的那几条，这是采样器最常见的误用。
+	if c := newLevelSampler(core, o.Config.SamplingInitial, o.Config.SamplingThereafter, zapcore.ErrorLevel); c != nil {
+		core = c
+	}
 
 	opts := []zap.Option{
 		zap.AddCaller(),
@@ -116,6 +127,40 @@ func New(o Options) (*zap.Logger, error) {
 	l := zap.New(core, opts...)
 	defaultLogger.Store(l)
 	return l, nil
+}
+
+// isTerminal 判断输出目标是不是终端。
+//
+// 用 ModeCharDevice 而不是引入 x/term：两者在此处的差别只有 /dev/null
+// 会被误判为终端，代价是往 /dev/null 写彩色码，没有实际影响。
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// stdoutEncoder 决定 stdout 用什么编码。
+//
+// 只有「配置成 console 且确实连着终端」才输出彩色文本；其余情况一律 JSON。
+// 容器里的 stdout 是管道，一旦因为改了 format 就输出彩色文本，
+// filelog / ndjson 解析会全部失效，而运维只是动了一个看起来无害的开关。
+func stdoutEncoder(cfg config.Log) zapcore.Encoder {
+	return newEncoder(cfg.Format == "console" && isTerminal(os.Stdout))
+}
+
+// outputCore 构造单个出口的 core，按需在最内层套脱敏。
+//
+// 脱敏包在出口上而不是整条链的最外层：外层包装的 Check 会把写入目标改成自己，
+// 从而绕过中间的采样器（采样在 Check 阶段计数），表现为「配了采样却一条没少」。
+// 出口是叶子节点，在这里替换字段既覆盖所有写入路径，也不影响上游的判定逻辑。
+func outputCore(enc zapcore.Encoder, ws zapcore.WriteSyncer, lvl zapcore.LevelEnabler, redact bool) zapcore.Core {
+	c := zapcore.NewCore(enc, ws, lvl)
+	if redact {
+		return redactCore{c}
+	}
+	return c
 }
 
 // resourceFields 生成 OTel Resource 属性。
@@ -143,6 +188,11 @@ func resourceFields(o Options) []zap.Field {
 		zap.String("service.version", o.Version),
 		zap.String("service.instance.id", instance),
 		zap.String("deployment.environment.name", deploymentEnvironment(o.Env)),
+	}
+	// host.name 是语义约定的 Stable 属性，多副本排查靠它定位到机器。
+	// 取不到就不写，不编造一个空值占位。
+	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
+		fields = append(fields, zap.String("host.name", h))
 	}
 	// 拓扑字段按需输出：单机房部署留空，不写空值污染索引。
 	if v := strings.TrimSpace(o.Region); v != "" {
@@ -208,22 +258,58 @@ func (c severityNumberCore) Write(e zapcore.Entry, fields []zapcore.Field) error
 	return c.Core.Write(e, append(fields, zap.Int("severity_number", n)))
 }
 
-// ErrorFields 按语义约定把 error 拆成 error.type / error.message / error.stack_trace。
+// EmitFatal 在日志器尚未就绪（极早期启动失败）时向 stderr 输出一行
+// 与正式日志同结构的最小 JSON。
+//
+// 容器里 stderr 与 stdout 走同一个日志驱动，都会进采集流；一行裸文本会让
+// 解析器在进程退出前碰到不可解析的记录。这里的字段刻意少：Resource 还没
+// 确定，编造 service.name / instance.id 只会污染索引。
+func EmitFatal(body string, err error) { emitFatalTo(os.Stderr, body, err) }
+
+func emitFatalTo(w io.Writer, body string, err error) {
+	rec := struct {
+		Time           string `json:"time"`
+		SeverityText   string `json:"severity_text"`
+		SeverityNumber int    `json:"severity_number"`
+		Body           string `json:"body"`
+		ExceptionMsg   string `json:"exception.message,omitempty"`
+	}{
+		Time:           time.Now().Format(time.RFC3339Nano),
+		SeverityText:   "ERROR",
+		SeverityNumber: 17,
+		Body:           body,
+	}
+	if err != nil {
+		rec.ExceptionMsg = err.Error()
+	}
+	b, mErr := json.Marshal(rec)
+	if mErr != nil {
+		// 序列化失败不该盖住原始错误；退回最小可读输出。
+		fmt.Fprintf(w, "%s: %v\n", body, err)
+		return
+	}
+	fmt.Fprintln(w, string(b))
+}
+
+// ErrorFields 按语义约定把 error 拆成 exception.type / exception.message / exception.stacktrace。
 //
 // 为什么不用 zap.Error：它只写一个字符串字段 error，类型与栈都混在正文里，
-// 无法按异常类型聚合。error.type 必须低基数（Go 里用类型名，Java 里用异常类名）。
+// 无法按异常类型聚合。exception.type 必须低基数（Go 里用类型名，Java 里用异常类名）。
+//
+// 字段名用 exception.* 而不是 error.*：语义约定里 error.type 属于 HTTP/RPC 的
+// 错误分类，异常本身是 exception 命名空间；两者混用会让采集端的异常聚合规则落空。
 func ErrorFields(err error) []zap.Field {
 	if err == nil {
 		return nil
 	}
 	fields := []zap.Field{
-		zap.String("error.type", fmt.Sprintf("%T", err)),
-		zap.String("error.message", err.Error()),
+		zap.String("exception.type", fmt.Sprintf("%T", err)),
+		zap.String("exception.message", err.Error()),
 	}
 	// pkg/errors 风格的 %+v 会展开调用栈；标准库 error 只有单行。
 	// 取不到就留空，不伪造一个「当前位置」的栈冒充异常现场。
 	if detail := fmt.Sprintf("%+v", err); strings.Contains(detail, "\n") {
-		fields = append(fields, zap.String("error.stack_trace", detail))
+		fields = append(fields, zap.String("exception.stacktrace", detail))
 	}
 	return fields
 }
@@ -276,16 +362,19 @@ func parseLevel(s string) zapcore.Level {
 // 与生产用同一份键名——否则测试里另写一套，改了字段名测试照样绿。
 func encoderConfig(console bool) zapcore.EncoderConfig {
 	encCfg := zapcore.EncoderConfig{
-		TimeKey:        "time",
-		LevelKey:       "severity_text",
-		NameKey:        "logger",
-		CallerKey:      "caller",
-		FunctionKey:    zapcore.OmitKey,
-		MessageKey:     "body",
-		StacktraceKey:  "stack",
-		LineEnding:     zapcore.DefaultLineEnding,
-		EncodeLevel:    zapcore.CapitalLevelEncoder,
-		EncodeTime:     zapcore.ISO8601TimeEncoder,
+		TimeKey:       "time",
+		LevelKey:      "severity_text",
+		NameKey:       "logger",
+		CallerKey:     "caller",
+		FunctionKey:   zapcore.OmitKey,
+		MessageKey:    "body",
+		StacktraceKey: "exception.stacktrace",
+		LineEnding:    zapcore.DefaultLineEnding,
+		EncodeLevel:   zapcore.CapitalLevelEncoder,
+		// RFC3339 而不是 ISO8601：后者的时区偏移写作 `+0800`，不规范，Loki 的
+		// timestamp stage、Filebeat 的 date 处理器默认都按 RFC3339 解析，
+		// 用 ISO8601 会强迫每个采集端加一条自定义时间格式。
+		EncodeTime:     zapcore.RFC3339NanoTimeEncoder,
 		EncodeDuration: zapcore.MillisDurationEncoder,
 		EncodeCaller:   zapcore.ShortCallerEncoder,
 	}
@@ -321,13 +410,18 @@ func Gorm(z *zap.Logger, db config.DB) gormlogger.Interface {
 	if slow <= 0 {
 		slow = 200 * time.Millisecond
 	}
-	return &gormLogger{zap: z.Named("gorm"), level: level, slow: slow}
+	// 双引号在 mysql/sqlite 下包值、在 postgres 下包标识符。归一化必须先知道
+	// 这一点，否则要么漏值，要么把 PG 的表名抹成 `?`。方言判断在配置层完成，
+	// 这里只接一个布尔。
+	return &gormLogger{zap: z.Named("gorm"), quoteIsValue: db.QuoteIsValue(), level: level, slow: slow}
 }
 
 type gormLogger struct {
-	zap   *zap.Logger
-	level gormlogger.LogLevel
-	slow  time.Duration
+	zap *zap.Logger
+	// quoteIsValue 表示 SQL 文本里的双引号是值还是标识符，由方言决定。
+	quoteIsValue bool
+	level        gormlogger.LogLevel
+	slow         time.Duration
 }
 
 func (g *gormLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
@@ -371,9 +465,10 @@ func (g *gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (stri
 	}
 	fields := []zap.Field{
 		zap.String("trace_id", telemetry.TraceID(ctx)),
-		zap.Duration("elapsed", elapsed),
-		zap.Int64("rows", rows),
-		zap.String("sql", sql),
+		zap.String("db.operation.name", sqlOperation(sql)),
+		zap.Float64("db.client.operation.duration", elapsed.Seconds()),
+		zap.Int64("db.response.returned_rows", rows),
+		zap.String("db.query.text", normalizeQuery(sql, g.quoteIsValue)),
 	}
 	switch {
 	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound) && g.level >= gormlogger.Error:
@@ -396,43 +491,5 @@ func sqlOperation(sql string) string {
 	return "other"
 }
 
-// StackField 返回当前调用栈字符串，供 panic 日志使用。
-func StackField() zap.Field {
-	buf := make([]byte, 8<<10)
-	n := runtime.Stack(buf, false)
-	return zap.String("stack", string(buf[:n]))
-}
-
 // Fields 是日志字段的简写集合。
 type Fields = []zap.Field
-
-// F 构造单个字段。
-func F(key string, val any) zap.Field {
-	switch v := val.(type) {
-	case string:
-		return zap.String(key, v)
-	case int:
-		return zap.Int(key, v)
-	case int64:
-		return zap.Int64(key, v)
-	case float64:
-		return zap.Float64(key, v)
-	case bool:
-		return zap.Bool(key, v)
-	case time.Duration:
-		return zap.Duration(key, v)
-	case error:
-		return zap.Error(v)
-	default:
-		return zap.Any(key, val)
-	}
-}
-
-// Str 构造字符串字段。
-func Str(key, val string) zap.Field { return zap.String(key, val) }
-
-// Int 构造整型字段。
-func Int(key string, val int) zap.Field { return zap.Int(key, val) }
-
-// Err 构造错误字段。
-func Err(err error) zap.Field { return zap.Error(err) }

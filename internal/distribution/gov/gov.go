@@ -33,9 +33,9 @@ import (
 
 	// 服务治理三件套。govconfig 声明依赖 registry（要按服务下发），
 	// 因此两者必须同时出现。
+	_ "github.com/MITEZ360/tenon/internal/modules/govconfig"
 	_ "github.com/MITEZ360/tenon/internal/modules/registry"
 	_ "github.com/MITEZ360/tenon/internal/modules/route"
-	_ "github.com/MITEZ360/tenon/internal/modules/govconfig"
 )
 
 // Name 是本产品的展示名。

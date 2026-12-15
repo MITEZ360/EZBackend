@@ -53,11 +53,13 @@ WORKDIR /app
 COPY --from=builder /out/tenon /app/tenon
 COPY configs/config.yaml /app/configs/config.yaml
 
-RUN mkdir -p /app/data /app/logs /app/data/uploads && chown -R tenon:tenon /app
+# 不建 /app/logs：容器形态的日志出口是 stdout，由运行时日志驱动交给采集端。
+# 落盘会让日志留在容器或匿名卷里，节点级采集器读不到，Pod 删除即丢。
+RUN mkdir -p /app/data /app/data/uploads && chown -R tenon:tenon /app
 USER tenon
 
 EXPOSE 9000
-VOLUME ["/app/data", "/app/logs"]
+VOLUME ["/app/data"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD wget -qO- http://127.0.0.1:9000/healthz || exit 1

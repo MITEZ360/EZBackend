@@ -128,6 +128,15 @@ var items = []Item{
 	{Key: "log.level", Group: "log", Name: "日志级别", Type: "string",
 		Desc:    "debug 会输出 SQL 与请求细节，生产环境建议 info 及以上",
 		Default: "info", Hot: true, Options: []string{"debug", "info", "warn", "error"}},
+	{Key: "log.redact", Group: "log", Name: "敏感字段脱敏", Type: "bool",
+		Desc:    "口令、令牌、手机号等按字段名掩码，SQL 常量归一化为 ?；关闭会让明文进入日志系统",
+		Default: "true", Restart: true},
+	{Key: "log.sampling_initial", Group: "log", Name: "日志采样首秒条数", Type: "int",
+		Desc:    "每秒每类日志全量输出的条数，0 表示关闭采样；Error 及以上始终全量",
+		Default: "100", Restart: true, Min: num(0)},
+	{Key: "log.sampling_thereafter", Group: "log", Name: "日志采样间隔", Type: "int",
+		Desc:    "超出首秒条数后每 N 条保留 1 条，1 表示不采样",
+		Default: "100", Restart: true, Min: num(1)},
 
 	// ---- 存储 ----
 	{Key: "storage.max_size", Group: "storage", Name: "单文件大小上限", Type: "int",

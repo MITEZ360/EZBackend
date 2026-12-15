@@ -51,8 +51,31 @@
 - **出站 parent-id 语义修正**：改为复用当前请求的 span（W3C 定义 parent-id 是发起调用的
   span），而非每次新生成；自己生成的 trace-id 也从 36 位 UUID 改为 32 位小写十六进制，
   否则客户端永远发不出 `traceparent`
-- **错误拆成三件套**：`logger.ErrorFields(err)` 输出 `error.type` / `error.message` /
-  `error.stack_trace`，可按异常类型聚合
+- **错误拆成三件套**：`logger.ErrorFields(err)` 输出 `exception.type` / `exception.message` /
+  `exception.stacktrace`，可按异常类型聚合。不用 `error.*`：语义约定把 `error.type`
+  留给 HTTP/RPC 的错误分类，异常本身属 `exception` 命名空间，混用会让采集端的异常
+  聚合规则匹配不到
+- **日志时间改为 RFC3339**：原先用 zap 的 ISO8601 编码器，时区偏移写成 `+0800`，
+  Loki 的 timestamp stage、Filebeat 的 date 处理器、Collector 的 `gotime` 布局默认
+  都不认，每套部署都要加一条自定义时间格式
+- **stdout 在管道形态强制 JSON**：`format: console` 过去对 stdout 直接生效，容器里
+  输出彩色文本，`filelog` / `ndjson` 解析全部失效。现在只有 stdout 确实连着终端时
+  才彩色，彩色只服务于人读
+- **采样不再丢弃 Error**：`zapcore.NewSamplerWithOptions` 按「级别 + body」计数，
+  对 Error 同样生效，异常风暴时被按 1/100 丢掉；改为 Error 及以上直通，采样只覆盖
+  Warn 及以下，并可用 `log.sampling_initial` / `sampling_thereafter` 调整或关闭
+- **访问日志与 SQL 日志换成语义约定属性名**：`method/path/route/status/cost_ms/bytes/
+  ip/ua/user_id` → `http.request.method/url.path/http.route/http.response.status_code/
+  http.server.request.duration/client.address/user_agent.original/enduser.id`；
+  `sql/elapsed/rows` → `db.query.text/db.operation.name/db.client.operation.duration/
+  db.response.returned_rows`。采集端不再需要字段映射表
+- **新增进程内日志脱敏**（`log.redact`，默认开）：敏感键名整值替换为 `[REDACTED]`，
+  `db.query.text` 的常量归一化为 `?` 并截断到 4096 字符。采集端脱敏要按每套部署
+  单独配置，属于「接入时需要额外适配」，放在进程内一次解决
+- **Resource 补 `host.name`**：多副本排查靠它定位机器，采集端不会替应用补这个字段
+- **容器部署改为只写 stdout**：K8s 的 ConfigMap 与 compose 此前是 `TENON_LOG_CONSOLE=false`
+  + 挂 `/app/logs`，日志留在 Pod/容器内，节点采集器读不到、`kubectl logs` 也是空的。
+  现统一为 `TENON_LOG_DIR=""` + `console: true`，镜像只声明 `/app/data` 卷
 - **`traceparent` 解析取错段**：W3C 格式中 trace-id 是第 2 段、parent-id 是第 3 段，
   原实现取第 3 段，等于把上游的 span-id 当成 trace-id，与上游链路永远对不上；
   同时补上严格校验（版本 / 全小写十六进制 / 非全零）

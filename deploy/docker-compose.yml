@@ -68,12 +68,20 @@ services:
       TENON_SECURITY_INTERNAL_TOKEN: "please-change-this-internal-token"
       TENON_SECURITY_CAPTCHA_ENABLED: "false"
       TENON_LOG_LEVEL: info
-      TENON_LOG_CONSOLE: "false"
+      # 容器形态只写 stdout：采集端读运行时日志驱动（下方 logging 段），
+      # 不读容器内文件。写文件会让日志留在容器里，docker logs 看不到。
+      TENON_LOG_CONSOLE: "true"
+      TENON_LOG_DIR: ""
     ports:
       - "9000:9000"
     volumes:
       - tenon-data:/app/data
-      - tenon-logs:/app/logs
+    # 有界轮转：json-file 不设上限会把节点磁盘写满，这是 Docker 的已知默认值坑。
+    logging:
+      driver: json-file
+      options:
+        max-size: "64m"
+        max-file: "5"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9000/healthz"]
       interval: 30s
@@ -86,7 +94,6 @@ volumes:
   mysql-data:
   redis-data:
   tenon-data:
-  tenon-logs:
 
 networks:
   tenon:

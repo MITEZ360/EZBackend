@@ -36,9 +36,9 @@ import (
 
 	// 服务治理：服务目录、实例健康、动态路由与治理面配置中心。
 	// 注意 govconfig 与 configcenter 是两个模块：后者只管本进程运行参数。
+	_ "github.com/MITEZ360/tenon/internal/modules/govconfig"
 	_ "github.com/MITEZ360/tenon/internal/modules/registry"
 	_ "github.com/MITEZ360/tenon/internal/modules/route"
-	_ "github.com/MITEZ360/tenon/internal/modules/govconfig"
 
 	// 通用业务能力。
 	_ "github.com/MITEZ360/tenon/internal/modules/apikey"

@@ -273,7 +273,7 @@ bus.Subscribe("audit.operation", func(ctx context.Context, e event.Event) {
 
 | 维度 | 手段 |
 | --- | --- |
-| 日志 | Zap JSON（文件 + 控制台彩色），按大小/天数轮转压缩；字段含 trace_id、route、status、cost_ms |
+| 日志 | Zap JSON（stdout + 可选文件），RFC3339 时间、OTel Logs 字段名、Error 不采样、进程内脱敏；按大小/天数轮转压缩 |
 | 审计 | 登录日志、操作日志、在线用户；管理台可查、可清理、可踢人 |
 | 指标 | `http_requests_total`、`http_request_duration_seconds`、`http_inflight_requests`、`business_operations_total` |
 | 探针 | `/healthz`（自身+DB+缓存）、`/readyz`（仅就绪依赖） |

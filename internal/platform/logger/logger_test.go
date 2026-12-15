@@ -3,6 +3,8 @@ package logger
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -125,7 +127,7 @@ func TestNewEmitsSemanticConventionFields(t *testing.T) {
 		Service: "tenon", Env: "prod", Version: "1.2.3", Instance: "0f1e2d3c-0000-4000-8000-000000000000",
 	})...))
 
-	l.Warn("slow", zap.String("cost_ms", "12"))
+	l.Warn("slow", zap.Float64("http.server.request.duration", 0.012))
 
 	out := buf.String()
 	for _, want := range []string{
@@ -170,18 +172,21 @@ func TestSeverityNumberRanges(t *testing.T) {
 }
 
 // TestErrorFieldsSplitsTypeAndMessage 错误要拆成三件套，不能只塞一个字符串：
-// 按 error.type 聚合才能回答「最近新增了哪类异常」。
+// 按 exception.type 聚合才能回答「最近新增了哪类异常」。
+//
+// 用 exception.* 而不是 error.*：语义约定把 error.type 留给 HTTP/RPC 的错误分类，
+// 异常本身属 exception 命名空间。写成 error.* 采集端的异常聚合规则匹配不到。
 func TestErrorFieldsSplitsTypeAndMessage(t *testing.T) {
 	fields := ErrorFields(&strconv.NumError{Func: "Atoi", Num: "x", Err: strconv.ErrSyntax})
 	m := map[string]string{}
 	for _, f := range fields {
 		m[f.Key] = f.String
 	}
-	if m["error.type"] == "" || !strings.Contains(m["error.type"], "NumError") {
-		t.Fatalf("error.type 应为错误类型名，实际 %q", m["error.type"])
+	if m["exception.type"] == "" || !strings.Contains(m["exception.type"], "NumError") {
+		t.Fatalf("exception.type 应为错误类型名，实际 %q", m["exception.type"])
 	}
-	if m["error.message"] == "" {
-		t.Fatal("error.message 不能为空")
+	if m["exception.message"] == "" {
+		t.Fatal("exception.message 不能为空")
 	}
 	if ErrorFields(nil) != nil {
 		t.Fatal("nil error 不应产生字段")
@@ -263,14 +268,14 @@ func (stackErr) Format(s fmt.State, verb rune) {
 }
 
 // TestErrorFieldsKeepsStack 三件套的第三件：能取到栈时必须写进
-// error.stack_trace，而不是让它留在 body 里。
+// exception.stacktrace，而不是让它留在 body 里。
 func TestErrorFieldsKeepsStack(t *testing.T) {
 	m := map[string]string{}
 	for _, f := range ErrorFields(stackErr{}) {
 		m[f.Key] = f.String
 	}
-	if !strings.Contains(m["error.stack_trace"], "demo.go:12") {
-		t.Fatalf("应保留栈信息，实际 %q", m["error.stack_trace"])
+	if !strings.Contains(m["exception.stacktrace"], "demo.go:12") {
+		t.Fatalf("应保留栈信息，实际 %q", m["exception.stacktrace"])
 	}
 }
 
@@ -320,5 +325,96 @@ func TestResourceFieldsTopology(t *testing.T) {
 	}
 	if _, ok := plain["cloud.availability_zone"]; ok {
 		t.Fatal("未配置可用区时不应输出 cloud.availability_zone")
+	}
+}
+
+// TestEncodedTimeIsRFC3339 时间格式必须是 RFC3339。
+//
+// 采集端的时间解析默认就是 RFC3339：Loki 的 timestamp stage、Filebeat 的
+// date 处理器都按它来。zap 的 ISO8601TimeEncoder 把偏移写成 `+0800`，
+// 不符合 RFC3339，会强迫每套部署加一条自定义时间格式——这正是要避免的
+// 「接入时需要适配」。
+func TestEncodedTimeIsRFC3339(t *testing.T) {
+	var buf bytes.Buffer
+	l := zap.New(zapcore.NewCore(
+		zapcore.NewJSONEncoder(encoderConfig(false)), zapcore.AddSync(&buf), zapcore.DebugLevel))
+	l.Info("x")
+
+	var rec map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+		t.Fatalf("日志不是合法 JSON: %v，%s", err, buf.String())
+	}
+	ts, _ := rec["time"].(string)
+	if _, err := time.Parse(time.RFC3339Nano, ts); err != nil {
+		t.Fatalf("time 必须能被 RFC3339 解析，实际 %q: %v", ts, err)
+	}
+	if strings.Contains(ts, "+0800") || strings.Contains(ts, "-0700") {
+		t.Fatalf("不应输出 ISO8601 的紧凑偏移，实际 %q", ts)
+	}
+}
+
+// TestStdoutEncoderStaysJSONWhenNotTTY stdout 一旦输出彩色文本，
+// filelog / ndjson 解析全部失效。这里钉住「非终端一律 JSON」。
+func TestStdoutEncoderStaysJSONWhenNotTTY(t *testing.T) {
+	if isTerminal(os.Stdout) {
+		t.Skip("当前 stdout 是终端，彩色输出是预期行为")
+	}
+	enc := stdoutEncoder(config.Log{Format: "console"})
+	buf, err := enc.EncodeEntry(zapcore.Entry{
+		Level: zapcore.InfoLevel, Time: time.Now(), Message: "x",
+	}, nil)
+	if err != nil {
+		t.Fatalf("编码失败: %v", err)
+	}
+	out := buf.String()
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(out), &rec); err != nil {
+		t.Fatalf("非终端应输出 JSON，实际 %q", out)
+	}
+	if rec["body"] != "x" {
+		t.Fatalf("JSON 应带 body 字段，实际 %s", out)
+	}
+}
+
+// TestResourceFieldsIncludesHostName host.name 是语义约定的 Stable 属性，
+// 多副本排查靠它定位机器；采集端不会替应用补这个字段。
+func TestResourceFieldsIncludesHostName(t *testing.T) {
+	want, err := os.Hostname()
+	if err != nil || strings.TrimSpace(want) == "" {
+		t.Skip("当前环境取不到主机名")
+	}
+	m := map[string]string{}
+	for _, f := range resourceFields(Options{Service: "tenon"}) {
+		m[f.Key] = f.String
+	}
+	if m["host.name"] != want {
+		t.Fatalf("host.name 应为 %q，实际 %q", want, m["host.name"])
+	}
+}
+
+// TestEmitFatalIsJSON 极早期启动失败也要输出可解析的一行。
+//
+// 容器里 stderr 与 stdout 共用同一个日志驱动，都会进采集流；裸文本会让解析器
+// 在进程退出前遇到一行不可解析的内容。字段刻意少：Resource 还没确定。
+func TestEmitFatalIsJSON(t *testing.T) {
+	var buf bytes.Buffer
+	emitFatalTo(&buf, "启动失败", errors.New("dial tcp 127.0.0.1:3306: connect refused"))
+
+	line := strings.TrimSpace(buf.String())
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		t.Fatalf("输出必须是单行 JSON，实际 %q: %v", line, err)
+	}
+	if rec["severity_text"] != "ERROR" || rec["severity_number"] != float64(17) {
+		t.Fatalf("severity 字段不符: %v", rec)
+	}
+	if rec["body"] != "启动失败" {
+		t.Fatalf("body 不符: %v", rec["body"])
+	}
+	if _, err := time.Parse(time.RFC3339Nano, rec["time"].(string)); err != nil {
+		t.Fatalf("time 必须是 RFC3339: %v", err)
+	}
+	if msg, _ := rec["exception.message"].(string); !strings.Contains(msg, "connect refused") {
+		t.Fatalf("异常信息应保留: %v", rec["exception.message"])
 	}
 }
