@@ -649,7 +649,7 @@ export interface ConfigItem {
   min?: number
   max?: number
   value: string
-  source: 'db' | 'file' | 'default'
+  source: 'governance' | 'db' | 'file' | 'default'
   overridden: boolean
   editable: boolean
   /** 运行期实际生效值（仅 modules.enabled） */

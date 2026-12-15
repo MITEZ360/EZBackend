@@ -1005,18 +1005,21 @@ curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/drain \
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
+| GET | `/gov/config/envs` | 已使用过的环境列表（含治理面自身 `app.env`） | `configcenter:config:list` |
 | GET | `/gov/config/namespaces` | 命名空间列表 | `configcenter:config:list` |
 | POST | `/gov/config/namespaces` | 新建命名空间 | `configcenter:config:update` |
-| DELETE | `/gov/config/namespaces/:id` | 删除命名空间及其配置项 | `configcenter:config:update` |
-| GET | `/gov/config/items?namespace=` | 配置项（加密项回显掩码） | `configcenter:config:list` |
-| POST | `/gov/config/items` | 批量 upsert | `configcenter:config:update` |
+| DELETE | `/gov/config/namespaces/:id` | 删除命名空间及其全部环境的配置项 | `configcenter:config:update` |
+| GET | `/gov/config/items?namespace=&env=` | 配置项（`env` 空为基础层；加密项回显掩码） | `configcenter:config:list` |
+| POST | `/gov/config/items` | 批量 upsert（body 带 `namespace`、`env`、`items`） | `configcenter:config:update` |
 | DELETE | `/gov/config/items/:id` | 删除配置项 | `configcenter:config:update` |
-| POST | `/gov/config/publish` | 发布命名空间 | `configcenter:config:publish` |
-| GET | `/gov/config/releases?namespace=` | 发布历史 | `configcenter:config:list` |
-| POST | `/gov/config/releases/:id/rollback` | 回滚并回写配置项 | `configcenter:config:rollback` |
+| POST | `/gov/config/publish` | 发布命名空间（body 带 `namespace`、`env`、`note`） | `configcenter:config:publish` |
+| GET | `/gov/config/releases?namespace=&env=` | 发布历史（按环境隔离） | `configcenter:config:list` |
+| POST | `/gov/config/releases/:id/rollback` | 回滚并回写该环境的配置项 | `configcenter:config:rollback` |
 
 加密项需要服务端配置 `TENON_MASTER_KEY`（AES-256-GCM，密钥经 SHA-256 派生）。
 未配置时明文配置照常工作，保存加密项会返回明确错误。回传 `******` 表示"保持原值"。
+`env` 为空是基础层（所有环境共享），非空为环境覆盖（如 `dev` / `test` / `prod`）；
+客户端按自身 `app.env` 在基础层之上叠加同环境的键，未覆盖的键继承基础层。
 
 #### 数据面内部接口（`/internal/gov`，`X-Internal-Token`）
 

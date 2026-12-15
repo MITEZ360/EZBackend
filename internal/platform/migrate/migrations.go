@@ -514,5 +514,82 @@ func (r *Runner) definitions() []definition {
 				return m.DropColumn(&model.User{}, "PasswordReset")
 			},
 		},
+		{
+			Version: 22,
+			Name:    "config_env_overrides",
+			// 配置中心支持按环境覆盖：配置项加 env 列（空 = 所有环境共享的基础层），
+			// 唯一索引从 (namespace,key) 改为 (namespace,env,key)，同键才能在不同环境
+			// 各存一份。命名空间上的 env 原来只是展示标签，环境维度改由配置项承载，
+			// 删除该列与索引避免两处表达同一概念。
+			//
+			// 删列走原生 ALTER TABLE DROP COLUMN 而不是 GORM 的 DropColumn：SQLite 驱动
+			// 的 DropColumn 靠重建表实现且不恢复索引，会把表上其它索引一起弄丢。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.GovConfigItem{}) {
+					return nil
+				}
+				if !m.HasColumn(&model.GovConfigItem{}, "env") {
+					if err := m.AddColumn(&model.GovConfigItem{}, "Env"); err != nil {
+						return err
+					}
+				}
+				if m.HasIndex(&model.GovConfigItem{}, "uk_gov_config") {
+					if err := m.DropIndex(&model.GovConfigItem{}, "uk_gov_config"); err != nil {
+						return err
+					}
+				}
+				if !m.HasIndex(&model.GovConfigItem{}, "uk_gov_config_env") {
+					if err := m.CreateIndex(&model.GovConfigItem{}, "uk_gov_config_env"); err != nil {
+						return err
+					}
+				}
+				if !m.HasTable(&model.GovConfigNamespace{}) {
+					return nil
+				}
+				if m.HasIndex(&model.GovConfigNamespace{}, "idx_gov_config_namespace_env") {
+					if err := m.DropIndex(&model.GovConfigNamespace{}, "idx_gov_config_namespace_env"); err != nil {
+						return err
+					}
+				}
+				if m.HasColumn(&model.GovConfigNamespace{}, "env") {
+					if err := db.WithContext(ctx).Exec("ALTER TABLE gov_config_namespace DROP COLUMN env").Error; err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.GovConfigItem{}) {
+					return nil
+				}
+				if m.HasIndex(&model.GovConfigItem{}, "uk_gov_config_env") {
+					if err := m.DropIndex(&model.GovConfigItem{}, "uk_gov_config_env"); err != nil {
+						return err
+					}
+				}
+				if !m.HasIndex(&model.GovConfigItem{}, "uk_gov_config") {
+					if err := db.WithContext(ctx).Exec("CREATE UNIQUE INDEX uk_gov_config ON gov_config_item(namespace, key)").Error; err != nil {
+						return err
+					}
+				}
+				if m.HasColumn(&model.GovConfigItem{}, "env") {
+					if err := db.WithContext(ctx).Exec("ALTER TABLE gov_config_item DROP COLUMN env").Error; err != nil {
+						return err
+					}
+				}
+				if !m.HasTable(&model.GovConfigNamespace{}) || m.HasColumn(&model.GovConfigNamespace{}, "env") {
+					return nil
+				}
+				if err := db.WithContext(ctx).Exec("ALTER TABLE gov_config_namespace ADD COLUMN env VARCHAR(32)").Error; err != nil {
+					return err
+				}
+				if !m.HasIndex(&model.GovConfigNamespace{}, "idx_gov_config_namespace_env") {
+					return db.WithContext(ctx).Exec("CREATE INDEX idx_gov_config_namespace_env ON gov_config_namespace(env)").Error
+				}
+				return nil
+			},
+		},
 	}
 }

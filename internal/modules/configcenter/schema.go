@@ -60,7 +60,7 @@ func num(v float64) *float64 { return &v }
 var coreItems = []Item{
 	// ---- 基础 ----
 	{Key: "app.name", Group: "basic", Name: "服务名称", Type: "string",
-		Desc:    "用于日志字段与两步验证发行者；修改后已绑定的验证器需要重新绑定",
+		Desc:    "用于日志字段、两步验证发行者，以及管理端页面标题与登录页品牌名；修改后已绑定的验证器需要重新绑定",
 		Default: "", Restart: true},
 	{Key: "i18n.default_locale", Group: "basic", Name: "默认语言", Type: "string",
 		Desc:    "客户端未声明语言时的兜底；改动在重启后对全局中间件生效",

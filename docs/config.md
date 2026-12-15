@@ -399,7 +399,7 @@ storage:
 | `registry.endpoints` | `[]` | 形如 `tenon-core=10.0.0.1:9000,10.0.0.2:9000` |
 | `registry.dns_suffix` | 空 | 形如 `tenon.svc.cluster.local:9000` |
 | `registry.interval` | `30s` | DNS 解析缓存时长 |
-| `routes` | `[]` | 网关转发规则：`prefix` / `service` / `targets` / `strip_prefix` |
+| `routes` | `[]` | 网关转发规则：`host`（可选，精确域名或 `*.example.com`）/ `prefix` / `service` / `targets` / `strip_prefix` |
 | `breaker.*` | `enabled=true, max_failed=10, interval=30, timeout=15` | 熔断参数 |
 
 网关路由也可以用环境变量简化：

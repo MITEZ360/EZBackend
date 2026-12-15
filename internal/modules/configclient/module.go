@@ -33,6 +33,7 @@ func init() {
 func setup(c *modulekit.Context) error {
 	cli := sdk.New(sdk.Config{
 		Service: c.Config.GovServiceName(),
+		Env:     c.Config.App.Env,
 		Logger:  c.Log,
 	})
 	// 无论是否真的接入配置中心都提供服务，消费方（业务模块）可以按默认值

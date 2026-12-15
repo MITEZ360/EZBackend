@@ -37,6 +37,7 @@ func NewService(db *gorm.DB, log *zap.Logger, gs *govserver.Server) *Service {
 type RouteInput struct {
 	Name      string            `json:"name"`
 	Priority  int               `json:"priority"`
+	Host      string            `json:"host"`
 	Prefix    string            `json:"prefix"`
 	Methods   []string          `json:"methods"`
 	Headers   map[string]string `json:"headers"`
@@ -99,7 +100,7 @@ func (s *Service) Update(ctx context.Context, id string, in RouteInput) (*model.
 		next.Status = "draft"
 	}
 	err = s.db.WithContext(ctx).Model(&existing).Updates(map[string]any{
-		"name": next.Name, "priority": next.Priority, "prefix": next.Prefix,
+		"name": next.Name, "priority": next.Priority, "host": next.Host, "prefix": next.Prefix,
 		"methods": next.Methods, "headers": next.Headers, "query": next.Query,
 		"service": next.Service, "version": next.Version, "splits": next.Splits,
 		"weight": next.Weight,
@@ -148,6 +149,10 @@ func (s *Service) build(in RouteInput) (*model.GovRoute, error) {
 	prefix, err := normalizePrefix(in.Prefix)
 	if err != nil {
 		return nil, err
+	}
+	host, err := gov.NormalizeHost(in.Host)
+	if err != nil {
+		return nil, errs.Validation(err.Error())
 	}
 	service := strings.TrimSpace(in.Service)
 	if service == "" {
@@ -209,7 +214,8 @@ func (s *Service) build(in RouteInput) (*model.GovRoute, error) {
 		version = ""
 	}
 	return &model.GovRoute{
-		Name: utils.OrDefault(in.Name, prefix), Priority: priority, Prefix: prefix,
+		Name: utils.OrDefault(in.Name, prefix), Priority: priority,
+		Host: host, Prefix: prefix,
 		Methods: methods, Headers: headers, Query: query,
 		Service: service, Version: version, Splits: marshalSplits(splits),
 		Weight: utils.OrDefaultInt(in.Weight, 100),
@@ -358,7 +364,7 @@ func (s *Service) compileRows(rows []model.GovRoute) ([]gov.Route, error) {
 		}
 		seen[key] = r.Name
 		out = append(out, gov.Route{
-			ID: r.ID, Name: r.Name, Priority: r.Priority, Prefix: r.Prefix,
+			ID: r.ID, Name: r.Name, Priority: r.Priority, Host: r.Host, Prefix: r.Prefix,
 			Methods: splitMethods(r.Methods), Headers: utils.ParseStringMap(r.Headers), Query: utils.ParseStringMap(r.Query),
 			Service: r.Service, Version: r.Version, Splits: parseSplits(r.Splits), Weight: r.Weight,
 			Strip:     r.Strip,
@@ -372,7 +378,7 @@ func (s *Service) compileRows(rows []model.GovRoute) ([]gov.Route, error) {
 }
 
 func conflictKey(r model.GovRoute) string {
-	parts := []string{r.Prefix, r.Methods, sortedJSON(r.Headers), sortedJSON(r.Query)}
+	parts := []string{r.Host, r.Prefix, r.Methods, sortedJSON(r.Headers), sortedJSON(r.Query)}
 	return strings.Join(parts, "|")
 }
 
@@ -462,9 +468,9 @@ func (s *Service) Publish(ctx context.Context, in PublishInput) (*model.GovRelea
 func (s *Service) ensureUniquePrefix(ctx context.Context, routes []gov.Route) error {
 	seen := map[string]bool{}
 	for _, r := range routes {
-		key := r.Prefix + "|" + strings.Join(r.Methods, ",")
+		key := r.Host + "|" + r.Prefix + "|" + strings.Join(r.Methods, ",")
 		if seen[key] {
-			return errs.Conflict("存在重复前缀与方法的规则: " + r.Prefix)
+			return errs.Conflict("存在重复主机、前缀与方法的规则: " + r.Prefix)
 		}
 		seen[key] = true
 	}

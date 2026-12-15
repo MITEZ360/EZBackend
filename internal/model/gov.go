@@ -71,10 +71,12 @@ type GovRoute struct {
 	Base
 	Name     string `gorm:"size:96;not null" json:"name"`
 	Priority int    `gorm:"default:100;index" json:"priority"`
-	Prefix   string `gorm:"size:255;index;not null" json:"prefix"`
-	Methods  string `gorm:"size:128" json:"methods,omitempty"`  // GET,POST
-	Headers  string `gorm:"type:text" json:"headers,omitempty"` // {"X-Canary":"1"}
-	Query    string `gorm:"type:text" json:"query,omitempty"`   // {"beta":"true"}
+	// Host 是可选主机匹配条件（精确域名或 *.example.com），空表示任意主机。
+	Host    string `gorm:"size:255;index" json:"host,omitempty"`
+	Prefix  string `gorm:"size:255;index;not null" json:"prefix"`
+	Methods string `gorm:"size:128" json:"methods,omitempty"`  // GET,POST
+	Headers string `gorm:"type:text" json:"headers,omitempty"` // {"X-Canary":"1"}
+	Query   string `gorm:"type:text" json:"query,omitempty"`   // {"beta":"true"}
 
 	Service string `gorm:"size:96;index;not null" json:"service"`
 	Version string `gorm:"size:32" json:"version,omitempty"`
@@ -114,11 +116,13 @@ type GovRelease struct {
 // TableName 指定表名。
 func (GovRelease) TableName() string { return "gov_release" }
 
-// GovConfigNamespace 是配置中心的命名空间（按环境或业务域隔离）。
+// GovConfigNamespace 是配置中心的命名空间（按业务域隔离，全局唯一）。
+//
+// 环境不是命名空间的属性：同一命名空间的每个键可以在各自环境里覆盖取值
+// （见 GovConfigItem.Env），未覆盖的键回落基础层。
 type GovConfigNamespace struct {
 	Base
 	Namespace string `gorm:"size:96;uniqueIndex;not null" json:"namespace"`
-	Env       string `gorm:"size:32;index" json:"env"`
 	Desc      string `gorm:"size:255" json:"desc"`
 }
 
@@ -127,11 +131,14 @@ func (GovConfigNamespace) TableName() string { return "gov_config_namespace" }
 
 // GovConfigItem 是一条配置项。
 //
+// Env 为空表示基础层（所有环境共享）；非空表示仅对该环境生效的覆盖，
+// 同一键在同一环境只能有一条，可同时存在基础层与多个环境的覆盖。
 // Scope=service 时必须填 Service；instance 仅用于灰度覆盖，不鼓励常态使用。
 type GovConfigItem struct {
 	Base
-	Namespace string `gorm:"size:96;index;uniqueIndex:uk_gov_config;not null" json:"namespace"`
-	Key       string `gorm:"size:128;index;uniqueIndex:uk_gov_config;not null" json:"key"`
+	Namespace string `gorm:"size:96;index;uniqueIndex:uk_gov_config_env;not null" json:"namespace"`
+	Env       string `gorm:"size:32;not null;default:'';uniqueIndex:uk_gov_config_env" json:"env,omitempty"`
+	Key       string `gorm:"size:128;index;uniqueIndex:uk_gov_config_env;not null" json:"key"`
 	Value     string `gorm:"type:text" json:"value"`
 	Type      string `gorm:"size:16;default:string" json:"type"` // string / number / bool / json
 	Encrypted bool   `gorm:"default:false" json:"encrypted"`

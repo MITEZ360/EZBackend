@@ -223,6 +223,26 @@ const base = {
   '恢复与回滚': 'Restore & rollback',
   '删除备份': 'Delete backup',
 
+  '当前运行 {n} 个模块': 'Currently running {n} modules',
+  '依赖 {d}': 'Requires {d}',
+  '权限点 {n}': '{n} permissions',
+  '登录即可 {n}': '{n} login-only',
+  '匿名 {n}': '{n} anonymous',
+  '无授权入口 {n}': '{n} without auth entry',
+  '系统申请 {mem}': 'System allocated {mem}',
+  '个目标': 'targets',
+  '确定删除环境「{name}」？': 'Delete environment "{name}"?',
+  '下架后客户端立刻查不到「{title}」，重新上架不受影响。':
+    'Once unpublished, clients can no longer find "{title}"; republishing is unaffected.',
+  '请输入 {phrase} 确认。': 'Type {phrase} to confirm.',
+  '确认词不匹配，请输入 {phrase}': 'Confirmation does not match, type {phrase}',
+  '节点「{name}」': 'node "{name}"',
+  '主机（Host）': 'Host',
+  '如 news.example.com，留空匹配任意主机': 'e.g. news.example.com; leave empty to match any host',
+  '按域名分流项目时填写；支持 *.example.com 通配子域，空表示不限制主机':
+    'Fill in when routing projects by domain; supports *.example.com wildcard subdomains, empty matches any host',
+  '主机格式：news.example.com 或 *.example.com': 'Host format: news.example.com or *.example.com',
+  '配置中心下发': 'Config center',
 }
 
 // 分片译文覆盖基础条目；Object.assign 避免对象字面量中重复键的 TS2783 告警。

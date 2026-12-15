@@ -18,7 +18,13 @@ async function freshStore() {
   return useEnvironmentStore()
 }
 
-const current: EnvPublic = { name: '预发布', env: 'staging', color: '#f59e0b' } as EnvPublic
+const current: EnvPublic = {
+  name: '预发布',
+  env: 'staging',
+  color: '#f59e0b',
+  siteName: 'Tenon 预发布',
+  version: '1.0.0',
+} as EnvPublic
 
 function row(extra: Partial<EnvRow>): EnvRow {
   return { name: 'x', env: 'x', url: 'https://x.example', current: false, ...extra } as EnvRow
@@ -83,5 +89,19 @@ describe('environment store', () => {
     await store.loadList()
     expect(mocks.current).toHaveBeenCalledTimes(2)
     expect(mocks.switchable).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('environment siteName', () => {
+  it('站点名取当前环境的 siteName 并去掉首尾空白，缺失时为空串', async () => {
+    const store = await freshStore()
+    expect(store.siteName).toBe('')
+    await store.loadCurrent()
+    expect(store.siteName).toBe('Tenon 预发布')
+
+    const trimmed = await freshStore()
+    mocks.current.mockResolvedValueOnce({ ...current, siteName: '  我的平台  ' })
+    await trimmed.loadCurrent()
+    expect(trimmed.siteName).toBe('我的平台')
   })
 })

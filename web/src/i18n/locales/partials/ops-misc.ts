@@ -407,7 +407,7 @@ export default {
   '服务名称': "Service name",
   '默认语言': "Default locale",
   '服务时区': "Server timezone",
-  '用于日志字段与两步验证发行者；修改后已绑定的验证器需要重新绑定': "Used in log fields and as the TOTP issuer; changing it requires rebinding existing authenticators.",
+  '用于日志字段、两步验证发行者，以及管理端页面标题与登录页品牌名；修改后已绑定的验证器需要重新绑定': "Used in log fields, as the TOTP issuer, and as the admin page title and login brand; changing it requires rebinding existing authenticators.",
   '客户端未声明语言时的兜底；改动在重启后对全局中间件生效': "Fallback when the client sends no locale; applied by the global middleware after restart.",
   '影响定时任务、日志轮转与备份命名；重启后生效': "Affects cron jobs, log rotation and backup filenames; requires restart.",
   '登录与安全': "Authentication and security",

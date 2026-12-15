@@ -653,6 +653,8 @@ type Registry struct {
 
 // ProxyRoute 网关转发规则。
 type ProxyRoute struct {
+	// Host 是可选主机匹配条件，留空匹配任意主机；支持 *.example.com。
+	Host    string   `mapstructure:"host"`
 	Prefix  string   `mapstructure:"prefix"`
 	Service string   `mapstructure:"service"`
 	Targets []string `mapstructure:"targets"`

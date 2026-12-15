@@ -256,7 +256,7 @@ func TestConfigDecryptedOnDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.Create(&model.GovConfigNamespace{Namespace: "app", Env: "dev"})
+	db.Create(&model.GovConfigNamespace{Namespace: "app"})
 	db.Create(&model.GovConfigItem{Namespace: "app", Key: "db.password", Value: enc, Type: "string", Encrypted: true})
 	db.Create(&model.GovConfigItem{Namespace: "app", Key: "flag", Value: "on", Type: "string"})
 
@@ -295,7 +295,7 @@ func TestConfigReleaseDecrypted(t *testing.T) {
 	}})
 	db.Create(&model.GovRelease{Domain: "config:app", Revision: 2, Payload: payload,
 		Checksum: gov.Checksum(payload), Stage: "full", Status: "active"})
-	db.Create(&model.GovConfigNamespace{Namespace: "app", Env: "dev"})
+	db.Create(&model.GovConfigNamespace{Namespace: "app"})
 
 	snap, err := s.Build(ctx, "")
 	if err != nil {
@@ -359,4 +359,54 @@ func TestCurrentRev(t *testing.T) {
 	if got := s.CurrentRev(ctx); got != 0 {
 		t.Fatalf("缺版本行应返回 0，实际 %d", got)
 	}
+}
+
+// TestConfigEnvParts 快照按环境拆分配置分区：基础层一个分区，每个有配置项或
+// 活跃发布的环境各一个 config:<ns>@<env> 分区，彼此互不混入。
+func TestConfigEnvParts(t *testing.T) {
+	s, db := newTestServer(t)
+	ctx := context.Background()
+	db.Create(&model.GovConfigNamespace{Namespace: "app"})
+	db.Create(&model.GovConfigItem{Namespace: "app", Env: "", Key: "flag", Value: "on"})
+	db.Create(&model.GovConfigItem{Namespace: "app", Env: "prod", Key: "flag", Value: "off"})
+	db.Create(&model.GovConfigItem{Namespace: "app", Env: "dev", Key: "only-dev", Value: "d"})
+	s.Bump()
+
+	snap, err := s.Build(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, ok := snap.Config("app")
+	if !ok || base.Env != "" || len(base.Items) != 1 || base.Items["flag"].Value != "on" {
+		t.Fatalf("基础层分区不应混入环境项: ok=%v %+v", ok, base)
+	}
+	prod, ok := snap.ConfigEnv("app", "prod")
+	if !ok || prod.Env != "prod" || prod.Items["flag"].Value != "off" || len(prod.Items) != 1 {
+		t.Fatalf("prod 环境分区异常: ok=%v %+v", ok, prod)
+	}
+	dev, ok := snap.ConfigEnv("app", "dev")
+	if !ok || dev.Items["only-dev"].Value != "d" {
+		t.Fatalf("dev 环境分区异常: ok=%v %+v", ok, dev)
+	}
+	if _, ok := snap.Part(gov.ConfigPartKey("app", "test")); ok {
+		t.Fatal("没有配置项也未发布的环境不应产生分区")
+	}
+	assertChecksums(t, snap)
+
+	// 已发布过的环境以发布内容为准：即使当前环境项为空也仍下发发布版本。
+	payload, _ := json.Marshal(gov.ConfigPayload{Rev: 3, Namespace: "app", Env: "stage", Items: map[string]gov.ConfigItem{
+		"released": {Value: "v3"},
+	}})
+	db.Create(&model.GovRelease{Domain: gov.ConfigPartKey("app", "stage"), Revision: 3, Payload: payload,
+		Checksum: gov.Checksum(payload), Stage: "full", Status: "active"})
+	s.Bump()
+	snap, err = s.Build(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, ok := snap.ConfigEnv("app", "stage")
+	if !ok || stage.Env != "stage" || stage.Items["released"].Value != "v3" {
+		t.Fatalf("已发布的环境应以发布内容为准: ok=%v %+v", ok, stage)
+	}
+	assertChecksums(t, snap)
 }

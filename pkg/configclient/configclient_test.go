@@ -169,3 +169,86 @@ func TestStartFetchesFromControlPlane(t *testing.T) {
 		t.Fatalf("未接入时 Get 应返回 false: %q %v", v, ok)
 	}
 }
+
+func envPart(t *testing.T, ns, env string, items map[string]gov.ConfigItem) gov.Part {
+	t.Helper()
+	b, err := json.Marshal(gov.ConfigPayload{Rev: 1, Namespace: ns, Env: env, Items: items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gov.Part{Rev: 1, Payload: b, Checksum: gov.Checksum(b)}
+}
+
+// TestApplySnapshotEnvOverlay 环境覆盖层：客户端只叠自己环境的覆盖，同键覆盖
+// 基础层，其它环境不可见；未配置 Env 只读基础层，兼容旧接入。
+func TestApplySnapshotEnvOverlay(t *testing.T) {
+	snap := snapWith(map[string]gov.Part{
+		gov.ConfigPartKey("app", ""): envPart(t, "app", "", map[string]gov.ConfigItem{
+			"flag":      {Value: "on"},
+			"db":        {Value: "base-db"},
+			"only-base": {Value: "b"},
+			"mine":      {Value: "base-svc", Scope: "service", Service: "tenon-core"},
+			"foreign":   {Value: "base-foreign", Scope: "service", Service: "tenon-other"},
+		}),
+		gov.ConfigPartKey("app", "prod"): envPart(t, "app", "prod", map[string]gov.ConfigItem{
+			"flag":      {Value: "off"},
+			"db":        {Value: "prod-db"},
+			"only-prod": {Value: "p"},
+			// 属于别的服务的环境覆盖不可见，也不能把基础层同键抹掉。
+			"mine": {Value: "hijack", Scope: "service", Service: "tenon-other"},
+		}),
+		gov.ConfigPartKey("app", "dev"): envPart(t, "app", "dev", map[string]gov.ConfigItem{
+			"flag":     {Value: "dev-on"},
+			"only-dev": {Value: "d"},
+		}),
+	})
+
+	prod := New(Config{Service: "tenon-core", Env: " PROD "})
+	prod.ApplySnapshot(snap)
+	want := map[string]string{
+		"flag": "off", "db": "prod-db", "only-base": "b", "only-prod": "p", "mine": "base-svc",
+	}
+	got := prod.Values("app")
+	if len(got) != len(want) {
+		t.Fatalf("prod 生效集合不对: %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("prod[%s] = %q, want %q", k, got[k], v)
+		}
+	}
+	if _, ok := prod.Get("app", "only-dev"); ok {
+		t.Fatal("其它环境的覆盖项不应泄露到 prod")
+	}
+
+	// 未配置 Env：只读基础层。
+	base := New(Config{Service: "tenon-core"})
+	base.ApplySnapshot(snap)
+	if got := base.Values("app"); got["flag"] != "on" || got["db"] != "base-db" || len(got) != 4 {
+		t.Fatalf("未配置 Env 应只读基础层: %v", got)
+	}
+
+	// 只有环境覆盖层、没有基础层时也能读到该环境的键。
+	lone := New(Config{Env: "staging"})
+	lone.ApplySnapshot(snapWith(map[string]gov.Part{
+		gov.ConfigPartKey("jobs", "staging"): envPart(t, "jobs", "staging", map[string]gov.ConfigItem{
+			"cron": {Value: "0 2 * * *"},
+		}),
+	}))
+	if v := lone.Value("jobs", "cron", ""); v != "0 2 * * *" {
+		t.Fatalf("孤立的 (命名空间, 环境) 组合同样要能读到配置，实际 %q", v)
+	}
+
+	// 回调给的是叠加后的最终值（基础层 + 本环境）。
+	var changed map[string]string
+	var changedNS string
+	sub := New(Config{Env: "dev"})
+	sub.OnChange(func(ns string, vals map[string]string) {
+		changedNS = ns
+		changed = vals
+	})
+	sub.ApplySnapshot(snap)
+	if changedNS != "app" || changed["flag"] != "dev-on" || changed["db"] != "base-db" {
+		t.Fatalf("回调应收到叠加后的值: ns=%q vals=%v", changedNS, changed)
+	}
+}

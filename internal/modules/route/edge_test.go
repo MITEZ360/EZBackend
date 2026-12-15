@@ -289,12 +289,12 @@ func TestPublishedRouteCanReachGatewayCompile(t *testing.T) {
 	if c.Len() != 1 {
 		t.Fatalf("数据面应编译出 1 条规则，实际 %d", c.Len())
 	}
-	hit := c.Match("GET", "/api/v1/order/1",
+	hit := c.Match("GET", "", "/api/v1/order/1",
 		map[string][]string{"X-Tenant": {"t1"}}, map[string][]string{"debug": {"1"}})
 	if hit == nil {
 		t.Fatal("按发布内容应能命中")
 	}
-	if c.Match("POST", "/api/v1/order/1",
+	if c.Match("POST", "", "/api/v1/order/1",
 		map[string][]string{"X-Tenant": {"t1"}}, map[string][]string{"debug": {"1"}}) != nil {
 		t.Fatal("方法不匹配时不应命中")
 	}

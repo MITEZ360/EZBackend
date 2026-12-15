@@ -110,6 +110,7 @@ const submitting = ref(false)
 
 const form = reactive({
   name: '',
+  host: '',
   prefix: '',
   methods: [] as string[],
   service: '',
@@ -125,6 +126,13 @@ const form = reactive({
 })
 
 const rules4 = computed<FormRules>(() => ({
+  host: [
+    {
+      pattern: /^$|^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i,
+      message: t('主机格式：news.example.com 或 *.example.com'),
+      trigger: 'blur',
+    },
+  ],
   prefix: [
     { required: true, message: t('请输入路径前缀'), trigger: 'blur' },
     { pattern: /^\/[^\s]*$/, message: t('前缀必须以 / 开头且不含空格'), trigger: 'blur' },
@@ -135,6 +143,7 @@ const rules4 = computed<FormRules>(() => ({
 function resetForm() {
   Object.assign(form, {
     name: '',
+    host: '',
     prefix: '',
     methods: [],
     service: '',
@@ -159,6 +168,7 @@ function openEdit(row: GovRouteView) {
   editingId.value = row.id
   Object.assign(form, {
     name: row.name,
+    host: row.host || '',
     prefix: row.prefix,
     methods: splitList(row.methods),
     service: row.service,
@@ -178,6 +188,7 @@ function payloadOf(overrides: Partial<GovRoutePayload> = {}): GovRoutePayload {
   return {
     name: form.name.trim() || form.prefix.trim(),
     priority: form.priority,
+    host: form.host.trim(),
     prefix: form.prefix.trim(),
     methods: form.methods,
     headers: toMap(form.headers),
@@ -366,6 +377,8 @@ onMounted(load)
           <template #default="{ row }">
             <div class="rule-name">{{ row.name }}</div>
             <div class="rule-sub">
+              <span v-if="row.host" class="mono">{{ row.host }}</span>
+              <span v-if="row.host" class="dim"> → </span>
               <span class="mono">{{ row.prefix }}</span>
               <el-tag v-if="matchSummary(row)" size="small" effect="plain" class="cond-tag">
                 {{ matchSummary(row) }}
@@ -465,6 +478,10 @@ onMounted(load)
     >
       <el-form ref="formRef" :model="form" :rules="rules4" label-position="top">
         <div class="form-grid">
+          <el-form-item :label="$t('主机（Host）')" prop="host">
+            <el-input v-model="form.host" :placeholder="$t('如 news.example.com，留空匹配任意主机')" />
+            <span class="field-hint">{{ $t('按域名分流项目时填写；支持 *.example.com 通配子域，空表示不限制主机') }}</span>
+          </el-form-item>
           <el-form-item :label="$t('路径前缀')" prop="prefix">
             <el-input v-model="form.prefix" placeholder="/api/v1/order" />
             <span class="field-hint">{{ $t('按前缀最长匹配，逐级向上泛化查找') }}</span>

@@ -143,3 +143,28 @@ func TestSnapshotDecode(t *testing.T) {
 		t.Fatal("nil 快照不应有分区")
 	}
 }
+
+// TestConfigPartKey 配置分区键在基础层与环境层之间可逆，畸形键必须判无效，
+// 否则环境层会被误当成命名空间（或反过来让 base 覆盖环境）。
+func TestConfigPartKey(t *testing.T) {
+	if got := ConfigPartKey("app", ""); got != "config:app" {
+		t.Fatalf("基础层键不对: %q", got)
+	}
+	if got := ConfigPartKey("app", " prod "); got != "config:app@prod" {
+		t.Fatalf("环境层键不对: %q", got)
+	}
+	bad := []string{"", "config:", "config:@prod", "config:app@", "route", "app@prod"}
+	for _, key := range bad {
+		if _, _, ok := ParseConfigPart(key); ok {
+			t.Fatalf("畸形键 %q 不应解析成功", key)
+		}
+	}
+	ns, env, ok := ParseConfigPart("config:app")
+	if !ok || ns != "app" || env != "" {
+		t.Fatalf("基础层解析异常: ns=%q env=%q ok=%v", ns, env, ok)
+	}
+	ns, env, ok = ParseConfigPart("config:app@prod")
+	if !ok || ns != "app" || env != "prod" {
+		t.Fatalf("环境层解析异常: ns=%q env=%q ok=%v", ns, env, ok)
+	}
+}

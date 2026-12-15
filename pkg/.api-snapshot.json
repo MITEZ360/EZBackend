@@ -13,6 +13,7 @@
     "type Options struct"
   ],
   "pkg/configclient/configclient.go": [
+    "const RuntimeNamespace = \"runtime\"",
     "func (c *Client) ApplySnapshot(snap *gov.Snapshot)",
     "func (c *Client) Get(namespace, key string) (string, bool)",
     "func (c *Client) Namespaces() []string",
@@ -22,6 +23,7 @@
     "func (c *Client) Value(namespace, key, fallback string) string",
     "func (c *Client) Values(namespace string) map[string]string",
     "func New(cfg Config) *Client",
+    "func ServiceRuntimeNamespace(service string) string",
     "type ChangeFunc = func(namespace string, values map[string]string)",
     "type Client struct",
     "type Config struct"
@@ -122,8 +124,10 @@
   ],
   "pkg/gov/routing.go": [
     "func (c *CompiledRoutes) Len() int",
-    "func (c *CompiledRoutes) Match(method, path string, header http.Header, query url.Values) *Route",
+    "func (c *CompiledRoutes) Match(method, host, path string, header http.Header, query url.Values) *Route",
     "func Compile(routes []Route) *CompiledRoutes",
+    "func MatchHost(pattern, host string) bool",
+    "func NormalizeHost(raw string) (string, error)",
     "func NormalizeSplits(in []Split) []Split",
     "func SortRoutes(routes []Route) []Route",
     "func SplitTotal(splits []Split) int",
@@ -138,6 +142,7 @@
   ],
   "pkg/gov/snapshot.go": [
     "func (s *Snapshot) Config(namespace string) (ConfigPayload, bool)",
+    "func (s *Snapshot) ConfigEnv(namespace, env string) (ConfigPayload, bool)",
     "func (s *Snapshot) Fingerprint() string",
     "func (s *Snapshot) Part(key string) (Part, bool)",
     "func (s *Snapshot) Registry() (RegistryPayload, bool)",
@@ -145,6 +150,8 @@
     "func (s *Store) Load() *Snapshot",
     "func (s *Store) Store(v *Snapshot)",
     "func Checksum(b []byte) string",
+    "func ConfigPartKey(namespace, env string) string",
+    "func ParseConfigPart(key string) (namespace, env string, ok bool)",
     "type ConfigItem struct",
     "type ConfigPayload struct",
     "type Instance struct",

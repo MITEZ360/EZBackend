@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/pkg/gov"
 )
@@ -70,6 +72,63 @@ func newUpstream(t *testing.T, delay time.Duration) *upstream {
 	}))
 	t.Cleanup(u.srv.Close)
 	return u
+}
+
+// TestSnapshotHostRouting 快照里的 Host 规则按域名分流整站请求：
+// 同一前缀 / 下，不同 Host 的规则互不干扰，未命中 Host 返回 404。
+func TestSnapshotHostRouting(t *testing.T) {
+	news := newUpstream(t, 0)
+	learn := newUpstream(t, 0)
+	gw := newGW(t, config.Micro{})
+	if err := gw.ApplySnapshot(snapshotOf(t, []gov.Route{
+		{ID: "news", Host: "news.example.com", Prefix: "/", Service: "news", Weight: 100},
+		{ID: "learn", Host: "*.learn.example.com", Prefix: "/", Service: "learn", Weight: 100},
+	}, map[string][]gov.Instance{
+		"news":  {{ID: "news-1", Addr: addrOf(news.srv), Weight: 100}},
+		"learn": {{ID: "learn-1", Addr: addrOf(learn.srv), Weight: 100}},
+	})); err != nil {
+		t.Fatalf("应用快照失败: %v", err)
+	}
+	e := gin.New()
+	e.Any("/api/*path", gw.Handler())
+	e.NoRoute(func(c *gin.Context) {
+		if gw.TryServe(c) {
+			return
+		}
+		c.String(http.StatusNotFound, "not-found")
+	})
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+
+	call := func(host, path string) (int, string) {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil) //nolint:noctx
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("请求失败: %v", err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := call("news.example.com", "/"); code != http.StatusOK || body != "upstream:/" {
+		t.Fatalf("news 根路径应转发到 news: %d %q", code, body)
+	}
+	if code, body := call("news.example.com", "/assets/app.js"); code != http.StatusOK || body != "upstream:/assets/app.js" {
+		t.Fatalf("news 静态资源应转发到 news: %d %q", code, body)
+	}
+	if code, body := call("a.learn.example.com", "/api/v1/courses"); code != http.StatusOK || body != "upstream:/api/v1/courses" {
+		t.Fatalf("learn API 应转发到 learn: %d %q", code, body)
+	}
+	if code, body := call("other.example.com", "/"); code != http.StatusNotFound || body != "not-found" {
+		t.Fatalf("未命中域名应回落: %d %q", code, body)
+	}
+	if news.calls.Load() != 2 || learn.calls.Load() != 1 {
+		t.Fatalf("转发计数异常: news=%d learn=%d", news.calls.Load(), learn.calls.Load())
+	}
 }
 
 // TestSnapshotTakesOverFromConfig 快照就位后必须压过配置文件里的同名前缀。

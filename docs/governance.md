@@ -172,7 +172,7 @@ type Route struct {
     ID       string
     Name     string
     Priority int      // 越大越先匹配
-    Match    Match    // prefix / methods / headers / query
+    Match    Match    // host / prefix / methods / headers / query
     Target   Target   // service / version / weight
     Timeout  Duration
     Retries  int
@@ -180,20 +180,23 @@ type Route struct {
 }
 ```
 
+`host` 为空时匹配任意主机；非空是不含端口的域名（精确 `news.example.com` 或通配子域 `*.example.com`），匹配时忽略请求 Host 的端口与大小写。按域名分流多个独立项目时，每个项目一条 `host=项目域名, prefix=/` 规则即可：网关把该域名的整站请求（页面、静态资源、`/api/v1`）原样转发给对应服务，不改写路径，不共享同源存储；未命中任何 Host 规则的请求回落到网关自带控制台资源。`/api/*` 路径保持原有快速转发路径。
+
 匹配顺序必须**完全确定**，否则同一请求可能命中不同规则：
 
 1. `priority` 降序
-2. 条件具体度降序（方法 + Header + Query 的条件数量）
+2. 条件具体度降序（方法 + Host + Header + Query 的条件数量）
 3. 前缀长度降序
 4. ID 字典序（最终兜底，保证稳定性）
 
-编译产物是按前缀分组的规则链，匹配复杂度 O(路径段数)，与规则总数无关。
+编译产物是按前缀分组的规则链，匹配复杂度 O(路径段数)，与规则总数无关。前缀比 Host 更先决定命中：若同时存在不限主机的 `/api/v1` 规则与 `host=news.example.com, prefix=/` 的整站规则，`/api/v1/**` 会先命中前者。多项目整站分流时不要叠加更具体的通用前缀规则。
 
 ### 5.5 配置项
 
 ```go
 type ConfigItem struct {
-    Namespace string // 环境/业务域隔离
+    Namespace string // 业务域隔离（全局唯一）
+    Env       string // 空 = 基础层（所有环境共享）；非空 = 仅对该环境（app.env）生效的覆盖
     Key       string
     Value     string
     Type      string // string / number / bool / json
@@ -203,22 +206,31 @@ type ConfigItem struct {
 }
 ```
 
-发布粒度是**命名空间整体**，不是单 key——客户端按命名空间订阅，单 key 发布会把订阅语义复杂化。灰度按实例标签选择，不做按 key 灰度。
+**环境（DEV / TEST / PRO）是一等维度**，做法参考 Nacos 把环境作为顶层隔离单元、Apollo 按环境覆盖键值的习惯，但不为每个环境复制整套命名空间：
+
+- **命名空间全局唯一**，环境是配置项上的覆盖层。同一个键可以同时存在基础层（`Env` 为空）与多个环境的覆盖（如 `dev`、`prod`），唯一索引为 `(namespace, env, key)`。环境标识与「环境设置」页同口径（小写字母开头，字母/数字/下划线/短横线，上限 32 字符），入口处统一转小写。
+- **生效优先级**：对某个环境 `E`，同名键以 `E` 的覆盖为准，没有覆盖的键继承基础层。客户端从治理快照只取基础分区 `config:<namespace>` 与自身环境分区 `config:<namespace>@<env>`，在内存里叠加；其它环境的分区完全不参与，不会串数据。`configclient` 模块与 `configcenter` 模块（运行参数覆盖）都以本进程 `app.env` 作为 `Env`，未配置 `Env` 的独立 SDK 调用只读基础层（兼容未按环境区分的旧接入）。
+- **发布与回滚按「命名空间 × 环境」**：基础层发布域是 `config:<namespace>`，环境层是 `config:<namespace>@<env>`；两边各有独立的发布历史、灰度与回滚，回滚环境层只写回该环境的配置项，不动基础层。未发布过的层按实时配置兜底，已发布的层即使当前配置项删空也仍下发发布内容。
+- **删除命名空间**会连同全部环境的配置项一起物理删除，发布记录保留。
+
+发布粒度是**命名空间（× 环境）整体**，不是单 key——客户端按命名空间订阅，单 key 发布会把订阅语义复杂化。灰度按实例标签选择，不做按 key 灰度。
 
 **配置中心与运行参数是两套不同能力**：
 
-- **配置中心（`govconfig`，治理面）**：按命名空间管理业务配置，发布后随快照 `config:<namespace>` 下发。它是集中式的、可选的；治理面 `tenon-gov` 带这个模块。
+- **配置中心（`govconfig`，治理面）**：按命名空间管理业务配置，发布后随快照 `config:<namespace>`（基础层）与 `config:<namespace>@<env>`（环境覆盖）下发。它是集中式的、可选的；治理面 `tenon-gov` 带这个模块。
 - **运行参数（`configcenter`，本进程）**：管理 Tenon 进程自己的运行参数，存在各自库的 `runtime_config` 表，由 `config.Apply` 原地覆盖并触发 `OnChange` 回调；单机/独立部署也能用，不依赖治理面。
 
-**服务如何接入配置中心**：消费侧是 `pkg/configclient` SDK（按命名空间与服务过滤、热更新回调、本地缓存，可独立接入任意 Go 服务），Tenon 服务通过可选模块 `configclient` 把 SDK 接到治理快照通道（`bootstrap` 的 `snapshotHub`），业务模块通过 `modulekit.TokenConfigClient` 读取：
+**服务如何接入配置中心**：消费侧是 `pkg/configclient` SDK（按命名空间、环境与服务过滤、热更新回调、本地缓存，可独立接入任意 Go 服务），Tenon 服务通过可选模块 `configclient` 把 SDK 接到治理快照通道（`bootstrap` 的 `snapshotHub`），业务模块通过 `modulekit.TokenConfigClient` 读取：
 
 | | 配置中心（`govconfig`） | 运行参数（`configcenter`） |
 | --- | --- | --- |
 | 作用对象 | 接入配置中心的服务的业务配置 | Tenon 本进程运行参数 |
-| 内容形态 | 任意键值，`global` / `service` 作用域 | 强类型键，按 schema 校验 |
-| 生效方式 | `pkg/configclient` 消费快照 `config:<ns>` 并回调 | `config.Apply` 原地覆盖 + 热更新回调 |
+| 内容形态 | 任意键值，`global` / `service` 作用域，可按环境覆盖 | 强类型键，按 schema 校验 |
+| 生效方式 | `pkg/configclient` 消费快照 `config:<ns>` 与 `config:<ns>@<env>` 并回调 | `config.Apply` 原地覆盖 + 热更新回调 |
 | 跨实例一致性 | 控制面发布 + 快照版本 | 共享库 + `cluster` 下发重载指令 |
 | 界面入口 | 服务治理 / 配置中心 | 系统运维 / 运行参数 |
+
+**一个配置中心服务多个项目的运行参数**：治理面配置中心预建共享命名空间 `runtime`，其下的配置项键名取运行参数白名单（如 `rate_limit.rps`、`log.level`），对所有项目生效；单个项目需要不同值时建专属命名空间 `<service>.runtime`（如 `news.runtime`，`service` 取项目的 `gov.service_name`）。项目进程的 `configcenter` 模块只订阅这两个命名空间，应用优先级为**专属命名空间 > 共享 `runtime` > 本机管理端覆盖（`runtime_config`）> 配置文件/环境变量 > 内置默认**；下发项被删除或值清空后自动回落本机覆盖，再删除才回落文件值。白名单外的业务键与校验失败的值会被忽略并记警告，不会把服务改到不可启动；运行参数页的来源显示为「配置中心下发」。同一命名空间内还可以按环境覆盖：基础层的键对所有环境生效，环境列等于项目 `app.env` 的同键只对该环境生效（例如 `runtime` 里的 `rate_limit.rps` 基础值 20、`prod` 环境覆盖 50，则只有 `app.env=prod` 的项目拿到 50）。项目不接入治理面（未配置 `gov.control_url` 或无快照）时该覆盖层不生效，本地配置独立运行。共享命名空间里一个键在同一环境只能存一个值，所以项目间需要不同值时必须用各自 `<service>.runtime` 命名空间。
 
 **独立运行也是第一等形态**：不启用 `configclient` 模块（没有导入、被 `modules.enabled` 剔除或未配置 `gov.control_url`）时，服务不建立任何配置中心连接，`Value(namespace, key, fallback)` 直接返回默认值，配置只来自本地文件与运行参数。业务模块用 `modulekit.Optional[modulekit.ConfigClient]` 读取或把默认值写在调用处即可——"有这个模块就能接入配置中心，不用这个模块就可以不用配置中心"：
 
@@ -237,7 +249,7 @@ if ok {
 
 非 Tenon 的 Go 服务可以直接用 `pkg/configclient`（不需要模块系统）：`configclient.New(configclient.Config{ControlURL, Token, Service})` 后 `Start(ctx)`，或自己把治理快照交给 `ApplySnapshot`。
 
-`configclient` 不写运行参数：Tenon 自身运行参数始终以 `configcenter` 为唯一来源，避免同一项配置两个写入口。
+`configclient` 不直接写运行参数：运行参数的写入入口只有 `configcenter`（本机管理端或上面 `runtime` 命名空间的治理面下发），避免同一项配置两个写入来源。
 
 ## 6. 数据面
 
@@ -361,8 +373,8 @@ type Split struct {
 | `gov_health_check` | service_id, type, path, interval, timeout, threshold | 主动探测配置 |
 | `gov_route` | id, name, priority, match, target, timeout, retries, status | 路由规则，`match/target` 存 JSON |
 | `gov_release` | id, domain, revision, payload, checksum, targets, status, operator, note | 发布记录，含灰度批次 |
-| `gov_config_ns` | id, namespace, env, desc | 配置命名空间 |
-| `gov_config_item` | id, ns_id, key, value, type, encrypted, scope, service_id, updated_by | 配置项 |
+| `gov_config_namespace` | id, namespace, desc | 配置命名空间（全局唯一） |
+| `gov_config_item` | id, namespace, env, key, value, type, encrypted, scope, service, updated_by | 配置项，唯一索引 `(namespace, env, key)`；`env` 空为基础层 |
 | `gov_command` | id, action, scope, status, total, succeeded, failed, operator | 指令下发（由 `cluster` 使用） |
 | `gov_command_target` | command_id, instance_id, status, message, started_at, finished_at | 指令执行明细 |
 
@@ -424,7 +436,7 @@ POST /internal/gov/ack            # 应用成功回报，用于收敛观测与�
 
 | 域 | 校验 |
 | --- | --- |
-| 路由 | 前缀不能为空；同优先级下前缀+条件不能完全重复；target 服务必须存在且 enabled；timeout/retries 在合法区间 |
+| 路由 | 前缀不能为空；Host 可选，须为不含端口/协议/路径的域名，支持 `*.` 通配子域；同优先级下 Host+前缀+条件不能完全重复；target 服务必须存在且 enabled；timeout/retries 在合法区间 |
 | 服务 | 名称符合 `^[a-z][a-z0-9-]{1,62}$`；实例 host/port 合法；同一服务内 ID 唯一 |
 | 配置 | key 符合命名规范；`scope=service` 时必须给 service；`encrypted` 项禁止明文回显 |
 | 通用 | 引用的服务/命名空间必须存在；payload 序列化后不超过阈值 |

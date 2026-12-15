@@ -134,6 +134,8 @@ function runningSourceLabel(source?: string) {
 const sourceLabel = (item: ConfigItem) => {
   if (pending.value[item.key] !== undefined) return t('待保存')
   switch (item.source) {
+    case 'governance':
+      return t('配置中心下发')
     case 'db':
       return t('管理端覆盖')
     case 'file':

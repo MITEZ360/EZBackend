@@ -585,6 +585,13 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/gov/config/envs",
+    "module": "govconfig",
+    "kind": "perm",
+    "perm": "configcenter:config:list"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/gov/config/items",
     "module": "govconfig",
     "kind": "perm",

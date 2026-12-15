@@ -20,6 +20,9 @@ const isDev = import.meta.env.DEV
 const auth = useAuthStore()
 // 登录页也要能看出登录的是哪套环境：误登生产是所有多环境平台的头号事故。
 const env = useEnvironmentStore()
+/** 品牌名与首字图标跟随配置中心的 app.name，未取到或为空时回退默认品牌 */
+const brandName = computed(() => env.siteName || 'Tenon')
+const brandInitial = computed(() => brandName.value.slice(0, 1).toUpperCase())
 
 const formRef = ref<FormInstance>()
 const form = reactive({ username: '', password: '', captchaCode: '' })
@@ -251,8 +254,8 @@ onMounted(() => {
     <section class="brand-side">
       <div class="brand-inner">
         <div class="brand-top">
-          <div class="logo">T</div>
-          <span class="logo-text">Tenon</span>
+          <div class="logo">{{ brandInitial }}</div>
+          <span class="logo-text">{{ brandName }}</span>
         </div>
 
         <div class="brand-copy">
@@ -287,7 +290,7 @@ onMounted(() => {
         </div>
 
         <div class="brand-foot">
-          <span>© 2026 Tenon Framework</span>
+          <span>© 2026 {{ brandName }}</span>
           <span class="ver">v1.0.0</span>
         </div>
       </div>

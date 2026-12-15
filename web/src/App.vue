@@ -26,6 +26,11 @@ watch(currentLocale, (value) => {
   applyDocumentTitle(route.meta.title as string | undefined)
   document.documentElement.lang = value
 }, { immediate: true })
+
+// 站点名来自公开环境接口，晚于首屏到达；到达后补刷一次标题。
+watch(() => env.siteName, () => {
+  applyDocumentTitle(route.meta.title as string | undefined)
+})
 </script>
 
 <template>

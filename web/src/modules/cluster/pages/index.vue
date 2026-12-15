@@ -8,6 +8,7 @@ import { clusterApi } from '@/api/ops'
 import type { ClusterCommand, ClusterNodesResult } from '@/api/types'
 import { fmtTime, fromNow } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
+import { confirmDanger } from '@/utils/confirm'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -79,24 +80,39 @@ const statusLabel = (s: string) => {
 
 const actionLabel = (a: string) => (a === 'restart' ? t('重启节点') : t('重新加载配置'))
 
-async function dispatch(action: 'restart' | 'reload-config', scope: 'all' | 'selected', nodeIds?: string[]) {
+async function dispatch(
+  action: 'restart' | 'reload-config',
+  scope: 'all' | 'selected',
+  nodeIds?: string[],
+  label?: string,
+) {
   if (!auth.can('ops:cluster:operate')) return
   const target =
-    scope === 'all'
+    label ??
+    (scope === 'all'
       ? t('全部在线节点')
-      : t('选中的 {n} 个节点', { n: nodeIds?.length ?? 0 })
+      : t('选中的 {n} 个节点', { n: nodeIds?.length ?? 0 }))
   const tip =
     action === 'restart'
       ? t('将重启{target}，重启期间该节点上的请求会中断，未保存的进程内状态会丢失。确定继续？', { target })
       : t('将向{target}下发配置重载，已保存的配置会立即生效。确定继续？', { target })
-  try {
-    await ElMessageBox.confirm(tip, action === 'restart' ? t('重启确认') : t('配置下发'), {
-      type: action === 'restart' ? 'warning' : 'info',
-      confirmButtonText: action === 'restart' ? t('确认重启') : t('确认下发'),
-      cancelButtonText: t('取消'),
+  if (action === 'restart') {
+    const ok = await confirmDanger({
+      title: t('重启确认'),
+      message: tip,
+      confirmButtonText: t('确认重启'),
     })
-  } catch {
-    return
+    if (!ok) return
+  } else {
+    try {
+      await ElMessageBox.confirm(tip, t('配置下发'), {
+        type: 'info',
+        confirmButtonText: t('确认下发'),
+        cancelButtonText: t('取消'),
+      })
+    } catch {
+      return
+    }
   }
   busy.value = true
   try {
@@ -111,13 +127,7 @@ async function dispatch(action: 'restart' | 'reload-config', scope: 'all' | 'sel
 }
 
 function restartNode(id: string, name: string) {
-  ElMessageBox.confirm(
-    t('确定重启节点「{name}」？该节点上的请求会立即中断。', { name }),
-    t('重启确认'),
-    { type: 'warning', confirmButtonText: t('确认重启'), cancelButtonText: t('取消') },
-  )
-    .then(() => dispatch('restart', 'selected', [id]))
-    .catch(() => undefined)
+  void dispatch('restart', 'selected', [id], t('节点「{name}」', { name }))
 }
 
 function restartAll() {

@@ -114,7 +114,7 @@ func New(d Deps) *gin.Engine {
 	// 本地上传目录公开只读：资讯图标、封面这类资源要能被客户端直接渲染，
 	// 不能再经过登录态。必须在 e.Use 之后挂载，才能带上 nosniff 等安全响应头。
 	// 对象存储模式下返回的是外链，无需挂载。
-	if d.Storage != nil && d.Storage.Kind() == "local" {
+	if d.Gateway == nil && d.Storage != nil && d.Storage.Kind() == "local" {
 		base := strings.TrimSuffix(d.Cfg.Storage.BaseURL, "/")
 		if base == "" {
 			base = "/uploads"
@@ -153,19 +153,25 @@ func New(d Deps) *gin.Engine {
 		})
 	}
 
+	// ---- 网关形态：数据面转发 ----
+	//
+	// /api/* 走快速路径（保持原有行为）；其余路径由 NoRoute 进入网关尝试按
+	// Host/整站规则转发（多项目按域名分流时项目页面与静态资源都要透传），
+	// 没有命中的才回落到网关自带控制台资源与单页应用。
+	// 网关形态不挂载独立静态目录与文档：否则 /assets、/uploads、docs 路径
+	// 会在进入转发前被本地路由截走，项目站点永远拿不到完整页面。
+	if d.Gateway != nil {
+		e.Any("/api/*path", d.Gateway.Handler())
+		e.NoRoute(d.gatewayFallback)
+		return e
+	}
+
 	// ---- 静态资源与单页应用 ----
 	mountSPA(e)
 
-	// ---- 自动接口文档（开发环境默认开启，生产默认关闭）----
+	// ---- 自动接口文档（开发环境默认开启，生产默认禁用）----
 	if d.Cfg.Docs.UseDocs(d.Cfg.IsProd()) {
 		mountDocs(e, d.Cfg.Docs)
-	}
-
-	// ---- 网关形态：只做转发 ----
-	if d.Gateway != nil {
-		e.Any("/api/*path", d.Gateway.Handler())
-		e.NoRoute(d.notFound)
-		return e
 	}
 
 	authDeps := middleware.AuthDeps{
@@ -322,6 +328,45 @@ func (d Deps) healthRoutes(e *gin.Engine) {
 		}
 		c.JSON(http.StatusOK, gin.H{"ready": true})
 	})
+}
+
+// gatewayFallback 是网关形态下未命中显式路由时的入口：先按 Host/路径规则
+// 尝试转发（项目整站反代），没命中才回落到网关自带的控制台资源与页面。
+func (d Deps) gatewayFallback(c *gin.Context) {
+	if d.Gateway != nil && d.Gateway.TryServe(c) {
+		return
+	}
+	if d.serveGatewayAsset(c) {
+		return
+	}
+	d.notFound(c)
+}
+
+// serveGatewayAsset 托管网关二进制内嵌的控制台静态资源。
+//
+// 这些路径不能提前注册成显式路由：一旦注册，匹配到的项目 Host 请求 /assets
+// 会被本地文件服务截走而不是转发给项目。只有网关未匹配到转发规则时才走这里。
+func (d Deps) serveGatewayAsset(c *gin.Context) bool {
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		return false
+	}
+	path := c.Request.URL.Path
+	if path == "/favicon.ico" {
+		c.Status(http.StatusNoContent)
+		return true
+	}
+	if !strings.HasPrefix(path, "/assets/") && path != "/favicon.svg" {
+		return false
+	}
+	sub, err := fs.Sub(web.FS, "dist")
+	if err != nil {
+		return false
+	}
+	if strings.HasPrefix(path, "/assets/") {
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	http.FileServer(http.FS(sub)).ServeHTTP(c.Writer, c.Request)
+	return true
 }
 
 // notFound 统一 404：接口返回 JSON，其余回退单页应用。

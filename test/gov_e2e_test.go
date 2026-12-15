@@ -259,7 +259,7 @@ func TestGovernanceConfigLifecycle(t *testing.T) {
 	auth := e.authHeaders()
 
 	code, body := e.jsonCall(http.MethodPost, "/api/v1/gov/config/namespaces", map[string]any{
-		"namespace": "e2e", "env": "test", "desc": "端到端",
+		"namespace": "e2e", "desc": "端到端",
 	}, auth)
 	mustOK(t, code, body, "创建命名空间")
 
@@ -347,6 +347,84 @@ func TestGovernanceConfigLifecycle(t *testing.T) {
 		if m["key"] == "feature.flag" && m["value"] != "on" {
 			t.Fatalf("回滚后配置项应回到 on，实际 %v", m["value"])
 		}
+	}
+
+	// 环境覆盖：prod 环境写入同键覆盖与独有键，与基础层互不覆盖，发布后独立成区。
+	code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/config/items", map[string]any{
+		"namespace": "e2e", "env": "prod",
+		"items": []map[string]any{
+			{"key": "feature.flag", "value": "prod-on", "type": "string", "scope": "global"},
+			{"key": "only.prod", "value": "yes", "type": "string", "scope": "global"},
+		},
+	}, auth)
+	mustOK(t, code, body, "保存 prod 环境覆盖")
+
+	// 非法环境标识整体拒绝。
+	code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/config/items", map[string]any{
+		"namespace": "e2e", "env": "bad/env",
+		"items": []map[string]any{{"key": "x", "value": "1"}},
+	}, auth)
+	if code != http.StatusBadRequest {
+		t.Fatalf("非法环境标识应返回 400，实际 %d: %v", code, body)
+	}
+
+	// 基础层仍是 on，prod 层是自己的一份。
+	code, body = e.jsonCall(http.MethodGet, "/api/v1/gov/config/items?namespace=e2e", nil, auth)
+	items, _ = mustOK(t, code, body, "读取基础层")["list"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("基础层应仍为 2 项，实际 %d", len(items))
+	}
+	code, body = e.jsonCall(http.MethodGet, "/api/v1/gov/config/items?namespace=e2e&env=prod", nil, auth)
+	items, _ = mustOK(t, code, body, "读取 prod 层")["list"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("prod 层应为 2 项，实际 %d", len(items))
+	}
+	for _, it := range items {
+		m := it.(map[string]any)
+		if m["env"] != "prod" {
+			t.Fatalf("prod 层配置项的 env 应为 prod，实际 %v", m["env"])
+		}
+		if m["key"] == "feature.flag" && m["value"] != "prod-on" {
+			t.Fatalf("prod 层覆盖值异常: %v", m["value"])
+		}
+	}
+
+	code, body = e.jsonCall(http.MethodGet, "/api/v1/gov/config/envs", nil, auth)
+	envs := mustOK(t, code, body, "读取环境列表")
+	if current, _ := envs["current"].(string); current == "" {
+		t.Fatalf("应返回治理面自身环境，实际 %v", envs["current"])
+	}
+	list, _ := envs["list"].([]any)
+	if len(list) != 1 || list[0] != "prod" {
+		t.Fatalf("环境列表应只含 prod，实际 %v", list)
+	}
+
+	code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/config/publish", map[string]any{
+		"namespace": "e2e", "env": "prod", "note": "prod 首发",
+	}, auth)
+	prodRel := mustOK(t, code, body, "发布 prod 层")
+	if prodRel["domain"] != gov.ConfigPartKey("e2e", "prod") {
+		t.Fatalf("prod 发布域应为 %s，实际 %v", gov.ConfigPartKey("e2e", "prod"), prodRel["domain"])
+	}
+
+	// 快照：基础分区与 prod 分区各自独立，prod 分区含明文业务值。
+	code, raw = e.callRaw(http.MethodGet, "/internal/gov/snapshot", nil, internalHeaders())
+	if code != http.StatusOK {
+		t.Fatalf("拉快照失败: %d", code)
+	}
+	snap = gov.Snapshot{}
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatalf("解析快照失败: %v", err)
+	}
+	if cfg, ok := snap.Config("e2e"); !ok || cfg.Items["feature.flag"].Value != "on" {
+		t.Fatalf("基础层应保持 on: ok=%v %+v", ok, cfg.Items)
+	}
+	prodCfg, ok := snap.ConfigEnv("e2e", "prod")
+	if !ok || prodCfg.Env != "prod" || prodCfg.Items["feature.flag"].Value != "prod-on" || prodCfg.Items["only.prod"].Value != "yes" {
+		t.Fatalf("prod 分区异常: ok=%v %+v", ok, prodCfg)
+	}
+	if _, ok := prodCfg.Items["db.password"]; ok {
+		t.Fatal("prod 分区不应混入基础层未覆盖的键")
 	}
 }
 

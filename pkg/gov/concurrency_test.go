@@ -113,7 +113,7 @@ func TestCompiledRoutesConcurrentMatch(t *testing.T) {
 			for i := 0; i < rounds; i++ {
 				for _, tc := range cases {
 					got := ""
-					if r := c.Match(tc.method, tc.path, http.Header{}, url.Values{}); r != nil {
+					if r := c.Match(tc.method, "", tc.path, http.Header{}, url.Values{}); r != nil {
 						got = r.Service
 					}
 					if got != tc.want {

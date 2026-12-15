@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
 
 	"go.uber.org/zap"
@@ -38,8 +40,57 @@ func NewConfigStore(db *gorm.DB, log *zap.Logger, gs *govserver.Server) *ConfigS
 // NamespaceInput 是命名空间入参。
 type NamespaceInput struct {
 	Namespace string `json:"namespace"`
-	Env       string `json:"env"`
 	Desc      string `json:"desc"`
+}
+
+// envCodePattern 与「环境设置」页的环境标识同口径：小写字母开头，
+// 只含小写字母、数字、下划线、短横线。环境标识会拼进快照分区键
+// （config:<ns>@<env>），@ 不在允许集合内，解析无歧义。
+var envCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// normalizeEnv 校验并归一化环境标识。空串是基础层（所有环境共享）。
+func normalizeEnv(env string) (string, error) {
+	env = strings.ToLower(strings.TrimSpace(env))
+	if env == "" {
+		return "", nil
+	}
+	if !envCodePattern.MatchString(env) {
+		return "", errs.Validation("环境标识只能是小写字母、数字、下划线、短横线，以字母开头（上限 32 字符）")
+	}
+	return env, nil
+}
+
+// Envs 返回配置中心里已出现过的环境标识（有配置项或活跃发布），供界面
+// 列出环境切换入口。
+func (s *ConfigStore) Envs(ctx context.Context) ([]string, error) {
+	seen := map[string]struct{}{}
+	var itemEnvs []string
+	if err := s.db.WithContext(ctx).Model(&model.GovConfigItem{}).
+		Where("env <> ''").Distinct("env").Pluck("env", &itemEnvs).Error; err != nil {
+		return nil, err
+	}
+	for _, e := range itemEnvs {
+		if e = strings.TrimSpace(e); e != "" {
+			seen[e] = struct{}{}
+		}
+	}
+	var domains []string
+	if err := s.db.WithContext(ctx).Model(&model.GovRelease{}).
+		Where("status = ? AND domain LIKE ?", "active", gov.PartConfigPrefix+"%").
+		Distinct("domain").Pluck("domain", &domains).Error; err != nil {
+		return nil, err
+	}
+	for _, d := range domains {
+		if _, env, ok := gov.ParseConfigPart(d); ok && env != "" {
+			seen[env] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for e := range seen {
+		out = append(out, e)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // Namespaces 返回全部命名空间。
@@ -62,7 +113,7 @@ func (s *ConfigStore) CreateNamespace(ctx context.Context, in NamespaceInput) (*
 	if count > 0 {
 		return nil, errs.Conflict("命名空间已存在")
 	}
-	row := model.GovConfigNamespace{Namespace: ns, Env: in.Env, Desc: in.Desc}
+	row := model.GovConfigNamespace{Namespace: ns, Desc: in.Desc}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		// Count 与 Create 之间有窗口：并发同名创建时唯一索引会拒绝后到的那个。
 		// 回查确认是重名就报冲突，否则调用方会看到一个莫名的 500。
@@ -74,6 +125,20 @@ func (s *ConfigStore) CreateNamespace(ctx context.Context, in NamespaceInput) (*
 		return nil, err
 	}
 	return &row, nil
+}
+
+// EnsureNamespace 保证命名空间存在（启动时预建运行参数覆盖命名空间用）。
+func (s *ConfigStore) EnsureNamespace(ctx context.Context, ns, desc string) error {
+	ns = strings.TrimSpace(ns)
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&model.GovConfigNamespace{}).Where("namespace = ?", ns).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	_, err := s.CreateNamespace(ctx, NamespaceInput{Namespace: ns, Desc: desc})
+	return err
 }
 
 // maxItemValue 单个配置值的大小上限。配置会随快照整体下发，没有上限时
@@ -141,6 +206,7 @@ func (s *ConfigStore) DeleteNamespace(ctx context.Context, id string) error {
 type ConfigItemView struct {
 	ID        string `json:"id"`
 	Namespace string `json:"namespace"`
+	Env       string `json:"env"`
 	Key       string `json:"key"`
 	Value     string `json:"value"`
 	Type      string `json:"type"`
@@ -150,13 +216,18 @@ type ConfigItemView struct {
 	UpdatedBy string `json:"updatedBy"`
 }
 
-// Items 返回命名空间下的配置项。
-func (s *ConfigStore) Items(ctx context.Context, namespace string) ([]ConfigItemView, error) {
+// Items 返回命名空间在指定环境下的配置项（env 为空是基础层）。
+func (s *ConfigStore) Items(ctx context.Context, namespace, env string) ([]ConfigItemView, error) {
 	if namespace == "" {
 		return nil, errs.Validation("缺少命名空间")
 	}
+	env, err := normalizeEnv(env)
+	if err != nil {
+		return nil, err
+	}
 	var rows []model.GovConfigItem
-	if err := s.db.WithContext(ctx).Where("namespace = ?", namespace).Order("key ASC").Find(&rows).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("namespace = ? AND env = ?", namespace, env).
+		Order("key ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]ConfigItemView, 0, len(rows))
@@ -166,7 +237,7 @@ func (s *ConfigStore) Items(ctx context.Context, namespace string) ([]ConfigItem
 			val = gov.Masked(r.Value)
 		}
 		out = append(out, ConfigItemView{
-			ID: r.ID, Namespace: r.Namespace, Key: r.Key, Value: val,
+			ID: r.ID, Namespace: r.Namespace, Env: r.Env, Key: r.Key, Value: val,
 			Type: r.Type, Encrypted: r.Encrypted, Scope: r.Scope, Service: r.Service, UpdatedBy: r.UpdatedBy,
 		})
 	}
@@ -183,16 +254,21 @@ type ItemInput struct {
 	Service   string `json:"service"`
 }
 
-// SaveItems 批量 upsert 配置项。
+// SaveItems 批量 upsert 配置项。env 为空写入基础层（所有环境共享），
+// 非空写入该环境的覆盖层，同键已有覆盖则按入参更新。
 //
 // 加密项：入参是新明文时加密落库；value 为空或脱敏占位时保留原值，
 // 避免前端只改类型却把密钥清掉。
 //
 // 整批在一个事务里完成：逐条写入时中途校验失败会把前几条留在库里，
 // 调用方收到 400 却以为什么都没改。
-func (s *ConfigStore) SaveItems(ctx context.Context, namespace string, items []ItemInput, operator string) error {
+func (s *ConfigStore) SaveItems(ctx context.Context, namespace, env string, items []ItemInput, operator string) error {
 	if namespace == "" {
 		return errs.Validation("缺少命名空间")
+	}
+	env, err := normalizeEnv(env)
+	if err != nil {
+		return err
 	}
 	var ns model.GovConfigNamespace
 	if err := s.db.WithContext(ctx).Where("namespace = ?", namespace).First(&ns).Error; err != nil {
@@ -211,9 +287,15 @@ func (s *ConfigStore) SaveItems(ctx context.Context, namespace string, items []I
 		value := it.Value
 		if it.Encrypted {
 			if value == "" || value == utils.MaskedPlaceholder {
-				// 保留原值
+				// 保留原值：优先本环境已有项；从基础层派生环境覆盖时，基础层的
+				// 密文可直接沿用（页面回传掩码表示不改密钥），否则新建时会落下
+				// 字面量掩码。
 				var old model.GovConfigItem
-				if err := s.db.WithContext(ctx).Where("namespace = ? AND key = ?", namespace, key).First(&old).Error; err == nil {
+				err := s.db.WithContext(ctx).Where("namespace = ? AND env = ? AND key = ?", namespace, env, key).First(&old).Error
+				if err != nil && env != "" {
+					err = s.db.WithContext(ctx).Where("namespace = ? AND env = ? AND key = ?", namespace, "", key).First(&old).Error
+				}
+				if err == nil {
 					value = old.Value
 				}
 			} else if !strings.HasPrefix(value, gov.EncPrefix) {
@@ -225,17 +307,17 @@ func (s *ConfigStore) SaveItems(ctx context.Context, namespace string, items []I
 			}
 		}
 		rows = append(rows, model.GovConfigItem{
-			Namespace: namespace, Key: key, Value: value,
+			Namespace: namespace, Env: env, Key: key, Value: value,
 			Type: utils.OrDefault(it.Type, "string"), Encrypted: it.Encrypted,
 			Scope: scope, Service: it.Service, UpdatedBy: operator,
 		})
 	}
 
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for i := range rows {
 			// 同一批次里的重复键按顺序覆盖，最后一条为准。
 			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "namespace"}, {Name: "key"}},
+				Columns:   []clause.Column{{Name: "namespace"}, {Name: "env"}, {Name: "key"}},
 				DoUpdates: clause.AssignmentColumns([]string{"value", "type", "encrypted", "scope", "service", "updated_by", "updated_at"}),
 			}).Create(&rows[i]).Error; err != nil {
 				return err
@@ -264,16 +346,20 @@ func (s *ConfigStore) DeleteItem(ctx context.Context, id string) error {
 	return nil
 }
 
-// Publish 发布一个命名空间。
+// Publish 发布一个命名空间在指定环境下的配置（env 为空是基础层）。
 //
 // payload 里加密项保持密文：发布记录会长期保留，把明文再复制一份到
 // gov_release 等于给密钥开了第二个出口。解密发生在下发时。
-func (s *ConfigStore) Publish(ctx context.Context, namespace, operator, note string) (*model.GovRelease, error) {
+func (s *ConfigStore) Publish(ctx context.Context, namespace, env, operator, note string) (*model.GovRelease, error) {
 	if namespace == "" {
 		return nil, errs.Validation("缺少命名空间")
 	}
+	env, err := normalizeEnv(env)
+	if err != nil {
+		return nil, err
+	}
 	var items []model.GovConfigItem
-	if err := s.db.WithContext(ctx).Where("namespace = ?", namespace).Find(&items).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("namespace = ? AND env = ?", namespace, env).Find(&items).Error; err != nil {
 		return nil, err
 	}
 	payloadItems := make(map[string]gov.ConfigItem, len(items))
@@ -284,14 +370,14 @@ func (s *ConfigStore) Publish(ctx context.Context, namespace, operator, note str
 		}
 	}
 
-	domain := gov.PartConfigPrefix + namespace
+	domain := gov.ConfigPartKey(namespace, env)
 	var rel model.GovRelease
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		rev, err := govserver.NextRev(tx)
 		if err != nil {
 			return err
 		}
-		b, err := json.Marshal(gov.ConfigPayload{Rev: rev, Namespace: namespace, Items: payloadItems})
+		b, err := json.Marshal(gov.ConfigPayload{Rev: rev, Namespace: namespace, Env: env, Items: payloadItems})
 		if err != nil {
 			return err
 		}
@@ -313,11 +399,15 @@ func (s *ConfigStore) Publish(ctx context.Context, namespace, operator, note str
 	return &rel, nil
 }
 
-// Releases 返回命名空间的发布历史。
-func (s *ConfigStore) Releases(ctx context.Context, namespace string) ([]model.GovRelease, error) {
-	domain := gov.PartConfigPrefix + namespace
+// Releases 返回命名空间在指定环境下的发布历史（env 为空是基础层）。
+func (s *ConfigStore) Releases(ctx context.Context, namespace, env string) ([]model.GovRelease, error) {
+	env, err := normalizeEnv(env)
+	if err != nil {
+		return nil, err
+	}
+	domain := gov.ConfigPartKey(namespace, env)
 	var rows []model.GovRelease
-	err := s.db.WithContext(ctx).Where("domain = ?", domain).
+	err = s.db.WithContext(ctx).Where("domain = ?", domain).
 		Order("revision DESC").Limit(50).Find(&rows).Error
 	return rows, err
 }
@@ -354,7 +444,7 @@ func (s *ConfigStore) Rollback(ctx context.Context, id, operator string) (*model
 		// 配置项本身也要回到旧值，否则下次发布会把回滚覆盖掉。
 		for key, item := range payload.Items {
 			if err := tx.Model(&model.GovConfigItem{}).
-				Where("namespace = ? AND key = ?", payload.Namespace, key).
+				Where("namespace = ? AND env = ? AND key = ?", payload.Namespace, payload.Env, key).
 				Updates(map[string]any{
 					"value": item.Value, "type": item.Type,
 					"scope": item.Scope, "service": item.Service,

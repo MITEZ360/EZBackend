@@ -66,6 +66,9 @@ func TestCreateValidation(t *testing.T) {
 		{"重试过多", func(in *RouteInput) { in.Retries = 4 }},
 		{"方法非法", func(in *RouteInput) { in.Methods = []string{"GET", "TRACE"} }},
 		{"优先级过大", func(in *RouteInput) { in.Priority = 10001 }},
+		{"主机带端口", func(in *RouteInput) { in.Host = "news.example.com:8080" }},
+		{"主机带协议", func(in *RouteInput) { in.Host = "http://news.example.com" }},
+		{"主机含下划线", func(in *RouteInput) { in.Host = "news_service.example.com" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,6 +78,45 @@ func TestCreateValidation(t *testing.T) {
 				t.Fatalf("%s 应被拒绝", tc.name)
 			}
 		})
+	}
+}
+
+// TestHostRoutes 同前缀可按不同 Host 指向不同服务，发布载荷带上规范化后的 Host。
+func TestHostRoutes(t *testing.T) {
+	s, db := newTestService(t)
+	ctx := context.Background()
+	if err := db.Create(&model.GovService{Name: "learn-svc", Status: "enabled"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	news := baseInput()
+	news.Name = "资讯站点"
+	news.Host = " News.Example.COM "
+	news.Prefix = "/"
+	if _, err := s.Create(ctx, news); err != nil {
+		t.Fatalf("创建资讯站点路由失败: %v", err)
+	}
+	learn := baseInput()
+	learn.Name = "学习站点"
+	learn.Host = "*.learn.example.com"
+	learn.Service = "learn-svc"
+	learn.Prefix = "/"
+	if _, err := s.Create(ctx, learn); err != nil {
+		t.Fatalf("创建学习站点路由失败: %v", err)
+	}
+	rel, err := s.Publish(ctx, PublishInput{Note: "多项目"})
+	if err != nil {
+		t.Fatalf("发布多项目路由失败: %v", err)
+	}
+	var payload gov.RoutePayload
+	if err := json.Unmarshal(rel.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	hosts := map[string]string{}
+	for _, r := range payload.Routes {
+		hosts[r.Service] = r.Host
+	}
+	if hosts["order-svc"] != "news.example.com" || hosts["learn-svc"] != "*.learn.example.com" {
+		t.Fatalf("发布载荷 Host 异常: %+v", hosts)
 	}
 }
 

@@ -1,13 +1,16 @@
 // Package configclient 是配置中心客户端 SDK。
 //
-// 配置中心把业务配置按命名空间发布到治理快照的 config:<namespace> 分区。
-// 这个包负责把分区解码、按名称空间与作用域过滤成调用方能看的键值表，并在
-// 内容变化时通知订阅者。它不依赖 Tenon 运行时，任何 Go 服务都可以直接用：
+// 配置中心把业务配置按命名空间发布到治理快照的 config:<namespace> 分区；
+// 按环境覆盖的项在 config:<namespace>@<env> 分区，客户端按自身 Env 叠加在
+// 基础层之上。这个包负责把分区解码、按名称空间与环境、作用域过滤成调用方能
+// 看的键值表，并在内容变化时通知订阅者。它不依赖 Tenon 运行时，任何 Go 服务
+// 都可以直接用：
 //
 //	cli := configclient.New(configclient.Config{
 //	    ControlURL: "http://127.0.0.1:9020",
 //	    Token:      os.Getenv("TENON_INTERNAL_TOKEN"),
 //	    Service:    "tenon-core",
+//	    Env:        "prod",
 //	})
 //	cli.Start(ctx)
 //	debug := cli.Value("app", "feature.debug", "off")
@@ -31,13 +34,33 @@ import (
 	"github.com/MITEZ360/tenon/pkg/gov"
 )
 
+// RuntimeNamespace 是配置中心里约定的共享运行参数覆盖命名空间。
+//
+// 项键名对应运行参数白名单（如 log.level），对所有项目生效；单个项目要
+// 配置不同值时使用 ServiceRuntimeNamespace(服务名) 返回的专属命名空间。
+// 业务配置可以继续按业务自定义命名空间存放，互不干扰。
+const RuntimeNamespace = "runtime"
+
+// ServiceRuntimeNamespace 返回项目专属运行参数覆盖命名空间（<service>.runtime）。
+func ServiceRuntimeNamespace(service string) string {
+	service = strings.TrimSpace(service)
+	if service == "" {
+		return ""
+	}
+	return service + ".runtime"
+}
+
 // Config 是客户端参数。
 //
-// 只需 Service/Namespaces 与（独立接入时的）ControlURL/Token。其它字段留空
-// 时使用 gov 客户端的默认行为：5s 轮询、无本地缓存文件。
+// 只需 Service/Env/Namespaces 与（独立接入时的）ControlURL/Token。其它字段
+// 留空时使用 gov 客户端的默认行为：5s 轮询、无本地缓存文件。
 type Config struct {
 	// Service 用于匹配 scope=service 的配置项；留空只接收 global 配置。
 	Service string
+	// Env 是客户端所在环境（对齐部署的 app.env，如 dev / test / prod）。
+	// 每个命名空间的基础层（所有环境共享）之上叠加该环境的覆盖项，同键覆盖。
+	// 留空时只读基础层，兼容未按环境区分的旧接入。
+	Env string
 	// Namespaces 限定只接收哪些命名空间；留空表示全部。
 	Namespaces []string
 	// ControlURL 配置中心（治理面）地址；留空时 Start 为空操作，只等外部
@@ -79,6 +102,7 @@ func New(cfg Config) *Client {
 	if log == nil {
 		log = zap.NewNop()
 	}
+	cfg.Env = strings.ToLower(strings.TrimSpace(cfg.Env))
 	var only map[string]struct{}
 	if len(cfg.Namespaces) > 0 {
 		only = make(map[string]struct{}, len(cfg.Namespaces))
@@ -128,26 +152,32 @@ func (c *Client) Reload() error {
 
 // ApplySnapshot 从治理快照中提取配置并应用。
 //
-// 只处理 config:<namespace> 分区；Scope 为空/global 的项对所有服务可见，
-// service 项只对 Service 匹配的客户端可见。内容未变化时不触发回调，因此
-// 重复喂同一份快照是幂等的。
+// 只处理配置分区（config:<namespace> 是基础层，config:<namespace>@<env> 是环境
+// 覆盖层）。客户端只接收基础层与自身 Env 对应的一层，同键环境覆盖层优先；
+// 其它环境的覆盖层直接忽略。Scope 为空/global 的项对所有服务可见，service 项
+// 只对 Service 匹配的客户端可见。内容未变化时不触发回调，重复喂同一份快照
+// 是幂等的。
 func (c *Client) ApplySnapshot(snap *gov.Snapshot) {
 	if c == nil || snap == nil {
 		return
 	}
-	next := map[string]map[string]string{}
+	type layers struct {
+		base map[string]string
+		env  map[string]string
+	}
+	byNS := map[string]*layers{}
 	for key, part := range snap.Parts {
-		if !strings.HasPrefix(key, gov.PartConfigPrefix) {
+		ns, env, ok := gov.ParseConfigPart(key)
+		if !ok || !c.wantNamespace(ns) {
 			continue
 		}
-		ns := strings.TrimPrefix(key, gov.PartConfigPrefix)
-		if ns == "" || !c.wantNamespace(ns) {
+		if env != "" && env != c.cfg.Env {
 			continue
 		}
 		var payload gov.ConfigPayload
 		if err := json.Unmarshal(part.Payload, &payload); err != nil {
 			c.log.Warn("配置分区解析失败，忽略该命名空间",
-				zap.String("namespace", ns), zap.Error(err))
+				zap.String("namespace", ns), zap.String("env", env), zap.Error(err))
 			continue
 		}
 		vals := make(map[string]string, len(payload.Items))
@@ -156,7 +186,24 @@ func (c *Client) ApplySnapshot(snap *gov.Snapshot) {
 				vals[k] = it.Value
 			}
 		}
-		next[ns] = vals
+		l := byNS[ns]
+		if l == nil {
+			l = &layers{}
+			byNS[ns] = l
+		}
+		if env == "" {
+			l.base = vals
+		} else {
+			l.env = vals
+		}
+	}
+	next := make(map[string]map[string]string, len(byNS))
+	for ns, l := range byNS {
+		merged := cloneValues(l.base)
+		for k, v := range l.env {
+			merged[k] = v
+		}
+		next[ns] = merged
 	}
 
 	c.mu.Lock()

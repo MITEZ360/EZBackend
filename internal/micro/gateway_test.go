@@ -54,7 +54,7 @@ func TestRouteMatchLongestPrefix(t *testing.T) {
 		"/api/v2/users":      "",
 	}
 	for path, want := range cases {
-		rt := gw.match(path)
+		rt := gw.match("", path)
 		got := ""
 		if rt != nil {
 			got = rt.Service
@@ -76,6 +76,21 @@ func TestGatewayConfigValidation(t *testing.T) {
 	}
 	if _, err := New(config.Micro{Routes: []config.ProxyRoute{{Prefix: "/a"}}}, nil, "", "", nil); err == nil {
 		t.Fatal("缺少 service/targets 应报错")
+	}
+	if _, err := New(config.Micro{Routes: []config.ProxyRoute{{Host: "a.com:80", Prefix: "/", Service: "x"}}}, nil, "", "", nil); err == nil {
+		t.Fatal("非法 Host 应报错")
+	}
+	if _, err := New(config.Micro{Routes: []config.ProxyRoute{
+		{Host: "a.com", Prefix: "/", Service: "x"},
+		{Host: "A.com", Prefix: "/", Service: "y"},
+	}}, nil, "", "", nil); err == nil {
+		t.Fatal("同 Host 同前缀重复应报错")
+	}
+	if _, err := New(config.Micro{Routes: []config.ProxyRoute{
+		{Host: "a.com", Prefix: "/", Service: "x"},
+		{Host: "b.com", Prefix: "/", Service: "y"},
+	}}, nil, "", "", nil); err != nil {
+		t.Fatalf("不同 Host 同前缀应允许: %v", err)
 	}
 }
 

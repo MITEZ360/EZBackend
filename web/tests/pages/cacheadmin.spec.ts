@@ -1,15 +1,16 @@
 import { flushPromises } from '@vue/test-utils'
+import { ElMessageBox } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { lastParam, mountPage } from './_mount'
 
-const mocks = vi.hoisted(() => ({ keys: vi.fn(), overview: vi.fn() }))
+const mocks = vi.hoisted(() => ({ keys: vi.fn(), overview: vi.fn(), flush: vi.fn() }))
 
 vi.mock('@/api/ops', () => ({
   cacheApi: {
     keys: mocks.keys,
     overview: mocks.overview,
     remove: vi.fn(),
-    flush: vi.fn(),
+    flush: mocks.flush,
   },
 }))
 
@@ -19,6 +20,7 @@ describe('缓存管理页', () => {
   beforeEach(() => {
     mocks.keys.mockReset()
     mocks.overview.mockReset()
+    mocks.flush.mockReset()
     mocks.keys.mockResolvedValue({
       list: [{ key: 'user:1', namespace: 'user', type: 'string', size: 12, ttl: -1 }],
       total: 100,
@@ -56,6 +58,25 @@ describe('缓存管理页', () => {
     expect(p.keyword).toBeUndefined()
     expect(p.namespace).toBeUndefined()
     expect(w.vm.truncated).toBe(false)
+    w.unmount()
+  })
+
+  it('清空缓存要求输入确认词，取消或输入不符时不调用清理接口', async () => {
+    const w = await mountPage(CacheAdminPage)
+    mocks.flush.mockResolvedValue({ deleted: 2 })
+    const prompt = vi.spyOn(ElMessageBox, 'prompt')
+      .mockRejectedValueOnce(new Error('cancel'))
+      .mockRejectedValueOnce(new Error('input does not match'))
+      .mockResolvedValueOnce({ value: 'yes', action: 'confirm' } as never)
+
+    await w.vm.flushNamespace('sess', 2)
+    await w.vm.flushNamespace('sess', 2)
+    expect(mocks.flush).not.toHaveBeenCalled()
+    expect(prompt.mock.calls[0][2]?.inputPlaceholder).toBe('yes')
+
+    await w.vm.flushNamespace('sess', 2)
+    expect(mocks.flush).toHaveBeenCalledWith('sess')
+    prompt.mockRestore()
     w.unmount()
   })
 })

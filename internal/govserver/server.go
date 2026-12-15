@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -362,41 +363,83 @@ func (s *Server) buildConfigs(ctx context.Context, rev int64, instanceID string)
 	}
 	out := map[string]gov.Part{}
 	for _, ns := range namespaces {
-		key := gov.PartConfigPrefix + ns.Namespace
-		// 已发布过就走发布快照；从未发布过则实时下发，避免"配了却不生效"。
-		if p, ok := s.releasePart(ctx, key, instanceID); ok {
-			if dp, err := s.decryptConfigPart(p); err == nil {
-				out[key] = dp
-				continue
-			}
-		}
-		var items []model.GovConfigItem
-		if err := db.Where("namespace = ?", ns.Namespace).Find(&items).Error; err != nil {
-			return nil, err
-		}
-		m := make(map[string]gov.ConfigItem, len(items))
-		for _, it := range items {
-			val := it.Value
-			if it.Encrypted {
-				plain, err := gov.Decrypt(it.Value, gov.MasterKey())
-				if err != nil {
-					s.log.Warn("配置项解密失败，跳过下发",
-						zap.String("namespace", ns.Namespace), zap.String("key", it.Key), zap.Error(err))
-					continue
-				}
-				val = plain
-			}
-			m[it.Key] = gov.ConfigItem{
-				Value: val, Type: it.Type, Encrypted: it.Encrypted,
-				Scope: it.Scope, Service: it.Service,
-			}
-		}
-		p, err := marshalPart(gov.ConfigPayload{Rev: rev, Namespace: ns.Namespace, Items: m})
+		envs, err := s.configEnvs(db, ns.Namespace)
 		if err != nil {
 			return nil, err
 		}
-		out[key] = p
+		for _, env := range envs {
+			key := gov.ConfigPartKey(ns.Namespace, env)
+			// 已发布过就走发布快照；从未发布过则实时下发，避免"配了却不生效"。
+			if p, ok := s.releasePart(ctx, key, instanceID); ok {
+				if dp, err := s.decryptConfigPart(p); err == nil {
+					out[key] = dp
+					continue
+				}
+			}
+			var items []model.GovConfigItem
+			if err := db.Where("namespace = ? AND env = ?", ns.Namespace, env).Find(&items).Error; err != nil {
+				return nil, err
+			}
+			m := make(map[string]gov.ConfigItem, len(items))
+			for _, it := range items {
+				val := it.Value
+				if it.Encrypted {
+					plain, err := gov.Decrypt(it.Value, gov.MasterKey())
+					if err != nil {
+						s.log.Warn("配置项解密失败，跳过下发",
+							zap.String("namespace", ns.Namespace), zap.String("env", env),
+							zap.String("key", it.Key), zap.Error(err))
+						continue
+					}
+					val = plain
+				}
+				m[it.Key] = gov.ConfigItem{
+					Value: val, Type: it.Type, Encrypted: it.Encrypted,
+					Scope: it.Scope, Service: it.Service,
+				}
+			}
+			p, err := marshalPart(gov.ConfigPayload{Rev: rev, Namespace: ns.Namespace, Env: env, Items: m})
+			if err != nil {
+				return nil, err
+			}
+			out[key] = p
+		}
 	}
+	return out, nil
+}
+
+// configEnvs 列出命名空间需要下发的环境层：基础层（空串）总会下发，
+// 已有配置项的环境与有活跃发布的环境都要保留，环境项删空后仍以发布内容为准。
+func (s *Server) configEnvs(db *gorm.DB, namespace string) ([]string, error) {
+	envs := map[string]struct{}{"": {}}
+	var itemEnvs []string
+	if err := db.Model(&model.GovConfigItem{}).
+		Where("namespace = ? AND env <> ''", namespace).
+		Distinct("env").Pluck("env", &itemEnvs).Error; err != nil {
+		return nil, err
+	}
+	for _, e := range itemEnvs {
+		if e = strings.TrimSpace(e); e != "" {
+			envs[e] = struct{}{}
+		}
+	}
+	var domains []string
+	if err := db.Model(&model.GovRelease{}).
+		Where("status = ? AND domain LIKE ?", "active", gov.PartConfigPrefix+"%").
+		Distinct("domain").Pluck("domain", &domains).Error; err != nil {
+		return nil, err
+	}
+	for _, d := range domains {
+		ns, env, ok := gov.ParseConfigPart(d)
+		if ok && env != "" && ns == namespace {
+			envs[env] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(envs))
+	for e := range envs {
+		out = append(out, e)
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

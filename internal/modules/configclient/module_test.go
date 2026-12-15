@@ -31,6 +31,15 @@ func part(t *testing.T, ns string, items map[string]gov.ConfigItem) gov.Part {
 	return gov.Part{Rev: 1, Payload: b, Checksum: gov.Checksum(b)}
 }
 
+func partEnv(t *testing.T, ns, env string, items map[string]gov.ConfigItem) gov.Part {
+	t.Helper()
+	b, err := json.Marshal(gov.ConfigPayload{Rev: 1, Namespace: ns, Env: env, Items: items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gov.Part{Rev: 1, Payload: b, Checksum: gov.Checksum(b)}
+}
+
 func newCtx(t *testing.T, cfg *config.Config, hub modulekit.SnapshotHub) *modulekit.Context {
 	t.Helper()
 	ctx := modulekit.NewContext(modulekit.Context{Config: cfg, Log: zap.NewNop()})
@@ -99,5 +108,36 @@ func TestModuleInertWithoutControlURL(t *testing.T) {
 	svc := ctx.Lookup(modulekit.TokenConfigClient).(modulekit.ConfigClient)
 	if got := svc.Value("app", "k", "fallback"); got != "fallback" {
 		t.Fatalf("独立运行时应回落默认值，实际 %q", got)
+	}
+}
+
+// TestModuleUsesAppEnv 客户端环境取自部署的 app.env：只叠加本环境的覆盖层，
+// 别的环境不生效。
+func TestModuleUsesAppEnv(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.App.Env = "prod"
+	cfg.Gov.Enabled = true
+	cfg.Gov.ControlURL = "http://127.0.0.1:9020"
+	cfg.Gov.ServiceName = "tenon-core"
+	hub := &fakeHub{}
+	ctx := newCtx(t, cfg, hub)
+	if err := setup(ctx); err != nil {
+		t.Fatalf("装配失败: %v", err)
+	}
+	svc := ctx.Lookup(modulekit.TokenConfigClient).(modulekit.ConfigClient)
+
+	hub.fn(&gov.Snapshot{GlobalRev: 1, Parts: map[string]gov.Part{
+		gov.ConfigPartKey("app", ""): part(t, "app", map[string]gov.ConfigItem{
+			"flag": {Value: "base"},
+		}),
+		gov.ConfigPartKey("app", "prod"): partEnv(t, "app", "prod", map[string]gov.ConfigItem{
+			"flag": {Value: "prod"},
+		}),
+		gov.ConfigPartKey("app", "dev"): partEnv(t, "app", "dev", map[string]gov.ConfigItem{
+			"flag": {Value: "dev"},
+		}),
+	}})
+	if got := svc.Value("app", "flag", ""); got != "prod" {
+		t.Fatalf("应生效 app.env=prod 的覆盖层，实际 %q", got)
 	}
 }

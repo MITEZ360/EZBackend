@@ -35,11 +35,17 @@ type Service struct {
 	// 页面必须展示"当前运行"而不是"配置写了什么"。
 	activeModules []string
 	moduleSource  string
+	// remote 是治理面配置中心下发的运行参数覆盖（高于本机覆盖表）。
+	// 不落本机库：数据源是治理面快照，删除下发项后自动回落本机覆盖/文件值。
+	remote map[string]storedValue
 }
 
 // NewService 创建配置中心服务。
 func NewService(db *gorm.DB, cfg *config.Config, log *zap.Logger) *Service {
-	return &Service{db: db, cfg: cfg, log: log}
+	if log == nil {
+		log = zap.NewNop()
+	}
+	return &Service{db: db, cfg: cfg, log: log, remote: map[string]storedValue{}}
 }
 
 // SetActiveModules 注入本次启动解析出的实际模块集合，供页面展示。
@@ -80,6 +86,7 @@ func (s *Service) List(ctx context.Context) ([]GroupView, *DeployView, error) {
 	s.mu.Lock()
 	active := append([]string(nil), s.activeModules...)
 	activeSource := s.moduleSource
+	remote := cloneStored(s.remote)
 	s.mu.Unlock()
 	groupsMeta := allGroups()
 	groups := make([]GroupView, 0, len(groupsMeta))
@@ -98,7 +105,15 @@ func (s *Service) List(ctx context.Context) ([]GroupView, *DeployView, error) {
 				iv.RunningSource = activeSource
 				iv.Choices = moduleChoices()
 			}
-			if row, ok := stored[it.Key]; ok {
+			if row, ok := remote[it.Key]; ok {
+				iv.Overridden = true
+				iv.Source = "governance"
+				if it.Secret {
+					iv.Value = "******"
+				} else {
+					iv.Value = row.Value
+				}
+			} else if row, ok := stored[it.Key]; ok {
 				iv.Overridden = true
 				iv.Source = "db"
 				if it.Secret {
@@ -226,7 +241,7 @@ func (s *Service) Save(ctx context.Context, updates []Update, operator string) (
 		return &Result{Message: "没有实际变更"}, nil
 	}
 
-	overrides, err := s.overridesOf(next)
+	overrides, err := s.overridesOf(s.mergeRemote(next))
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +343,8 @@ func (s *Service) reload(ctx context.Context, verbose bool) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	overrides, err := s.overridesOf(stored)
+	merged := s.mergeRemote(stored)
+	overrides, err := s.overridesOf(merged)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +353,7 @@ func (s *Service) reload(ctx context.Context, verbose bool) (*Result, error) {
 	}
 	res := &Result{ConfigVersion: s.maxVersion(ctx), Applied: make([]string, 0, len(overrides))}
 	for _, it := range allItems() {
-		if _, ok := overrides[it.Key]; ok && it.Hot {
+		if _, ok := merged[it.Key]; ok && it.Hot {
 			res.Applied = append(res.Applied, it.Key)
 		}
 	}
@@ -365,6 +381,100 @@ func (s *Service) maxVersion(ctx context.Context) int64 {
 type storedValue struct {
 	Value  string
 	Secret bool
+}
+
+// ApplyGovernance 应用治理面配置中心下发的运行参数覆盖。
+//
+// 只接受本进程运行参数白名单内的键（模块自带的 Configs 声明也在其中），
+// 未知键（业务配置）与校验失败的项直接忽略，避免一处误配把服务改坏。
+// 覆盖优先级：配置中心下发 > 本机管理端覆盖 > 配置文件/环境变量/默认值。
+// 下发项被删除时重新按本机覆盖计算，自动回落而不是停留旧值。
+func (s *Service) ApplyGovernance(ctx context.Context, values map[string]string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := itemIndex()
+	next := make(map[string]storedValue, len(values))
+	for key, raw := range values {
+		it, ok := idx[key]
+		if !ok {
+			continue
+		}
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if err := validate(it, raw); err != nil {
+			s.log.Warn("配置中心下发的运行参数无效，已忽略",
+				zap.String("key", key), zap.String("reason", err.Error()))
+			continue
+		}
+		next[key] = storedValue{Value: raw, Secret: it.Secret}
+	}
+	if sameStored(s.remote, next) {
+		return len(next), nil
+	}
+	stored, err := s.stored(ctx)
+	if err != nil {
+		return 0, err
+	}
+	merged := make(map[string]storedValue, len(stored)+len(next))
+	for k, v := range stored {
+		merged[k] = v
+	}
+	for k, v := range next {
+		merged[k] = v
+	}
+	overrides, err := s.overridesOf(merged)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := config.Apply(overrides); err != nil {
+		return 0, err
+	}
+	prev := len(s.remote)
+	s.remote = next
+	s.log.Info("配置中心运行参数覆盖已生效",
+		zap.Int("count", len(next)), zap.Int("previous", prev))
+	return len(next), nil
+}
+
+// mergeRemote 在执行锁内合并本机覆盖与治理面下发覆盖（治理面优先）。
+func (s *Service) mergeRemote(local map[string]storedValue) map[string]storedValue {
+	if len(s.remote) == 0 {
+		return local
+	}
+	out := make(map[string]storedValue, len(local)+len(s.remote))
+	for k, v := range local {
+		out[k] = v
+	}
+	for k, v := range s.remote {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneStored(in map[string]storedValue) map[string]storedValue {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]storedValue, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func sameStored(a, b map[string]storedValue) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
 }
 
 // stored 读取数据库中的覆盖值；密文在这里解密，供应用与展示使用。

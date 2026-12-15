@@ -199,12 +199,38 @@ export default {
 
   // 配置中心
   '配置中心': 'Config center',
-  '给接入治理面的服务下发配置：按命名空间管理，发布后由订阅方按版本号拉取；密钥类配置加密存储，下发前解密。Tenon 自身的运行参数不在这里':
-    "Config delivered to services that subscribe to Tenon governance: managed by namespace, pulled by version after publish; secrets encrypted at rest and decrypted before delivery. Tenon's own runtime parameters live elsewhere",
+  '给接入治理面的服务下发配置：按命名空间管理，可按环境（app.env）覆盖同键取值，发布后由订阅方按版本号拉取；密钥类配置加密存储，下发前解密。Tenon 自身的运行参数不在这里':
+    "Config delivered to services that subscribe to Tenon governance: managed by namespace, per-environment (app.env) overrides layered over shared defaults, pulled by version after publish; secrets encrypted at rest and decrypted before delivery. Tenon's own runtime parameters live elsewhere",
   '新建命名空间': 'New namespace',
   '命名空间': 'Namespaces',
   '无描述': 'No description',
   '还没有命名空间': 'No namespaces yet',
+  '默认（所有环境）': 'Default (all envs)',
+  '其他环境': 'Other env',
+  '环境标识只能是小写字母、数字、下划线、短横线，以字母开头（上限 32 字符）':
+    'Environment codes are lowercase letters, digits, underscores and hyphens, starting with a letter (max 32 chars)',
+  '仅 app.env={env} 的服务生效，未覆盖的键继承默认':
+    'Applies only to services with app.env={env}; keys without an override inherit the default',
+  '基础值对所有环境生效；切到某个环境可覆盖同键':
+    'Default values apply to every environment; switch to an environment to override keys',
+  '当前环境尚未覆盖任何键，下表全部继承默认值；点「覆盖」可为本环境设置不同值。':
+    'This environment overrides nothing yet; every key below inherits the default. Click "Override" to set a different value for this environment.',
+  '继承默认': 'Inherited',
+  '覆盖': 'Override',
+  '生效环境': 'Effective environment',
+  '只覆盖当前环境，未覆盖的键继承默认；其它环境不受影响':
+    'Overrides the current environment only; other keys inherit the default and other environments are untouched',
+  '基础值对所有环境生效，各环境可单独覆盖':
+    'Default values apply to all environments; each environment can override them individually',
+  '已保存到 {env} 环境，需发布后才会下发': 'Saved to the {env} environment; publish to deliver it',
+  '删除 {env} 环境的配置「{key}」？删除后该键回落基础值，发布后生效。':
+    'Delete "{key}" in the {env} environment? The key falls back to the default value after publishing.',
+  '删除基础配置「{key}」？各环境未覆盖的键将不再下发，发布后生效。':
+    'Delete the default "{key}"? Keys not overridden by an environment are no longer delivered after publishing.',
+  '仅显示 {env} 环境的发布记录；回滚只影响该环境的配置。':
+    'Showing releases for the {env} environment only; a rollback affects only this environment.',
+  '仅显示基础层的发布记录；各个环境有各自的发布历史。':
+    'Showing releases for the default layer only; each environment keeps its own release history.',
   '{n} 项配置 · {enc} 项加密 · {scoped} 项限定作用域':
     '{n} keys · {enc} encrypted · {scoped} scoped',
   '未选择': 'None selected',
@@ -237,8 +263,8 @@ export default {
     'Stored with AES-256-GCM; the UI only shows a mask. The server needs TENON_MASTER_KEY configured',
   '请输入命名空间': 'Enter a namespace',
   '已创建': 'Created',
-  '删除命名空间「{ns}」会连同其中的配置项一起移除，已发布的版本记录保留。确定继续？':
-    'Deleting "{ns}" removes its keys as well; released records are kept. Continue?',
+  '删除命名空间「{ns}」会连同其中的全部环境配置项一起移除，已发布的版本记录保留。确定继续？':
+    'Deleting "{ns}" removes its keys across all environments; released records are kept. Continue?',
   '删除命名空间': 'Delete namespace',
   '请输入配置键': 'Enter a config key',
   '只能用字母、数字、点、下划线、短横线': 'Only letters, digits, dots, underscores and hyphens',
@@ -248,8 +274,10 @@ export default {
   '删除配置': 'Delete key',
   '请先创建命名空间': 'Create a namespace first',
   '发布配置': 'Publish config',
-  '把命名空间「{ns}」的当前内容发布为一个新版本，数据面在一个轮询周期内完成热更新。':
-    'Publish the current content of "{ns}" as a new revision; the data plane hot-reloads within one poll interval.',
+  '把命名空间「{ns}」在 {env} 环境的覆盖配置发布为新版本，数据面在一个轮询周期内完成热更新。':
+    'Publish the overrides of "{ns}" for the {env} environment as a new revision; the data plane hot-reloads within one poll interval.',
+  '把命名空间「{ns}」的基础配置发布为新版本（对所有环境生效），数据面在一个轮询周期内完成热更新。':
+    'Publish the default layer of "{ns}" as a new revision (applies to every environment); the data plane hot-reloads within one poll interval.',
   '已发布 r{rev}': 'Released as r{rev}',
   '按 r{rev} 的内容生成新版本并生效，配置项本身也会回到旧值。确定继续？':
     'Create a new revision from r{rev} and apply it; the stored keys also revert. Continue?',

@@ -30,7 +30,7 @@ func TestConcurrentSaveItemsSameKey(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			errsOf[i] = s.SaveItems(ctx, "app", []ItemInput{{Key: "rate", Value: values[i]}}, "tester")
+			errsOf[i] = s.SaveItems(ctx, "app", "", []ItemInput{{Key: "rate", Value: values[i]}}, "tester")
 		}(i)
 	}
 	wg.Wait()
@@ -71,7 +71,7 @@ func TestConcurrentSaveDistinctKeys(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if err := s.SaveItems(ctx, "app",
+			if err := s.SaveItems(ctx, "app", "",
 				[]ItemInput{{Key: fmt.Sprintf("k%02d", i), Value: fmt.Sprint(i)}}, "tester"); err != nil {
 				errCh <- err
 			}
@@ -103,7 +103,7 @@ func TestSaveItemsAtomic(t *testing.T) {
 		{Key: "k2", Value: "v2"},
 		{Key: "k3", Value: "v3", Scope: "service"}, // 缺 service，必然失败
 	}
-	if err := s.SaveItems(ctx, "app", items, "tester"); err == nil {
+	if err := s.SaveItems(ctx, "app", "", items, "tester"); err == nil {
 		t.Fatal("含非法项的批量保存应整体失败")
 	}
 	var count int64
@@ -114,7 +114,7 @@ func TestSaveItemsAtomic(t *testing.T) {
 
 	// 修正后整批成功。
 	items[2].Service = "order-svc"
-	if err := s.SaveItems(ctx, "app", items, "tester"); err != nil {
+	if err := s.SaveItems(ctx, "app", "", items, "tester"); err != nil {
 		t.Fatalf("修正后的批量保存应成功: %v", err)
 	}
 	db.Model(&model.GovConfigItem{}).Where("namespace = ?", "app").Count(&count)
@@ -138,7 +138,7 @@ func TestConcurrentCreateNamespaceSameName(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := s.CreateNamespace(ctx, NamespaceInput{Namespace: "race-ns", Env: "dev"})
+			_, err := s.CreateNamespace(ctx, NamespaceInput{Namespace: "race-ns"})
 			errsOf[i] = err
 			if err == nil {
 				mu.Lock()
@@ -206,7 +206,7 @@ func TestItemValidation(t *testing.T) {
 		{"值过大", ItemInput{Key: "k", Value: strings.Repeat("v", 64*1024+1)}},
 	}
 	for _, tc := range bad {
-		if err := s.SaveItems(ctx, "app", []ItemInput{tc.item}, "tester"); err == nil {
+		if err := s.SaveItems(ctx, "app", "", []ItemInput{tc.item}, "tester"); err == nil {
 			t.Fatalf("%s 应被拒绝", tc.name)
 		}
 	}
@@ -217,7 +217,7 @@ func TestItemValidation(t *testing.T) {
 	}
 
 	// 缺省值：scope=global，type=string。
-	if err := s.SaveItems(ctx, "app", []ItemInput{{Key: "plain", Value: "v"}}, "tester"); err != nil {
+	if err := s.SaveItems(ctx, "app", "", []ItemInput{{Key: "plain", Value: "v"}}, "tester"); err != nil {
 		t.Fatalf("正常配置应写入: %v", err)
 	}
 	var row model.GovConfigItem
@@ -236,7 +236,7 @@ func TestSaveItemsDuplicateKeyLastWins(t *testing.T) {
 	ctx := context.Background()
 	mustNamespace(t, s, "app")
 
-	if err := s.SaveItems(ctx, "app", []ItemInput{
+	if err := s.SaveItems(ctx, "app", "", []ItemInput{
 		{Key: "dup", Value: "first"},
 		{Key: "dup", Value: "second"},
 	}, "tester"); err != nil {
@@ -255,7 +255,7 @@ func TestConcurrentPublishSameNamespace(t *testing.T) {
 	s, db := newStore(t)
 	ctx := context.Background()
 	mustNamespace(t, s, "app")
-	if err := s.SaveItems(ctx, "app", []ItemInput{{Key: "k", Value: "v"}}, "tester"); err != nil {
+	if err := s.SaveItems(ctx, "app", "", []ItemInput{{Key: "k", Value: "v"}}, "tester"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -267,7 +267,7 @@ func TestConcurrentPublishSameNamespace(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			rel, err := s.Publish(ctx, "app", "tester", "")
+			rel, err := s.Publish(ctx, "app", "", "tester", "")
 			errsOf[i] = err
 			if rel != nil {
 				revs[i] = rel.Revision
@@ -303,7 +303,7 @@ func TestSaveEncryptedWithoutMasterKey(t *testing.T) {
 	mustNamespace(t, s, "app")
 
 	t.Setenv("TENON_MASTER_KEY", "")
-	err := s.SaveItems(ctx, "app", []ItemInput{{Key: "secret", Value: "plain", Encrypted: true}}, "tester")
+	err := s.SaveItems(ctx, "app", "", []ItemInput{{Key: "secret", Value: "plain", Encrypted: true}}, "tester")
 	if err == nil {
 		t.Fatal("缺少主密钥时应拒绝加密写入")
 	}
@@ -331,7 +331,7 @@ func TestConcurrentSaveItemsEncrypted(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if err := s.SaveItems(ctx, "app", []ItemInput{
+			if err := s.SaveItems(ctx, "app", "", []ItemInput{
 				{Key: "token", Value: values[i], Encrypted: true},
 			}, "tester"); err != nil {
 				t.Errorf("并发写加密项失败: %v", err)

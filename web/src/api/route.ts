@@ -19,6 +19,8 @@ export interface GovRouteView {
   id: string
   name: string
   priority: number
+  /** 可选主机匹配条件，支持精确域名与 *.example.com；空表示任意主机 */
+  host?: string
   prefix: string
   /** 逗号分隔的方法白名单，空表示不限 */
   methods?: string
@@ -41,6 +43,7 @@ export interface GovRouteView {
 export interface GovRoutePayload {
   name: string
   priority: number
+  host?: string
   prefix: string
   methods: string[]
   headers: Record<string, string>
@@ -60,6 +63,7 @@ export interface GovCompiledRoute {
   id: string
   name: string
   priority: number
+  host?: string
   prefix: string
   methods?: string[]
   headers?: Record<string, string>

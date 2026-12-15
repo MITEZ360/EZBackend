@@ -11,4 +11,8 @@ export default defineWebModule({
       meta: { title: '运行参数' },
     },
   ],
+  i18n: {
+    '与下方勾选不一致时，说明改动尚未重启': 'Differs from the selection below — changes take effect after restart',
+    '常驻': 'Always on',
+  },
 })

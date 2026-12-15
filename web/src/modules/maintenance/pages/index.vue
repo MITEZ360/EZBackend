@@ -14,6 +14,7 @@ import {
   type VerifyResult,
 } from '@/api/maintenance'
 import { useAuthStore } from '@/stores/auth'
+import { confirmDanger } from '@/utils/confirm'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -151,13 +152,12 @@ async function doRestore(row: BackupFile) {
     ElMessage.error(err instanceof Error ? err.message : t('演练失败，已中止恢复'))
     return
   }
-  try {
-    await ElMessageBox.confirm(
-      `${fmtPlan(preview)}\n\n${t('恢复会用该备份覆盖当前数据，属于高危操作。SQLite 需停机后用命令行恢复；MySQL / PostgreSQL 需开启 backup.allow_restore。确定继续？')}`,
-      t('恢复数据库'),
-      { type: 'warning', confirmButtonText: t('继续'), cancelButtonText: t('取消') },
-    )
-  } catch {
+  const ok = await confirmDanger({
+    title: t('恢复数据库'),
+    message: `${fmtPlan(preview)}\n\n${t('恢复会用该备份覆盖当前数据，属于高危操作。SQLite 需停机后用命令行恢复；MySQL / PostgreSQL 需开启 backup.allow_restore。确定继续？')}`,
+    confirmButtonText: t('继续'),
+  })
+  if (!ok) {
     busy.value = ''
     return
   }
@@ -179,19 +179,12 @@ async function doRestore(row: BackupFile) {
 }
 
 async function doDelete(row: BackupFile) {
-  try {
-    await ElMessageBox.confirm(
-      t('删除备份「{name}」后无法找回，确认删除？', { name: row.name }),
-      t('删除备份'),
-      {
-        type: 'warning',
-        confirmButtonText: t('删除'),
-        cancelButtonText: t('取消'),
-      },
-    )
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: t('删除备份'),
+    message: t('删除备份「{name}」后无法找回，确认删除？', { name: row.name }),
+    confirmButtonText: t('删除'),
+  })
+  if (!ok) return
   await maintenanceApi.remove(row.name)
   ElMessage.success(t('已删除'))
   await load()
@@ -204,15 +197,12 @@ async function migrateUp() {
 }
 
 async function migrateDown() {
-  try {
-    await ElMessageBox.confirm(
-      t('回滚会撤销最近一个版本的结构或数据变更（可能删表/删列），仅用于升级失败时应急。确定回滚？'),
-      t('回滚数据库版本'),
-      { type: 'warning', confirmButtonText: t('回滚'), cancelButtonText: t('取消') },
-    )
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: t('回滚数据库版本'),
+    message: t('回滚会撤销最近一个版本的结构或数据变更（可能删表/删列），仅用于升级失败时应急。确定回滚？'),
+    confirmButtonText: t('回滚'),
+  })
+  if (!ok) return
   await maintenanceApi.migrateDown()
   ElMessage.success(t('已回滚一个版本'))
   await load()

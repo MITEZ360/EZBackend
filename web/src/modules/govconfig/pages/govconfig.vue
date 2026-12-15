@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Upload } from '@element-plus/icons-vue'
@@ -17,13 +17,79 @@ const { t } = useI18n()
 
 const namespaces = ref<GovNamespace[]>([])
 const selected = ref('')
-const items = ref<GovConfigItem[]>([])
+/** 当前选中的环境，空串表示基础层（所有环境共享） */
+const selectedEnv = ref('')
+/** 已出现过的环境（后端返回 + 治理面自身 app.env） */
+const knownEnvs = ref<string[]>([])
+const currentEnv = ref('')
+/** 页面临时添加的自定义环境页签（本会话内有效，写入配置后由后端记住） */
+const extraEnvs = ref<string[]>([])
+const ownItems = ref<GovConfigItem[]>([])
+const baseItems = ref<GovConfigItem[]>([])
 const services = ref<GovServiceView[]>([])
 const loading = ref(false)
 const itemLoading = ref(false)
 
+interface DisplayItem extends GovConfigItem {
+  /** 当前环境未覆盖、继承自基础层的键 */
+  inherited: boolean
+}
+
+/** 当前环境实际生效的配置视图：本环境覆盖项 + 未覆盖而继承基础层的键 */
+const items = computed<DisplayItem[]>(() => {
+  if (!selectedEnv.value) {
+    return ownItems.value.map((it) => ({ ...it, inherited: false }))
+  }
+  const ownKeys = new Set(ownItems.value.map((it) => it.key))
+  const inherited = baseItems.value
+    .filter((it) => !ownKeys.has(it.key))
+    .map((it) => ({ ...it, inherited: true }))
+  const own = ownItems.value.map((it) => ({ ...it, inherited: false }))
+  return [...own, ...inherited].sort((a, b) => a.key.localeCompare(b.key))
+})
+
 const encryptedCount = computed(() => items.value.filter((i) => i.encrypted).length)
 const scopedCount = computed(() => items.value.filter((i) => i.scope !== 'global').length)
+
+const envPattern = /^[a-z][a-z0-9_-]{0,31}$/
+const customEnv = ref('')
+
+/** 环境页签：治理面自身环境、常见环境、已使用过的环境与临时添加的环境 */
+const envTabs = computed(() => {
+  const set = new Set<string>()
+  if (currentEnv.value) set.add(currentEnv.value)
+  for (const e of ['dev', 'test', 'prod', ...knownEnvs.value, ...extraEnvs.value]) {
+    if (e) set.add(e)
+  }
+  return [...set].sort()
+})
+const extraEnvOptions = computed(() => ['staging', 'uat', 'pre'].filter((e) => !envTabs.value.includes(e)))
+
+function envLabel(env: string) {
+  return env ? env.toUpperCase() : t('默认（所有环境）')
+}
+
+function applyCustomEnv(raw: unknown) {
+  const env = String(raw ?? '').trim().toLowerCase()
+  customEnv.value = ''
+  if (!env) return
+  if (!envPattern.test(env)) {
+    ElMessage.warning(t('环境标识只能是小写字母、数字、下划线、短横线，以字母开头（上限 32 字符）'))
+    return
+  }
+  if (!envTabs.value.includes(env)) extraEnvs.value.push(env)
+  selectedEnv.value = env
+}
+
+async function loadEnvs() {
+  try {
+    const res = await govconfigApi.envs()
+    knownEnvs.value = res.list
+    currentEnv.value = res.current
+  } catch {
+    // 环境列表拿不到不影响基础配置管理；旧接口或权限受限时退化为仅常见环境页签。
+  }
+}
 
 async function loadNamespaces() {
   loading.value = true
@@ -38,19 +104,39 @@ async function loadNamespaces() {
   }
 }
 
+let itemSeq = 0
 async function loadItems() {
+  const seq = ++itemSeq
   if (!selected.value) {
-    items.value = []
+    ownItems.value = []
+    baseItems.value = []
+    releases.value = []
     return
   }
   itemLoading.value = true
   try {
-    items.value = await govconfigApi.items(selected.value)
-    await loadReleases()
+    const ns = selected.value
+    const env = selectedEnv.value
+    if (!env) {
+      const list = await govconfigApi.items(ns, '')
+      if (seq !== itemSeq) return
+      ownItems.value = list
+      baseItems.value = list
+    } else {
+      const [own, base] = await Promise.all([govconfigApi.items(ns, env), govconfigApi.items(ns, '')])
+      if (seq !== itemSeq) return
+      ownItems.value = own
+      baseItems.value = base
+    }
+    await loadReleases(seq)
   } finally {
-    itemLoading.value = false
+    if (seq === itemSeq) itemLoading.value = false
   }
 }
+
+watch(selectedEnv, () => {
+  if (selected.value) void loadItems()
+})
 
 function pick(ns: GovNamespace) {
   if (ns.namespace === selected.value) return
@@ -68,11 +154,11 @@ async function loadServices() {
 
 /* ---------------------------------------------------------------- 命名空间 */
 const nsVisible = ref(false)
-const nsForm = reactive({ namespace: '', env: '', desc: '' })
+const nsForm = reactive({ namespace: '', desc: '' })
 const nsSubmitting = ref(false)
 
 function openNamespace() {
-  Object.assign(nsForm, { namespace: '', env: '', desc: '' })
+  Object.assign(nsForm, { namespace: '', desc: '' })
   nsVisible.value = true
 }
 
@@ -83,12 +169,11 @@ async function submitNamespace() {
   }
   nsSubmitting.value = true
   try {
-    await govconfigApi.createNamespace({ ...nsForm })
+    await govconfigApi.createNamespace({ namespace: nsForm.namespace.trim(), desc: nsForm.desc })
     ElMessage.success(t('已创建'))
     nsVisible.value = false
-    await loadNamespaces()
     selected.value = nsForm.namespace.trim()
-    await loadItems()
+    await loadNamespaces()
   } finally {
     nsSubmitting.value = false
   }
@@ -97,7 +182,7 @@ async function submitNamespace() {
 async function removeNamespace(ns: GovNamespace) {
   try {
     await ElMessageBox.confirm(
-      t('删除命名空间「{ns}」会连同其中的配置项一起移除，已发布的版本记录保留。确定继续？', {
+      t('删除命名空间「{ns}」会连同其中的全部环境配置项一起移除，已发布的版本记录保留。确定继续？', {
         ns: ns.namespace,
       }),
       t('删除命名空间'),
@@ -144,7 +229,7 @@ function openCreateItem() {
   itemVisible.value = true
 }
 
-function openEditItem(row: GovConfigItem) {
+function openEditItem(row: DisplayItem) {
   editingKey.value = row.key
   Object.assign(itemForm, {
     key: row.key,
@@ -167,8 +252,12 @@ async function submitItem() {
   }
   itemSubmitting.value = true
   try {
-    await govconfigApi.saveItems(selected.value, [{ ...itemForm }])
-    ElMessage.success(t('已保存，需发布后才会下发'))
+    await govconfigApi.saveItems(selected.value, selectedEnv.value, [{ ...itemForm }])
+    ElMessage.success(
+      selectedEnv.value
+        ? t('已保存到 {env} 环境，需发布后才会下发', { env: selectedEnv.value })
+        : t('已保存，需发布后才会下发'),
+    )
     itemVisible.value = false
     await loadItems()
   } finally {
@@ -176,9 +265,15 @@ async function submitItem() {
   }
 }
 
-async function removeItem(row: GovConfigItem) {
+async function removeItem(row: DisplayItem) {
+  const message = selectedEnv.value
+    ? t('删除 {env} 环境的配置「{key}」？删除后该键回落基础值，发布后生效。', {
+        env: selectedEnv.value,
+        key: row.key,
+      })
+    : t('删除基础配置「{key}」？各环境未覆盖的键将不再下发，发布后生效。', { key: row.key })
   try {
-    await ElMessageBox.confirm(t('删除配置项「{key}」？发布后会从数据面移除。', { key: row.key }), t('删除配置'), {
+    await ElMessageBox.confirm(message, t('删除配置'), {
       type: 'error',
       confirmButtonText: t('删除'),
       cancelButtonText: t('取消'),
@@ -199,13 +294,15 @@ const releases = ref<GovReleaseView[]>([])
 
 const activeRelease = computed(() => releases.value.find((r) => r.status === 'active'))
 
-async function loadReleases() {
+async function loadReleases(seq?: number) {
   if (!selected.value) {
     releases.value = []
     return
   }
   try {
-    releases.value = await govconfigApi.releases(selected.value)
+    const list = await govconfigApi.releases(selected.value, selectedEnv.value)
+    if (seq !== undefined && seq !== itemSeq) return
+    releases.value = list
   } catch {
     releases.value = []
   }
@@ -219,7 +316,11 @@ function openPublish() {
 async function doPublish() {
   publishing.value = true
   try {
-    const rel = await govconfigApi.publish({ namespace: selected.value, note: publishNote.value })
+    const rel = await govconfigApi.publish({
+      namespace: selected.value,
+      env: selectedEnv.value,
+      note: publishNote.value,
+    })
     ElMessage.success(t('已发布 r{rev}', { rev: rel.revision }))
     publishVisible.value = false
     await loadReleases()
@@ -244,7 +345,7 @@ async function rollback(row: GovReleaseView) {
 }
 
 onMounted(async () => {
-  await loadServices()
+  await Promise.all([loadServices(), loadEnvs()])
   await loadNamespaces()
 })
 </script>
@@ -255,7 +356,7 @@ onMounted(async () => {
       <div>
         <h1 class="page-title">{{ $t('配置中心') }}</h1>
         <p class="page-desc">
-          {{ $t('给接入治理面的服务下发配置：按命名空间管理，发布后由订阅方按版本号拉取；密钥类配置加密存储，下发前解密。Tenon 自身的运行参数不在这里') }}
+          {{ $t('给接入治理面的服务下发配置：按命名空间管理，可按环境（app.env）覆盖同键取值，发布后由订阅方按版本号拉取；密钥类配置加密存储，下发前解密。Tenon 自身的运行参数不在这里') }}
         </p>
       </div>
       <div class="page-actions">
@@ -286,7 +387,6 @@ onMounted(async () => {
           >
             <div class="ns-main">
               <span class="ns-name mono">{{ ns.namespace }}</span>
-              <el-tag v-if="ns.env" size="small" effect="plain">{{ ns.env }}</el-tag>
             </div>
             <span class="ns-desc">{{ ns.desc || $t('无描述') }}</span>
             <el-button
@@ -307,9 +407,36 @@ onMounted(async () => {
       <!-- 配置项 -->
       <div class="right">
         <div class="card">
+          <div class="env-bar">
+            <span class="env-label">{{ $t('环境') }}</span>
+            <el-radio-group v-model="selectedEnv" size="small">
+              <el-radio-button value="">{{ $t('默认（所有环境）') }}</el-radio-button>
+              <el-radio-button v-for="e in envTabs" :key="e" :value="e">{{ e.toUpperCase() }}</el-radio-button>
+            </el-radio-group>
+            <el-select
+              v-model="customEnv"
+              class="env-add"
+              size="small"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              :placeholder="$t('其他环境')"
+              @change="applyCustomEnv"
+            >
+              <el-option v-for="e in extraEnvOptions" :key="e" :label="e" :value="e" />
+            </el-select>
+            <span class="hint">
+              {{ selectedEnv
+                ? $t('仅 app.env={env} 的服务生效，未覆盖的键继承默认', { env: selectedEnv })
+                : $t('基础值对所有环境生效；切到某个环境可覆盖同键') }}
+            </span>
+          </div>
+
           <div class="toolbar">
             <div class="toolbar-left">
               <span class="ns-current mono">{{ selected || $t('未选择') }}</span>
+              <el-tag v-if="selectedEnv" size="small" effect="plain">{{ selectedEnv.toUpperCase() }}</el-tag>
               <span class="hint">
                 {{ $t('{n} 项配置 · {enc} 项加密 · {scoped} 项限定作用域', {
                   n: items.length,
@@ -328,19 +455,28 @@ onMounted(async () => {
             </div>
           </div>
 
-          <el-table v-loading="itemLoading" :data="items" row-key="id">
+          <div v-if="selectedEnv && !ownItems.length && baseItems.length" class="env-tip">
+            {{ $t('当前环境尚未覆盖任何键，下表全部继承默认值；点「覆盖」可为本环境设置不同值。') }}
+          </div>
+
+          <el-table v-loading="itemLoading" :data="items" row-key="key">
             <el-table-column :label="$t('键')" min-width="200">
               <template #default="{ row }">
                 <span class="mono key">{{ row.key }}</span>
                 <el-tag v-if="row.encrypted" size="small" type="warning" effect="plain" class="tag">
                   {{ $t('加密') }}
                 </el-tag>
+                <el-tag v-if="row.inherited" size="small" type="info" effect="plain" class="tag">
+                  {{ $t('继承默认') }}
+                </el-tag>
               </template>
             </el-table-column>
 
             <el-table-column :label="$t('值')" min-width="240">
               <template #default="{ row }">
-                <span class="mono val" :class="{ masked: row.encrypted }">{{ row.value || '—' }}</span>
+                <span class="mono val" :class="{ masked: row.encrypted, inherited: row.inherited }">
+                  {{ row.value || '—' }}
+                </span>
               </template>
             </el-table-column>
 
@@ -368,14 +504,21 @@ onMounted(async () => {
               </template>
             </el-table-column>
 
-            <el-table-column label="" width="130" align="right" fixed="right">
+            <el-table-column label="" width="150" align="right" fixed="right">
               <template #default="{ row }">
-                <el-button v-perm="'configcenter:config:update'" link type="primary" @click="openEditItem(row)">
-                  {{ $t('编辑') }}
-                </el-button>
-                <el-button v-perm="'configcenter:config:update'" link type="danger" @click="removeItem(row)">
-                  {{ $t('删除') }}
-                </el-button>
+                <template v-if="row.inherited">
+                  <el-button v-perm="'configcenter:config:update'" link type="primary" @click="openEditItem(row)">
+                    {{ $t('覆盖') }}
+                  </el-button>
+                </template>
+                <template v-else>
+                  <el-button v-perm="'configcenter:config:update'" link type="primary" @click="openEditItem(row)">
+                    {{ $t('编辑') }}
+                  </el-button>
+                  <el-button v-perm="'configcenter:config:update'" link type="danger" @click="removeItem(row)">
+                    {{ $t('删除') }}
+                  </el-button>
+                </template>
               </template>
             </el-table-column>
 
@@ -388,7 +531,11 @@ onMounted(async () => {
         <div class="card">
           <div class="card-head">
             <h3>{{ $t('发布历史') }}</h3>
-            <span class="hint">{{ $t('回滚会生成新版本号，不会让数据面拒绝应用') }}</span>
+            <span class="hint">
+              {{ selectedEnv
+                ? $t('仅显示 {env} 环境的发布记录；回滚只影响该环境的配置。', { env: selectedEnv.toUpperCase() })
+                : $t('仅显示基础层的发布记录；各个环境有各自的发布历史。') }}
+            </span>
           </div>
           <el-table :data="releases" size="small" row-key="id">
             <el-table-column :label="$t('版本')" width="90">
@@ -445,9 +592,6 @@ onMounted(async () => {
         <el-form-item :label="$t('命名空间')" required>
           <el-input v-model="nsForm.namespace" :placeholder="$t('如 order / payment，不含空格与斜杠')" />
         </el-form-item>
-        <el-form-item :label="$t('环境')">
-          <el-input v-model="nsForm.env" :placeholder="$t('如 prod / staging')" />
-        </el-form-item>
         <el-form-item :label="$t('描述')">
           <el-input v-model="nsForm.desc" :placeholder="$t('选填')" />
         </el-form-item>
@@ -468,6 +612,15 @@ onMounted(async () => {
       destroy-on-close
     >
       <el-form ref="itemRef" :model="itemForm" :rules="itemRules" label-position="top">
+        <el-form-item :label="$t('生效环境')">
+          <el-tag effect="plain">{{ envLabel(selectedEnv) }}</el-tag>
+          <span class="field-hint inline">
+            {{ selectedEnv
+              ? $t('只覆盖当前环境，未覆盖的键继承默认；其它环境不受影响')
+              : $t('基础值对所有环境生效，各环境可单独覆盖') }}
+          </span>
+        </el-form-item>
+
         <div class="form-grid">
           <el-form-item :label="$t('键')" prop="key">
             <el-input v-model="itemForm.key" :disabled="Boolean(editingKey)" :placeholder="$t('如 db.maxOpen')" />
@@ -523,9 +676,14 @@ onMounted(async () => {
     <!-- 发布 -->
     <el-dialog v-model="publishVisible" :title="$t('发布配置')" width="520px" append-to-body>
       <p class="dlg-desc">
-        {{ $t('把命名空间「{ns}」的当前内容发布为一个新版本，数据面在一个轮询周期内完成热更新。', {
-          ns: selected,
-        }) }}
+        {{ selectedEnv
+          ? $t('把命名空间「{ns}」在 {env} 环境的覆盖配置发布为新版本，数据面在一个轮询周期内完成热更新。', {
+              ns: selected,
+              env: selectedEnv.toUpperCase(),
+            })
+          : $t('把命名空间「{ns}」的基础配置发布为新版本（对所有环境生效），数据面在一个轮询周期内完成热更新。', {
+              ns: selected,
+            }) }}
       </p>
       <el-form label-position="top">
         <el-form-item :label="$t('备注')">
@@ -576,6 +734,32 @@ onMounted(async () => {
 .hint {
   font-size: 11.5px;
   color: var(--ink-400);
+}
+
+.env-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 0;
+}
+
+.env-label {
+  font-size: 12px;
+  color: var(--ink-500);
+}
+
+.env-add {
+  width: 120px;
+}
+
+.env-tip {
+  margin: 0 16px 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  font-size: 12px;
+  color: var(--ink-500);
+  background: var(--ink-50, #f6f7f9);
 }
 
 .ns-list {
@@ -666,6 +850,10 @@ onMounted(async () => {
   &.masked {
     color: var(--ink-400);
     letter-spacing: 1px;
+  }
+
+  &.inherited {
+    color: var(--ink-500);
   }
 }
 

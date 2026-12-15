@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync/atomic"
 )
 
@@ -17,9 +18,42 @@ import (
 const (
 	PartRoute    = "route"
 	PartRegistry = "registry"
-	// PartConfigPrefix 后接命名空间，如 config:default。
+	// PartConfigPrefix 后接命名空间，如 config:default；
+	// 带环境覆盖时为 config:<namespace>@<env>。
 	PartConfigPrefix = "config:"
+	// ConfigEnvSep 分隔命名空间与环境。命名空间与环境标识都不允许 @，
+	// 解析无歧义。
+	ConfigEnvSep = "@"
 )
+
+// ConfigPartKey 返回命名空间（可带环境）对应的快照分区键与发布域。
+// env 为空表示所有环境共享的基础层。
+func ConfigPartKey(namespace, env string) string {
+	key := PartConfigPrefix + namespace
+	if env = strings.TrimSpace(env); env != "" {
+		key += ConfigEnvSep + env
+	}
+	return key
+}
+
+// ParseConfigPart 解析配置分区键，返回命名空间与环境（基础层为空）。
+func ParseConfigPart(key string) (namespace, env string, ok bool) {
+	if !strings.HasPrefix(key, PartConfigPrefix) {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(key, PartConfigPrefix)
+	if rest == "" {
+		return "", "", false
+	}
+	if i := strings.LastIndex(rest, ConfigEnvSep); i >= 0 {
+		ns, e := rest[:i], rest[i+1:]
+		if ns == "" || e == "" {
+			return "", "", false
+		}
+		return ns, e, true
+	}
+	return rest, "", true
+}
 
 // Snapshot 是一次完整的治理配置视图。
 //
@@ -39,13 +73,15 @@ type Part struct {
 
 // Route 是控制面编译后的转发规则。
 type Route struct {
-	ID       string            `json:"id"`
-	Name     string            `json:"name"`
-	Priority int               `json:"priority"`
-	Prefix   string            `json:"prefix"`
-	Methods  []string          `json:"methods,omitempty"`
-	Headers  map[string]string `json:"headers,omitempty"`
-	Query    map[string]string `json:"query,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Priority int    `json:"priority"`
+	// Host 是可选的主机匹配条件：空表示任意主机；支持精确域名与 *.example.com 通配子域。
+	Host    string            `json:"host,omitempty"`
+	Prefix  string            `json:"prefix"`
+	Methods []string          `json:"methods,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Query   map[string]string `json:"query,omitempty"`
 
 	Service string `json:"service"`
 	// Version 是"只转发到这个版本"，等价于只有一条 100% 的 Split。
@@ -111,10 +147,14 @@ type ConfigItem struct {
 	Service   string `json:"service,omitempty"`
 }
 
-// ConfigPayload 是一个命名空间的配置视图。
+// ConfigPayload 是一个命名空间（可带环境）的配置视图。
+//
+// Env 为空表示所有环境共享的基础层；非空是该环境的覆盖层，客户端按
+// 自身环境选择并叠在基础层之上。
 type ConfigPayload struct {
 	Rev       int64                 `json:"rev"`
 	Namespace string                `json:"namespace"`
+	Env       string                `json:"env,omitempty"`
 	Items     map[string]ConfigItem `json:"items"`
 }
 
@@ -212,9 +252,14 @@ func (s *Snapshot) Registry() (RegistryPayload, bool) {
 	return out, true
 }
 
-// Config 解码指定命名空间。
+// Config 解码指定命名空间的基础层（所有环境共享）。
 func (s *Snapshot) Config(namespace string) (ConfigPayload, bool) {
-	p, ok := s.Part(PartConfigPrefix + namespace)
+	return s.ConfigEnv(namespace, "")
+}
+
+// ConfigEnv 解码指定命名空间在指定环境下的配置视图，env 为空是基础层。
+func (s *Snapshot) ConfigEnv(namespace, env string) (ConfigPayload, bool) {
+	p, ok := s.Part(ConfigPartKey(namespace, env))
 	if !ok {
 		return ConfigPayload{}, false
 	}

@@ -1,6 +1,7 @@
 package gov
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -28,6 +29,9 @@ func SortRoutes(routes []Route) []Route {
 		if r.Prefix == "" {
 			continue
 		}
+		// 数据面收到的快照应已规范化；这里再兜底一次，保证手写/测试数据
+		// 里的大小写与空白不会让 Host 条件静默失效。
+		r.Host = strings.TrimSpace(strings.ToLower(r.Host))
 		if r.ID != "" {
 			if seen[r.ID] {
 				continue
@@ -82,16 +86,17 @@ func Compile(routes []Route) *CompiledRoutes {
 
 // Match 返回第一条命中的规则；没有命中返回 nil。
 //
-// 前缀从最具体到最泛逐级尝试，命中前缀后再按编译顺序检查方法/Header/Query。
+// 前缀从最具体到最泛逐级尝试，命中前缀后再按编译顺序检查 Host/方法/Header/Query。
 // 这保证 /api/v1/order/detail 优先于 /api/v1/order，而不会因为条件多就乱序。
-func (c *CompiledRoutes) Match(method, path string, header http.Header, query url.Values) *Route {
+// host 传请求的 Host（可带端口，会自动去掉端口并忽略大小写）。
+func (c *CompiledRoutes) Match(method, host, path string, header http.Header, query url.Values) *Route {
 	if c == nil {
 		return nil
 	}
 	for _, prefix := range candidatePrefixes(path) {
 		list := c.byPrefix[prefix]
 		for _, r := range list {
-			if r.match(method, header, query) {
+			if r.match(method, host, header, query) {
 				return r
 			}
 		}
@@ -111,7 +116,10 @@ func (c *CompiledRoutes) Len() int {
 	return n
 }
 
-func (r *Route) match(method string, header http.Header, query url.Values) bool {
+func (r *Route) match(method, host string, header http.Header, query url.Values) bool {
+	if !MatchHost(r.Host, host) {
+		return false
+	}
 	if len(r.Methods) > 0 {
 		ok := false
 		for _, m := range r.Methods {
@@ -188,6 +196,9 @@ func SplitTotal(splits []Split) int {
 
 func specificity(r *Route) int {
 	n := len(r.Methods)
+	if r.Host != "" {
+		n += 4
+	}
 	if len(r.Headers) > 0 {
 		n += len(r.Headers) * 2
 	}
@@ -195,6 +206,84 @@ func specificity(r *Route) int {
 		n += len(r.Query)
 	}
 	return n
+}
+
+// maxHostLen 是 Host 条件的长度上限（DNS 名称上限）。
+const maxHostLen = 253
+
+// NormalizeHost 规范化主机匹配条件。
+//
+// 空字符串表示"匹配任意主机"；非空时只接受域名或 IP，允许前置 "*." 表示
+// 匹配任意子域（*.example.com 匹配 a.example.com，不匹配 example.com）。
+// 不接受协议、端口、路径：Host 是独立维度，带端口会把请求 Host 与规则永远
+// 比不相等，而页面上看不出哪里错了。
+func NormalizeHost(raw string) (string, error) {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	if h == "" {
+		return "", nil
+	}
+	if len(h) > maxHostLen {
+		return "", fmt.Errorf("Host 过长（上限 %d 字符）", maxHostLen)
+	}
+	if strings.ContainsAny(h, "/\\?#@") {
+		return "", fmt.Errorf("Host 不能包含协议、路径或查询串")
+	}
+	if strings.Contains(h, ":") {
+		return "", fmt.Errorf("Host 不能包含端口或 IPv6 地址")
+	}
+	base := h
+	if strings.HasPrefix(h, "*.") {
+		base = strings.TrimPrefix(h, "*.")
+	}
+	if base == "" {
+		return "", fmt.Errorf("Host 通配符后必须有域名")
+	}
+	for _, label := range strings.Split(base, ".") {
+		if label == "" || len(label) > 63 {
+			return "", fmt.Errorf("Host 标签为空或过长")
+		}
+		if strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return "", fmt.Errorf("Host 标签不能以连字符开头或结尾")
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return "", fmt.Errorf("Host 只能包含字母、数字、连字符与点")
+			}
+		}
+	}
+	return h, nil
+}
+
+// MatchHost 判断请求 Host 是否命中规则主机（pattern 需已规范化）。
+func MatchHost(pattern, host string) bool {
+	if pattern == "" {
+		return true
+	}
+	h := hostOnly(host)
+	if h == "" {
+		return false
+	}
+	if strings.HasPrefix(pattern, "*.") {
+		suffix := pattern[1:] // ".example.com"
+		return len(h) > len(suffix) && strings.HasSuffix(h, suffix)
+	}
+	return h == pattern
+}
+
+// hostOnly 取请求 Host 的主机部分：小写、去端口与末尾点。
+func hostOnly(host string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return ""
+	}
+	if strings.HasPrefix(h, "[") {
+		if i := strings.IndexByte(h, ']'); i > 0 {
+			h = h[1:i]
+		}
+	} else if i := strings.LastIndexByte(h, ':'); i >= 0 {
+		h = h[:i]
+	}
+	return strings.TrimSuffix(h, ".")
 }
 
 // candidatePrefixes 生成从具体到泛化的前缀序列。

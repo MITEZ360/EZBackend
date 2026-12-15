@@ -24,6 +24,8 @@ export const useEnvironmentStore = defineStore('environment', () => {
   /** 页头徽标文案：拿不到时退回环境标识本身 */
   const label = computed(() => current.value?.name || current.value?.env || '')
   const color = computed(() => current.value?.color || '')
+  /** 站点显示名（配置中心基础信息的 app.name）：页面标题与登录页/侧栏品牌名共用 */
+  const siteName = computed(() => (current.value?.siteName ?? '').trim())
 
   /** 除本环境外还有几个可跳转目标，决定页头是否显示下拉箭头 */
   const switchable = computed(() => list.value.filter((e) => !e.current && e.url))
@@ -67,7 +69,7 @@ export const useEnvironmentStore = defineStore('environment', () => {
 
   return {
     current, list, currentLoaded, listLoaded, loading,
-    label, color, switchable,
+    label, color, siteName, switchable,
     loadCurrent, loadList, invalidate, jumpTo,
   }
 })

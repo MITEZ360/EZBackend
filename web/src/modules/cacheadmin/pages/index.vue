@@ -8,6 +8,7 @@ import type { CacheKey, CacheOverview } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { fmtBytes, fmtDuration } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
+import { confirmDanger } from '@/utils/confirm'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -159,26 +160,12 @@ async function flushNamespace(namespace: string, count: number) {
         n: count,
       })
     : t('将清空当前应用前缀下的全部缓存键（含登录会话与权限缓存），所有用户需要重新登录。该操作不可恢复，确定继续？')
-  try {
-    await ElMessageBox.confirm(tip, t('清空 {name}', { name: label }), {
-      type: 'warning',
-      confirmButtonText: t('确认清空'),
-      cancelButtonText: t('取消'),
-    })
-  } catch {
-    return
-  }
-  if (!namespace) {
-    try {
-      await ElMessageBox.confirm(
-        t('再次确认：清空全部缓存会立即让所有会话失效，请确保当前不是业务高峰。'),
-        t('高危操作'),
-        { type: 'error', confirmButtonText: t('仍然清空'), cancelButtonText: t('取消') },
-      )
-    } catch {
-      return
-    }
-  }
+  const ok = await confirmDanger({
+    title: t('清空 {name}', { name: label }),
+    message: tip,
+    confirmButtonText: t('确认清空'),
+  })
+  if (!ok) return
   try {
     const res = await cacheApi.flush(namespace)
     ElMessage.success(t('已清理 {n} 个缓存键', { n: res.deleted }))

@@ -6,6 +6,7 @@ import { Delete, RefreshRight, VideoPlay } from '@element-plus/icons-vue'
 import { cacheApi, clusterApi, logApi } from '@/api/ops'
 import type { ClusterNode } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { confirmDanger } from '@/utils/confirm'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -53,17 +54,14 @@ async function restart(scope: 'self' | 'all' | 'selected') {
     scope === 'all'
       ? t('全部在线节点（{n} 个）', { n: ids.length })
       : t('{n} 个节点', { n: ids.length })
-  try {
-    await ElMessageBox.confirm(
-      t('将重启{target}。重启会中断该节点上正在处理的请求，进程内未落库的状态会丢失，请确认当前不是业务高峰。', {
-        target,
-      }),
-      t('重启服务'),
-      { type: 'error', confirmButtonText: t('确认重启'), cancelButtonText: t('取消') },
-    )
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: t('重启服务'),
+    message: t('将重启{target}。重启会中断该节点上正在处理的请求，进程内未落库的状态会丢失，请确认当前不是业务高峰。', {
+      target,
+    }),
+    confirmButtonText: t('确认重启'),
+  })
+  if (!ok) return
   busy.value = true
   try {
     const cmd = await clusterApi.dispatch({
@@ -81,22 +79,22 @@ async function restart(scope: 'self' | 'all' | 'selected') {
   }
 }
 
-function restartLegacy() {
-  ElMessageBox.confirm(
-    t('当前部署未启用集群协同，将调用单节点重启接口。重启期间服务不可用约数秒，确定继续？'),
-    t('重启服务'),
-    { type: 'warning', confirmButtonText: t('确认重启'), cancelButtonText: t('取消') },
-  )
-    .then(async () => {
-      busy.value = true
-      try {
-        await clusterApi.dispatch({ action: 'restart', scope: 'selected', nodeIds: [nodeId.value] })
-        ElMessage.success(t('重启指令已下发'))
-      } finally {
-        busy.value = false
-      }
-    })
-    .catch(() => undefined)
+async function restartLegacy() {
+  const ok = await confirmDanger({
+    title: t('重启服务'),
+    message: t('当前部署未启用集群协同，将调用单节点重启接口。重启期间服务不可用约数秒，确定继续？'),
+    confirmButtonText: t('确认重启'),
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    await clusterApi.dispatch({ action: 'restart', scope: 'selected', nodeIds: [nodeId.value] })
+    ElMessage.success(t('重启指令已下发'))
+  } catch {
+    // 请求拦截器已提示错误
+  } finally {
+    busy.value = false
+  }
 }
 
 /* -------------------------------------------------------------- 缓存 */
@@ -136,15 +134,12 @@ async function flushCache() {
 /* -------------------------------------------------------------- 日志 */
 async function clearLogs(kind: 'login' | 'operation') {
   const label = kind === 'login' ? t('登录日志') : t('操作日志')
-  try {
-    await ElMessageBox.confirm(
-      t('将删除 {n} 天前的{label}，该操作不可恢复。确定继续？', { n: days.value, label }),
-      t('清理日志'),
-      { type: 'warning', confirmButtonText: t('确认清理'), cancelButtonText: t('取消') },
-    )
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: t('清理日志'),
+    message: t('将删除 {n} 天前的{label}，该操作不可恢复。确定继续？', { n: days.value, label }),
+    confirmButtonText: t('确认清理'),
+  })
+  if (!ok) return
   busy.value = true
   try {
     const res = kind === 'login' ? await logApi.clearLogins(days.value) : await logApi.clearOperations(days.value)

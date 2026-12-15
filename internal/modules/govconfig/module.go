@@ -1,12 +1,15 @@
 package govconfig
 
 import (
+	"context"
+
 	"go.uber.org/zap"
 
 	"github.com/MITEZ360/tenon/internal/govserver"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
+	"github.com/MITEZ360/tenon/pkg/configclient"
 	"github.com/MITEZ360/tenon/pkg/gov"
 )
 
@@ -48,6 +51,13 @@ func setup(c *modulekit.Context) error {
 	govSrv, _ := modulekit.Need[*govserver.Server](c, modulekit.TokenGovServer)
 	store := NewConfigStore(c.DB, c.Log, govSrv)
 	c.Provide(modulekit.TokenGovConfigStore, store)
+	// 预建运行参数命名空间：各项目共用这一个命名空间下发运行参数覆盖，
+	// 键的基础层对所有环境生效，按环境不同的值在同一命名空间下用环境列覆盖，
+	// 按服务区分用 <service>.runtime，省去每个环境手工建。
+	if err := store.EnsureNamespace(context.Background(), configclient.RuntimeNamespace,
+		"运行参数覆盖：键名取运行参数白名单，基础层对所有环境生效，按环境覆盖加环境列；项目专属值放 <service>.runtime"); err != nil {
+		c.Log.Warn("预建运行参数命名空间失败", zap.Error(err))
+	}
 
 	if gov.MasterKey() == "" {
 		// 没有主密钥不影响明文配置，但加密项会在保存时失败；提前说清楚，
@@ -56,8 +66,9 @@ func setup(c *modulekit.Context) error {
 			zap.String("hint", "导出 TENON_MASTER_KEY=<随机长字符串> 后重启"))
 	}
 
-	sh := NewStoreHandler(store)
+	sh := NewStoreHandler(store, c.Config.App.Env)
 	c.Authed(func(g *routekit.Router) {
+		g.GET("/gov/config/envs", routekit.Perm("configcenter:config:list"), sh.Envs)
 		g.GET("/gov/config/namespaces", routekit.Perm("configcenter:config:list"), sh.Namespaces)
 		g.POST("/gov/config/namespaces", routekit.Perm("configcenter:config:update"), sh.CreateNamespace)
 		g.DELETE("/gov/config/namespaces/:id", routekit.Perm("configcenter:config:update"), sh.DeleteNamespace)

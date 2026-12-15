@@ -26,6 +26,7 @@ import (
 
 // Route 是一条编译后的转发规则。
 type Route struct {
+	Host    string
 	Prefix  string
 	Service string
 	Targets []string
@@ -133,17 +134,28 @@ func compileRoutes(cfgRoutes []config.ProxyRoute) ([]*Route, error) {
 		if !strings.HasPrefix(p, "/") {
 			p = "/" + p
 		}
-		if seen[p] {
-			return nil, fmt.Errorf("micro.routes 存在重复前缀: %s", p)
+		host, err := gov.NormalizeHost(r.Host)
+		if err != nil {
+			return nil, fmt.Errorf("micro.routes.host 非法: %w", err)
 		}
-		seen[p] = true
+		key := host + "|" + p
+		if seen[key] {
+			return nil, fmt.Errorf("micro.routes 存在重复主机与前缀: %s", key)
+		}
+		seen[key] = true
 		svc := strings.TrimSpace(r.Service)
 		if svc == "" && len(r.Targets) == 0 {
 			return nil, fmt.Errorf("转发规则 %s 必须指定 service 或 targets", p)
 		}
-		routes = append(routes, &Route{Prefix: p, Service: svc, Targets: r.Targets, Strip: r.Strip})
+		routes = append(routes, &Route{Host: host, Prefix: p, Service: svc, Targets: r.Targets, Strip: r.Strip})
 	}
-	sort.Slice(routes, func(i, j int) bool { return len(routes[i].Prefix) > len(routes[j].Prefix) })
+	sort.SliceStable(routes, func(i, j int) bool {
+		if len(routes[i].Prefix) != len(routes[j].Prefix) {
+			return len(routes[i].Prefix) > len(routes[j].Prefix)
+		}
+		// 同前缀时带 Host 条件的规则优先于不限主机的兜底规则。
+		return routes[i].Host != "" && routes[j].Host == ""
+	})
 	return routes, nil
 }
 
@@ -180,7 +192,11 @@ func (g *Gateway) Routes() []string {
 	}
 	out := make([]string, 0, len(st.routes))
 	for _, r := range st.routes {
-		out = append(out, r.Prefix+" -> "+r.Service)
+		if r.Host != "" {
+			out = append(out, r.Host+" "+r.Prefix+" -> "+r.Service)
+		} else {
+			out = append(out, r.Prefix+" -> "+r.Service)
+		}
 	}
 	return out
 }
@@ -193,29 +209,38 @@ func (g *Gateway) Routes() []string {
 // 快照未就绪时（首次启动、控制面不可用且无本地快照）才用配置文件路由。
 func (g *Gateway) Handler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		st := g.state.Load()
-		// 判据是"快照是否就位"，不是"快照里有没有规则"：空路由表意味着运维把规则全部下线，必须以 404 表达出来，
-		// 而不是悄悄回落到配置文件继续转发。
-		if tbl := g.table.Load(); tbl != nil {
-			rt := tbl.matcher.Match(c.Request.Method, c.Request.URL.Path, c.Request.Header, c.Request.URL.Query())
-			if rt == nil {
-				response.Fail(c, errs.NotFound("接口不存在"))
-				return
-			}
-			g.serveGov(c, tbl, rt, st.transport)
-			return
-		}
-		if st == nil {
+		if !g.TryServe(c) {
 			response.Fail(c, errs.NotFound("接口不存在"))
-			return
 		}
-		rt := matchRoute(st.routes, c.Request.URL.Path)
-		if rt == nil {
-			response.Fail(c, errs.NotFound("接口不存在"))
-			return
-		}
-		g.serve(c, st, rt)
 	}
+}
+
+// TryServe 尝试按当前路由视图转发请求，没有命中任何规则时返回 false 且不写响应。
+//
+// 网关形态下非 /api 路径由引擎的 NoRoute 进入这里：命中 Host/路径规则的
+// 项目整站（页面、静态资源、API）原样转发给后端，未命中时由调用方回落到
+// 网关自带的控制台资源。
+func (g *Gateway) TryServe(c *gin.Context) bool {
+	st := g.state.Load()
+	// 判据是"快照是否就位"，不是"快照里有没有规则"：空路由表意味着运维把规则全部下线，必须以 404 表达出来，
+	// 而不是悄悄回落到配置文件继续转发。
+	if tbl := g.table.Load(); tbl != nil {
+		rt := tbl.matcher.Match(c.Request.Method, c.Request.Host, c.Request.URL.Path, c.Request.Header, c.Request.URL.Query())
+		if rt == nil {
+			return false
+		}
+		g.serveGov(c, tbl, rt, st.transport)
+		return true
+	}
+	if st == nil {
+		return false
+	}
+	rt := matchRoute(st.routes, c.Request.Host, c.Request.URL.Path)
+	if rt == nil {
+		return false
+	}
+	g.serve(c, st, rt)
+	return true
 }
 
 // ApplySnapshot 用新快照原子替换路由视图。
@@ -341,17 +366,20 @@ func (g *Gateway) inject(req *http.Request) {
 	}
 }
 
-// match 按最长前缀匹配转发规则。
-func (g *Gateway) match(path string) *Route {
+// match 按 Host 与最长前缀匹配静态转发规则。
+func (g *Gateway) match(host, path string) *Route {
 	st := g.state.Load()
 	if st == nil {
 		return nil
 	}
-	return matchRoute(st.routes, path)
+	return matchRoute(st.routes, host, path)
 }
 
-func matchRoute(routes []*Route, path string) *Route {
+func matchRoute(routes []*Route, host, path string) *Route {
 	for _, r := range routes {
+		if !gov.MatchHost(r.Host, host) {
+			continue
+		}
 		if path == r.Prefix || strings.HasPrefix(path, r.Prefix+"/") || r.Prefix == "/" {
 			return r
 		}

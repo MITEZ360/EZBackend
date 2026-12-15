@@ -32,6 +32,10 @@ const router = useRouter()
 const auth = useAuthStore()
 const env = useEnvironmentStore()
 
+/** 品牌名与首字图标跟随配置中心基础信息的 app.name；未取到或为空时回退默认品牌 */
+const brandName = computed(() => env.siteName || 'Tenon')
+const brandInitial = computed(() => brandName.value.slice(0, 1).toUpperCase())
+
 // 环境清单要登录后才能拉（含内网地址）；本环境标识在 App 里已经拉过，这里兜底再确认一次。
 onMounted(() => {
   env.loadCurrent()
@@ -133,9 +137,9 @@ watch(
   <div class="shell">
     <aside class="side" :class="{ mini }">
       <div class="brand">
-        <div class="logo">T</div>
+        <div class="logo">{{ brandInitial }}</div>
         <div v-show="!mini" class="brand-text">
-          <span class="brand-name">Tenon</span>
+          <span class="brand-name">{{ brandName }}</span>
           <span class="brand-sub">Admin Console</span>
         </div>
       </div>
@@ -286,6 +290,17 @@ watch(
   border-right: 1px solid var(--side-border);
   transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
+  /* 展开/折叠菜单时连续点击容易拖出文字选中高亮，导航区禁止选择文本 */
+  user-select: none;
+  -webkit-user-select: none;
+
+  :deep(.el-menu),
+  :deep(.el-menu-item),
+  :deep(.el-sub-menu__title),
+  :deep(.el-menu-tooltip__trigger) {
+    user-select: none;
+    -webkit-user-select: none;
+  }
 
   &.mini {
     width: var(--side-w-mini);
@@ -403,6 +418,8 @@ watch(
   background: transparent;
   color: var(--top-fg-mid);
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color 0.14s ease, color 0.14s ease;
 
   &:hover {

@@ -2,6 +2,8 @@ package configcenter
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -10,6 +12,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
+	cfgcli "github.com/MITEZ360/tenon/pkg/configclient"
 )
 
 func init() {
@@ -53,6 +56,46 @@ func setup(c *modulekit.Context) error {
 		return err
 	}
 	svc := NewService(c.DB, c.Config, c.Log)
+	// 治理面配置中心下发的运行参数覆盖本进程运行参数：
+	//   - 共享命名空间 runtime：对所有项目生效；
+	//   - 项目专属命名空间 <service>.runtime：只对本项目生效，同键优先于共享层；
+	//   - 每个命名空间里环境列等于本进程 app.env 的键覆盖基础层，其它环境不生效。
+	// 只有接入治理面（有快照通道）时才生效；独立运行的服务完全不受影响。
+	if hub, ok := modulekit.Optional[modulekit.SnapshotHub](c, modulekit.TokenGovSnapshots); ok {
+		service := c.Config.GovServiceName()
+		ownNS := cfgcli.ServiceRuntimeNamespace(service)
+		namespaces := []string{cfgcli.RuntimeNamespace}
+		if ownNS != "" {
+			namespaces = append(namespaces, ownNS)
+		}
+		cli := cfgcli.New(cfgcli.Config{Service: service, Env: c.Config.App.Env, Namespaces: namespaces, Logger: c.Log})
+		var mu sync.Mutex
+		shared := map[string]string{}
+		own := map[string]string{}
+		cli.OnChange(func(ns string, values map[string]string) {
+			mu.Lock()
+			switch ns {
+			case cfgcli.RuntimeNamespace:
+				shared = values
+			case ownNS:
+				own = values
+			}
+			merged := make(map[string]string, len(shared)+len(own))
+			for k, v := range shared {
+				merged[k] = v
+			}
+			for k, v := range own {
+				merged[k] = v
+			}
+			mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := svc.ApplyGovernance(ctx, merged); err != nil {
+				c.Log.Warn("配置中心运行参数覆盖应用失败", zap.Error(err))
+			}
+		})
+		c.OnStop(hub.Subscribe(cli.ApplySnapshot))
+	}
 	// 集群的配置下发指令直接调用它的热加载能力。
 	c.Provide(modulekit.TokenConfigCenter, svc)
 	c.Provide(modulekit.TokenConfigRuntime, configRuntime{svc})
