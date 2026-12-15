@@ -144,3 +144,42 @@ func TestGatewayUnknownPath(t *testing.T) {
 		t.Fatalf("未知路径应返回 404，实际 %d", resp.StatusCode)
 	}
 }
+
+// TestGatewayReload 热更新替换静态路由与重试配置：新规则立即生效，旧前缀
+// 不再兜底；非法配置必须整体拒绝并保留原规则。
+func TestGatewayReload(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok:" + r.URL.Path))
+	}))
+	defer backend.Close()
+
+	gw := newGW(t, config.Micro{Routes: []config.ProxyRoute{
+		{Prefix: "/api/v1", Targets: []string{backend.URL}},
+	}})
+	if resp, _ := do(t, gw, "/api/v1/ping"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("初始规则应转发成功，实际 %d", resp.StatusCode)
+	}
+
+	if err := gw.Reload(config.Micro{Routes: []config.ProxyRoute{
+		{Prefix: "/api/v2", Targets: []string{backend.URL}},
+	}, Retries: 1, Timeout: time.Second}, nil); err != nil {
+		t.Fatalf("合法配置重载失败: %v", err)
+	}
+	if resp, body := do(t, gw, "/api/v2/ping"); resp.StatusCode != http.StatusOK || body != "ok:/api/v2/ping" {
+		t.Fatalf("新规则应生效: %d %q", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, gw, "/api/v1/ping"); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("旧规则应下线，实际 %d", resp.StatusCode)
+	}
+
+	// 重复前缀属于非法配置：拒绝并保持旧视图
+	if err := gw.Reload(config.Micro{Routes: []config.ProxyRoute{
+		{Prefix: "/api/v2", Targets: []string{backend.URL}},
+		{Prefix: "/api/v2", Targets: []string{backend.URL}},
+	}}, nil); err == nil {
+		t.Fatal("重复前缀应被拒绝")
+	}
+	if resp, _ := do(t, gw, "/api/v2/ping"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("重载失败后旧规则应继续生效，实际 %d", resp.StatusCode)
+	}
+}

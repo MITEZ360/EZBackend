@@ -56,6 +56,12 @@ type Spec struct {
 	Menus []Menu
 	// Jobs 内置定时任务声明。关闭模块后不再补种，也不再执行。
 	Jobs []Job
+	// ConfigGroups 模块自带的运行参数分组（顺序、标题、说明）。
+	ConfigGroups []ConfigGroup
+	// Configs 模块自带的运行参数项：编进发行版且在 modules.enabled 里启用时
+	// 出现在管理端「运行参数」页面，支持校验与热更新；模块被裁掉时整项消失。
+	// 归属模块由 Register 自动填写，声明时不必写 Module。
+	Configs []ConfigItem
 
 	// Setup 装配模块：构造 service/handler，声明路由、任务实现与服务供给。
 	// 为 nil 表示该模块只有声明、没有运行期装配（纯数据模块）。
@@ -109,6 +115,31 @@ func Register(s Spec) {
 	defer mu.Unlock()
 	if _, ok := byName[s.Name]; ok {
 		panic("modulekit: 模块重复注册: " + s.Name)
+	}
+	// 运行参数项归属本模块，同时校验键非空与跨模块唯一。
+	existing := make(map[string]string)
+	for _, sp := range specs {
+		for _, it := range sp.Configs {
+			existing[it.Key] = sp.Name
+		}
+	}
+	seen := make(map[string]bool, len(s.Configs))
+	for i := range s.Configs {
+		it := &s.Configs[i]
+		if it.Key == "" {
+			panic("modulekit: 模块 " + s.Name + " 声明了空键的运行参数")
+		}
+		if it.Module != "" && it.Module != s.Name {
+			panic("modulekit: 模块 " + s.Name + " 的运行参数 " + it.Key + " 归属被写成 " + it.Module)
+		}
+		it.Module = s.Name
+		if owner, ok := existing[it.Key]; ok {
+			panic("modulekit: 运行参数 " + it.Key + " 重复声明: " + owner + " 与 " + s.Name)
+		}
+		if seen[it.Key] {
+			panic("modulekit: 模块 " + s.Name + " 重复声明运行参数 " + it.Key)
+		}
+		seen[it.Key] = true
 	}
 	byName[s.Name] = len(specs)
 	specs = append(specs, s)

@@ -74,9 +74,11 @@ type boot struct {
 	policyReg *routekit.Registry
 	policyRes *routekit.Resolver
 	govServer *govserver.Server
-	life      *lifecycle.State
-	engine    *gin.Engine
-	app       *App
+	// snapHub 把治理快照分发给订阅模块，由 assembleModules 创建、finalize 交给 App。
+	snapHub *snapshotHub
+	life    *lifecycle.State
+	engine  *gin.Engine
+	app     *App
 }
 
 // New 装配并返回应用实例。
@@ -407,6 +409,11 @@ func (b *boot) assembleModules() error {
 	b.govServer = govserver.New(b.db, b.cfg.Security.InternalToken, b.lg)
 	b.mods.Provide(modulekit.TokenGovServer, b.govServer)
 
+	// 治理快照广播中心：非网关形态的数据面只保留一条控制面订阅通道，
+	// 需要读取配置分区的模块（configclient）通过它登记回调，不各建连接。
+	b.snapHub = newSnapshotHub()
+	b.mods.Provide(modulekit.TokenGovSnapshots, b.snapHub)
+
 	// 依次装配模块。顺序由依赖图决定：被依赖的模块先 Setup 并 Provide 服务。
 	for _, spec := range b.registry.specs {
 		if spec.Setup == nil {
@@ -483,6 +490,7 @@ func (b *boot) finalize() error {
 		restartCh: make(chan struct{}, 1), Events: b.bus,
 		Instance: resolveInstanceID(b.cfg), Started: time.Now(),
 		Modules: b.registry.asSet(), mods: b.mods, Life: b.life,
+		snapHub: b.snapHub,
 	}
 	if b.stopWatch != nil {
 		// 停机时由 App.Shutdown 关闭监听；移交后 boot 不再持有。
@@ -513,6 +521,7 @@ func (b *boot) finalize() error {
 		return err
 	}
 	b.app.server = newServer(b.cfg, b.engine)
+	b.app.startGovClient()
 	b.app.logRuntime()
 	return nil
 }

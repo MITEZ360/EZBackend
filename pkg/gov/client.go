@@ -272,18 +272,22 @@ func (c *Client) reportApplied(rev int64) {
 	go c.sendHeartbeat(rev)
 }
 
-// sendHeartbeat 发一次心跳，并保证"后发的高版本"不会被"先发但迟到的低版本"覆盖。
+// sendHeartbeat 续约一次心跳并上报已应用版本。
 //
-// 连续应用多条快照时会并发发出多次回报，HTTP 完成顺序不受控；若不加约束，
-// 控制面最终留下的可能是旧版本，页面显示的配置版本会倒退。这里用一把锁把
-// 上报串起来，并丢弃低于已发出最高版本的回报：宁可少发一次，不发旧数据。
+// 连续应用多条快照时 reportApplied 与周期心跳可能并发，HTTP 完成顺序不受控；
+// 若不加约束，控制面最终留下的可能是旧版本，页面显示的配置版本会倒退。
+// 约束的是「版本」，不是「是否发送」：同版本也必须照发周期心跳，否则控制面
+// 过了 last_seen 阈值就会把在线实例判离线（数据面快照里实例消失、网关 503）。
+// 只有迟到的低版本回报才丢弃。
 func (c *Client) sendHeartbeat(rev int64) {
 	c.annMu.Lock()
 	defer c.annMu.Unlock()
-	if rev <= c.sent {
+	if rev < c.sent {
 		return
 	}
-	c.sent = rev
+	if rev > c.sent {
+		c.sent = rev
+	}
 	if err := c.post(announcePrefix+"/heartbeat", c.announceBody(rev)); err != nil {
 		c.log.Debug("实例心跳失败", zap.Error(err))
 	}

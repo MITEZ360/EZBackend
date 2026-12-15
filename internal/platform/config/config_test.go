@@ -322,3 +322,26 @@ func TestConsistencyFingerprint(t *testing.T) {
 		t.Fatal("nil 配置应返回空指纹")
 	}
 }
+
+// TestOnChangeCancel 注销回调后数量回到原值，重复注销不报错。
+func TestOnChangeCancel(t *testing.T) {
+	holder.mu.Lock()
+	before := len(holder.onApply)
+	holder.mu.Unlock()
+
+	cancel := OnChange(func(*Config) {})
+	holder.mu.Lock()
+	mid := len(holder.onApply)
+	holder.mu.Unlock()
+	if mid != before+1 {
+		t.Fatalf("注册后回调数应为 %d，实际 %d", before+1, mid)
+	}
+	cancel()
+	cancel()
+	holder.mu.Lock()
+	after := len(holder.onApply)
+	holder.mu.Unlock()
+	if after != before {
+		t.Fatalf("注销后回调数应回到 %d，实际 %d", before, after)
+	}
+}

@@ -278,7 +278,10 @@ func (s *ConfigStore) Publish(ctx context.Context, namespace, operator, note str
 	}
 	payloadItems := make(map[string]gov.ConfigItem, len(items))
 	for _, it := range items {
-		payloadItems[it.Key] = gov.ConfigItem{Value: it.Value, Type: it.Type, Encrypted: it.Encrypted}
+		payloadItems[it.Key] = gov.ConfigItem{
+			Value: it.Value, Type: it.Type, Encrypted: it.Encrypted,
+			Scope: it.Scope, Service: it.Service,
+		}
 	}
 
 	domain := gov.PartConfigPrefix + namespace
@@ -352,7 +355,10 @@ func (s *ConfigStore) Rollback(ctx context.Context, id, operator string) (*model
 		for key, item := range payload.Items {
 			if err := tx.Model(&model.GovConfigItem{}).
 				Where("namespace = ? AND key = ?", payload.Namespace, key).
-				Updates(map[string]any{"value": item.Value, "type": item.Type}).Error; err != nil {
+				Updates(map[string]any{
+					"value": item.Value, "type": item.Type,
+					"scope": item.Scope, "service": item.Service,
+				}).Error; err != nil {
 				return err
 			}
 		}

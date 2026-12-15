@@ -48,6 +48,10 @@ func init() {
 // 读取、按服务下发的配置在 govconfig 模块，两者刻意分开——一个属于运维
 // 控制台，一个属于治理面，不该被打包进同一个发行版开关。
 func setup(c *modulekit.Context) error {
+	// 先校验合并后的清单：组名重复、键重复、缺分组这类声明漂移在启动时拦住。
+	if err := validateSchema(); err != nil {
+		return err
+	}
 	svc := NewService(c.DB, c.Config, c.Log)
 	// 集群的配置下发指令直接调用它的热加载能力。
 	c.Provide(modulekit.TokenConfigCenter, svc)

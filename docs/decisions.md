@@ -337,3 +337,15 @@
 - **背景**：日志字段此前只对齐了 Data Model 的顶层字段（`body` / `severity_text` / `severity_number` / Resource），其余仍是自建名，接入真实采集端时逐条暴露：① 时间用 zap 的 ISO8601 编码器，偏移写作 `+0800`，Loki timestamp stage、Filebeat date 处理器、Collector `gotime` 布局的默认值都不认；② 采样器直接套 `NewSamplerWithOptions`，按「级别 + body」计数，Error 也按 1/100 丢；③ 访问日志是 `method/path/status/cost_ms/ip/ua`，SQL 日志是 `sql/elapsed/rows`，异常是 `error.type/error.stack_trace`，采集端要么写映射表，要么聚合规则全部匹配不到；④ K8s ConfigMap 与 compose 是 `TENON_LOG_CONSOLE=false` + 挂 `/app/logs`，日志留在容器内，节点采集器读不到、`kubectl logs` 为空；⑤ 日志里的口令、令牌、手机号没有任何进程内拦截。
 - **决定**：① 时间统一 RFC3339Nano；② Error 及以上绕过采样，采样参数暴露为 `log.sampling_initial` / `sampling_thereafter`，`initial=0` 即关闭；③ stdout 是容器唯一出口，`log.dir: ""` 关文件，且 `format: console` 只在 stdout 是终端时彩色，管道形态强制 JSON；④ 字段名一律用语义约定：访问日志 `http.*`、SQL `db.*`、异常 `exception.*`，语义约定没有对应属性的（限流桶、前端 page）保留自定义键，不硬套相近标准名；⑤ 脱敏放在进程内出口 core，敏感键名整值替换，`db.query.text` 把常量归一化为 `?`（与 pg_stat_statements 同口径）并截断到 4096 字符。
 - **后果**：接入采集端只需要配时间解析与 label 策略，不需要任何字段映射；采集端不可用时错误日志不会被采样吞掉，容器形态 `docker logs` / `kubectl logs` 直接可用。代价：`db.query.text` 丢失常量值，排查具体取值要去审计或复现；脱敏按敏感词命中键名，`session` 这类宽词会误伤同名计数类字段（已用「结尾匹配」把 `token_count`、`email_verified` 排除，但边界仍需在使用中收敛）；容器形态不再保留本地日志文件，节点采集器故障期间日志只有 runtime 的 json-file 轮转窗口。
+
+## #54　2026-12-15　配置中心统一为一个服务端 + 可选客户端 SDK
+
+- **背景**：代码里曾同时存在 `govconfig`（治理面「配置中心」，按命名空间/服务下发业务配置）与 `configcenter`（本地「运行参数」，管本进程 Config），两者都带“配置中心”字样，但从没有 Tenon 服务消费 `config:<ns>` 快照——实际部署时后者才是真正在生效的那个，容易误解成两个配置中心。同时，独立运行的服务不应该被要求连一个集中配置中心。
+- **决定**：① “配置中心”只指治理面的 `govconfig`（集中管理、按命名空间发布、随快照 `config:<ns>` 下发）；`configcenter` 改清定位为本进程的「运行参数」，不依赖治理面，独立运行可用。② 新增 `pkg/configclient` SDK：从快照的 `config:<ns>` 分区读配置、按 `scope`（global / service）与 `Namespaces` 白名单过滤、内容变化触发 `OnChange`，`Start` 可独立订阅（复用 `pkg/gov.Client` 的 SSE/轮询/本地快照），也可以由外部喂 `ApplySnapshot`。③ 新增可选模块 `configclient`（各发行版默认编入，无菜单/无接口）：把 SDK 注册为 `modulekit.TokenConfigClient`，经 `bootstrap` 的 `snapshotHub` 订阅治理快照；未配置 `gov.control_url` 或被 `modules.enabled` 剔除时不建连接，`Value(ns,key,fallback)` 返回默认值，服务独立运行。④ 服务端 `ConfigItem` 载荷补 `scope` / `service` 字段，由客户端过滤（同一命名空间快照对所有人保持同一指纹，304 语义不变）。
+- **后果**：Tenon 服务可选择性接入集中配置中心，业务模块用 `modulekit.Optional[modulekit.ConfigClient]` 读取并带默认值即可，不接入时完全是本地配置；运行参数仍以 `configcenter` 为唯一来源，`configclient` 不写运行参数，避免双来源。代价是快照 `config:<ns>` 载荷里仍包含所有服务的 service 作用域项（沿用内部令牌信任模型，靠客户端过滤），以及各产品模块数 +1（30 个可装配模块）。
+
+## #55　2026-12-15　运行参数改为声明式：模块自带配置项清单
+
+- **背景**：`configcenter/schema.go` 用一张静态大列表承载全部运行参数，业务模块专属项只能回主工程补；模块搬走或被裁剪后清单不会跟着动，靠 `Module` 字段手工标注隐藏。
+- **决定**：在 `modulekit.Spec` 增加 `ConfigGroups` 与 `Configs`，模块在 `init()` 注册时自带运行参数声明；结构类型 `ConfigItem` / `ConfigGroup` 定义在 `modulekit`，`configcenter` 通过类型别名复用同一份结构。`Register` 自动填写归属模块并校验键非空、模块内与跨模块键唯一；`configcenter` 启动时把 `coreItems` 与 `modulekit.All()` 的声明合并并校验（键唯一、分组已声明、类型非空），运行参数页面与保存白名单都基于合并结果。`news`、`maintenance`、`cluster`、`cnauth`、`recharge` 的 18 项迁回各自模块。
+- **后果**：模块自带配置项随模块编入/裁剪自动出现或消失，新增业务配置只需改自己的 `module.go` 与 `config.Config` 字段；模块未注册时项与空分组消失。`configcenter` 不再认识任何业务模块名，只保留框架级运行参数。键名与 `config.Config` 的对账测试放到 `catalog` 包，覆盖包含可选模块在内的全部模块。

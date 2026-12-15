@@ -386,7 +386,10 @@ func (s *Server) buildConfigs(ctx context.Context, rev int64, instanceID string)
 				}
 				val = plain
 			}
-			m[it.Key] = gov.ConfigItem{Value: val, Type: it.Type, Encrypted: it.Encrypted}
+			m[it.Key] = gov.ConfigItem{
+				Value: val, Type: it.Type, Encrypted: it.Encrypted,
+				Scope: it.Scope, Service: it.Service,
+			}
 		}
 		p, err := marshalPart(gov.ConfigPayload{Rev: rev, Namespace: ns.Namespace, Items: m})
 		if err != nil {

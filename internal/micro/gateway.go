@@ -38,22 +38,28 @@ type routeTable struct {
 	services map[string][]gov.Instance
 }
 
+// staticState 是配置文件提供的兜底视图：路由、注册表、重试与超时。
+// 治理快照未就位时使用；配置热更新通过整体替换该指针生效，读路径无锁。
+type staticState struct {
+	routes    []*Route
+	registry  discovery.Registry
+	retries   int
+	timeout   time.Duration
+	transport *http.Transport
+}
+
 // Gateway 是 API 网关。
 //
 // 路由有两个来源：治理面下发的快照（优先）与启动时读取的配置文件（兜底）。
 // 两者都编译成同一套执行结构，请求路径上没有分支判断。
 type Gateway struct {
-	routes    []*Route // 按前缀长度倒序，保证最长匹配
-	registry  discovery.Registry
-	balancer  *discovery.Balancer
-	govBal    *gov.Balancer
-	transport http.RoundTripper
-	log       *zap.Logger
-	retries   int
-	timeout   time.Duration
-	token     string
-	caller    string
-	table     atomic.Pointer[routeTable]
+	state    atomic.Pointer[staticState]
+	balancer *discovery.Balancer
+	govBal   *gov.Balancer
+	log      *zap.Logger
+	token    string
+	caller   string
+	table    atomic.Pointer[routeTable]
 }
 
 // New 根据配置构建网关。
@@ -65,23 +71,46 @@ func New(cfg config.Micro, registry discovery.Registry, internalToken, caller st
 	if log == nil {
 		log = zap.NewNop()
 	}
+	st, err := buildStaticState(cfg, registry)
+	if err != nil {
+		return nil, err
+	}
 	g := &Gateway{
-		registry: registry,
 		balancer: discovery.NewBalancer(5 * time.Second),
 		govBal:   gov.NewBalancer(5 * time.Second),
 		log:      log,
-		retries:  cfg.Retries,
-		timeout:  cfg.Timeout,
 		token:    internalToken,
 		caller:   caller,
 	}
-	if g.timeout <= 0 {
-		g.timeout = 5 * time.Second
+	g.state.Store(st)
+	return g, nil
+}
+
+// buildStaticState 校验并编译静态配置；失败时保留调用方原有状态。
+func buildStaticState(cfg config.Micro, registry discovery.Registry) (*staticState, error) {
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
 	}
-	if g.retries < 0 {
-		g.retries = 0
+	retries := cfg.Retries
+	if retries < 0 {
+		retries = 0
 	}
-	g.transport = &http.Transport{
+	routes, err := compileRoutes(cfg.Routes)
+	if err != nil {
+		return nil, err
+	}
+	return &staticState{
+		routes:    routes,
+		registry:  registry,
+		retries:   retries,
+		timeout:   timeout,
+		transport: newProxyTransport(timeout),
+	}, nil
+}
+
+func newProxyTransport(timeout time.Duration) *http.Transport {
+	return &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns:          512,
@@ -89,11 +118,14 @@ func New(cfg config.Micro, registry discovery.Registry, internalToken, caller st
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
 		ExpectContinueTimeout: time.Second,
-		ResponseHeaderTimeout: g.timeout,
+		ResponseHeaderTimeout: timeout,
 	}
+}
 
+func compileRoutes(cfgRoutes []config.ProxyRoute) ([]*Route, error) {
+	routes := make([]*Route, 0, len(cfgRoutes))
 	seen := make(map[string]bool)
-	for _, r := range cfg.Routes {
+	for _, r := range cfgRoutes {
 		p := strings.TrimSpace(r.Prefix)
 		if p == "" {
 			return nil, errors.New("micro.routes.prefix 不能为空")
@@ -109,16 +141,45 @@ func New(cfg config.Micro, registry discovery.Registry, internalToken, caller st
 		if svc == "" && len(r.Targets) == 0 {
 			return nil, fmt.Errorf("转发规则 %s 必须指定 service 或 targets", p)
 		}
-		g.routes = append(g.routes, &Route{Prefix: p, Service: svc, Targets: r.Targets, Strip: r.Strip})
+		routes = append(routes, &Route{Prefix: p, Service: svc, Targets: r.Targets, Strip: r.Strip})
 	}
-	sort.Slice(g.routes, func(i, j int) bool { return len(g.routes[i].Prefix) > len(g.routes[j].Prefix) })
-	return g, nil
+	sort.Slice(routes, func(i, j int) bool { return len(routes[i].Prefix) > len(routes[j].Prefix) })
+	return routes, nil
+}
+
+// Reload 用新的配置与注册表替换静态路由、超时与重试。
+//
+// 构造新状态成功后才交换指针，失败时旧路由继续生效；调用方负责关闭传入的
+// registry（失败时网关不会接管它）。旧的注册表在交换后自动关闭。
+func (g *Gateway) Reload(cfg config.Micro, registry discovery.Registry) error {
+	st, err := buildStaticState(cfg, registry)
+	if err != nil {
+		return err
+	}
+	old := g.state.Swap(st)
+	if old != nil && old.registry != nil && old.registry != registry {
+		_ = old.registry.Close()
+	}
+	g.log.Info("网关静态配置已重新加载",
+		zap.Int("routes", len(st.routes)), zap.Duration("timeout", st.timeout), zap.Int("retries", st.retries))
+	return nil
+}
+
+// Close 关闭当前注册表。
+func (g *Gateway) Close() {
+	if st := g.state.Load(); st != nil && st.registry != nil {
+		_ = st.registry.Close()
+	}
 }
 
 // Routes 返回已注册的转发规则描述，用于启动日志与监控展示。
 func (g *Gateway) Routes() []string {
-	out := make([]string, 0, len(g.routes))
-	for _, r := range g.routes {
+	st := g.state.Load()
+	if st == nil {
+		return nil
+	}
+	out := make([]string, 0, len(st.routes))
+	for _, r := range st.routes {
 		out = append(out, r.Prefix+" -> "+r.Service)
 	}
 	return out
@@ -132,8 +193,8 @@ func (g *Gateway) Routes() []string {
 // 快照未就绪时（首次启动、控制面不可用且无本地快照）才用配置文件路由。
 func (g *Gateway) Handler() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 判据是"快照是否就位"，不是"快照里有没有规则"：
-		// 空路由表意味着运维把规则全部下线，必须以 404 表达出来，
+		st := g.state.Load()
+		// 判据是"快照是否就位"，不是"快照里有没有规则"：空路由表意味着运维把规则全部下线，必须以 404 表达出来，
 		// 而不是悄悄回落到配置文件继续转发。
 		if tbl := g.table.Load(); tbl != nil {
 			rt := tbl.matcher.Match(c.Request.Method, c.Request.URL.Path, c.Request.Header, c.Request.URL.Query())
@@ -141,15 +202,19 @@ func (g *Gateway) Handler() gin.HandlerFunc {
 				response.Fail(c, errs.NotFound("接口不存在"))
 				return
 			}
-			g.serveGov(c, tbl, rt)
+			g.serveGov(c, tbl, rt, st.transport)
 			return
 		}
-		rt := g.match(c.Request.URL.Path)
+		if st == nil {
+			response.Fail(c, errs.NotFound("接口不存在"))
+			return
+		}
+		rt := matchRoute(st.routes, c.Request.URL.Path)
 		if rt == nil {
 			response.Fail(c, errs.NotFound("接口不存在"))
 			return
 		}
-		g.serve(c, rt)
+		g.serve(c, st, rt)
 	}
 }
 
@@ -181,7 +246,7 @@ func (g *Gateway) ApplySnapshot(snap *gov.Snapshot) error {
 }
 
 // serveGov 按快照规则转发；重试只在响应未写出时进行。
-func (g *Gateway) serveGov(c *gin.Context, tbl *routeTable, rt *gov.Route) {
+func (g *Gateway) serveGov(c *gin.Context, tbl *routeTable, rt *gov.Route, transport http.RoundTripper) {
 	list := g.candidates(rt, tbl.services[rt.Service])
 	if len(list) == 0 {
 		response.Fail(c, errs.Unavailable("服务 "+rt.Service+" 无可用实例"))
@@ -204,7 +269,7 @@ func (g *Gateway) serveGov(c *gin.Context, tbl *routeTable, rt *gov.Route) {
 			return
 		}
 		failed := false
-		proxy := g.newProxyFor(rt, ins.Addr)
+		proxy := g.newProxyFor(rt, ins.Addr, transport)
 		proxy.ErrorHandler = func(_ http.ResponseWriter, _ *http.Request, e error) {
 			failed = true
 			lastErr = e
@@ -231,13 +296,13 @@ func (g *Gateway) serveGov(c *gin.Context, tbl *routeTable, rt *gov.Route) {
 	response.Fail(c, errs.Unavailable(msg))
 }
 
-func (g *Gateway) newProxyFor(rt *gov.Route, addr string) *httputil.ReverseProxy {
+func (g *Gateway) newProxyFor(rt *gov.Route, addr string, transport http.RoundTripper) *httputil.ReverseProxy {
 	u, err := url.Parse("http://" + stripScheme(addr))
 	if err != nil {
 		u = &url.URL{Scheme: "http"}
 	}
 	return &httputil.ReverseProxy{
-		Transport: g.transport,
+		Transport: transport,
 		Director: func(req *http.Request) {
 			req.URL.Scheme = u.Scheme
 			req.URL.Host = u.Host
@@ -278,7 +343,15 @@ func (g *Gateway) inject(req *http.Request) {
 
 // match 按最长前缀匹配转发规则。
 func (g *Gateway) match(path string) *Route {
-	for _, r := range g.routes {
+	st := g.state.Load()
+	if st == nil {
+		return nil
+	}
+	return matchRoute(st.routes, path)
+}
+
+func matchRoute(routes []*Route, path string) *Route {
+	for _, r := range routes {
 		if path == r.Prefix || strings.HasPrefix(path, r.Prefix+"/") || r.Prefix == "/" {
 			return r
 		}
@@ -287,17 +360,17 @@ func (g *Gateway) match(path string) *Route {
 }
 
 // serve 带重试地转发请求；重试仅发生在响应未写出时。
-func (g *Gateway) serve(c *gin.Context, rt *Route) {
-	retries := retriesFor(c.Request, g.retries)
+func (g *Gateway) serve(c *gin.Context, st *staticState, rt *Route) {
+	retries := retriesFor(c.Request, st.retries)
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {
-		instance, err := g.pick(c.Request.Context(), rt)
+		instance, err := g.pick(c.Request.Context(), st, rt)
 		if err != nil {
 			response.Fail(c, errs.Unavailable("服务不可用: "+err.Error()))
 			return
 		}
 		failed := false
-		proxy := g.newProxy(rt, instance.URL("http"))
+		proxy := g.newProxy(rt, instance.URL("http"), st.transport)
 		proxy.ErrorHandler = func(_ http.ResponseWriter, _ *http.Request, e error) {
 			failed = true
 			lastErr = e
@@ -326,13 +399,13 @@ func (g *Gateway) serve(c *gin.Context, rt *Route) {
 }
 
 // newProxy 构造单次请求使用的反向代理，复用底层连接池。
-func (g *Gateway) newProxy(rt *Route, target string) *httputil.ReverseProxy {
+func (g *Gateway) newProxy(rt *Route, target string, transport http.RoundTripper) *httputil.ReverseProxy {
 	u, err := url.Parse(target)
 	if err != nil {
 		u = &url.URL{Scheme: "http"}
 	}
 	return &httputil.ReverseProxy{
-		Transport: g.transport,
+		Transport: transport,
 		Director: func(req *http.Request) {
 			req.URL.Scheme = u.Scheme
 			req.URL.Host = u.Host
@@ -368,7 +441,7 @@ func (g *Gateway) newProxy(rt *Route, target string) *httputil.ReverseProxy {
 }
 
 // pick 选择目标实例。
-func (g *Gateway) pick(ctx context.Context, rt *Route) (discovery.Instance, error) {
+func (g *Gateway) pick(ctx context.Context, st *staticState, rt *Route) (discovery.Instance, error) {
 	if len(rt.Targets) > 0 {
 		list := make([]discovery.Instance, 0, len(rt.Targets))
 		for _, t := range rt.Targets {
@@ -383,10 +456,10 @@ func (g *Gateway) pick(ctx context.Context, rt *Route) (discovery.Instance, erro
 		}
 		return discovery.Instance{}, fmt.Errorf("规则 %s 未配置可用目标", rt.Prefix)
 	}
-	if g.registry == nil {
+	if st.registry == nil {
 		return discovery.Instance{}, errors.New("未配置服务发现")
 	}
-	list, err := g.registry.Resolve(ctx, rt.Service)
+	list, err := st.registry.Resolve(ctx, rt.Service)
 	if err != nil {
 		return discovery.Instance{}, err
 	}

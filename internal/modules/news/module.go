@@ -43,6 +43,13 @@ func init() {
 			{Name: "清理过期资讯", Cron: "15 * * * *", Handler: "news.cleanup", Params: `{}`,
 				Remark: "每小时清理超过 news.retention_days 的资讯；任务参数可单独覆盖天数"},
 		},
+		ConfigGroups: []modulekit.ConfigGroup{
+			{Name: "news", Label: "资讯", Desc: "资讯保留窗口", Order: 80},
+		},
+		Configs: []modulekit.ConfigItem{
+			{Key: "news.retention_days", Group: "news", Name: "资讯保留天数", Type: "int",
+				Desc: "超期资讯由清理任务物理删除，0 表示使用任务参数", Default: "7", Restart: true, Min: modulekit.Num(0)},
+		},
 		Setup: setup,
 		Sync:  Sync,
 	})

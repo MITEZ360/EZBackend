@@ -466,3 +466,39 @@ func isCode(err error, code int) bool {
 	var e *errs.Error
 	return errors.As(err, &e) && e.Code == code
 }
+
+// TestCheckSQLiteSingleNode SQLite 下检测到其它活跃节点应拒绝启动；
+// 过期节点或 MySQL 驱动不受影响，避免单机重启被历史节点记录误伤。
+func TestCheckSQLiteSingleNode(t *testing.T) {
+	db := newTestDB(t, true)
+	cfg := testCfg()
+	cfg.DB.Driver = "sqlite"
+	cfg.Runtime.InstanceID = "node-b"
+	svc := NewService(db, cfg, zap.NewNop(), &stubCfgSvc{}, nil)
+
+	if err := svc.CheckSQLiteSingle(context.Background()); err != nil {
+		t.Fatalf("空表时不应拦截: %v", err)
+	}
+	now := time.Now()
+	if err := db.Create(&model.ClusterNode{ID: "node-a", Name: "a", Host: "10.0.0.1", Port: 9000,
+		Status: StatusOnline, StartedAt: now, LastSeen: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := svc.CheckSQLiteSingle(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "node-a") || !strings.Contains(err.Error(), "MySQL") {
+		t.Fatalf("存在活跃节点时应给出可操作报错，实际: %v", err)
+	}
+	// 节点下线超过两倍离线阈值后不再视为“同时在线”，重启本机应放行
+	if err := db.Model(&model.ClusterNode{}).Where("id = ?", "node-a").
+		Update("last_seen", now.Add(-3*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.CheckSQLiteSingle(context.Background()); err != nil {
+		t.Fatalf("过期节点不应阻塞启动: %v", err)
+	}
+	// 换 MySQL 后即使有活跃节点也放行
+	cfg.DB.Driver = "mysql"
+	if err := svc.CheckSQLiteSingle(context.Background()); err != nil {
+		t.Fatalf("非 SQLite 驱动不应拦截: %v", err)
+	}
+}

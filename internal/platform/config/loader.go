@@ -20,12 +20,18 @@ import (
 // 这样所有持有 *Config 的组件（认证、文件、监控等）无需重新装配即可
 // 读到新值。代价是字段写入与业务读取之间没有锁保护，只适用于
 // 标量/短字符串这类可以整体替换的字段（本文件注册的覆盖项满足该条件）。
+type onChangeEntry struct {
+	id uint64
+	fn func(*Config)
+}
+
 type Holder struct {
 	mu        sync.RWMutex
 	cfg       *Config
 	path      string
 	overrides map[string]any
-	onApply   []func(*Config)
+	onApply   []onChangeEntry
+	nextID    uint64
 }
 
 var holder = &Holder{}
@@ -64,7 +70,10 @@ func Apply(overrides map[string]any) (*Config, error) {
 		cfg = holder.cfg
 	}
 	holder.overrides = overrides
-	cbs := append([]func(*Config){}, holder.onApply...)
+	cbs := make([]func(*Config), 0, len(holder.onApply))
+	for _, e := range holder.onApply {
+		cbs = append(cbs, e.fn)
+	}
 	holder.mu.Unlock()
 	for _, cb := range cbs {
 		cb(cfg)
@@ -166,11 +175,26 @@ func Get() *Config {
 	return holder.cfg
 }
 
-// OnChange 注册配置热更新回调。
-func OnChange(fn func(*Config)) {
+// OnChange 注册配置热更新回调，返回注销函数。
+//
+// 注销用于装配失败回滚与测试重复装配：回调持有运行中的组件指针，
+// 不注销会让旧实例被配置变更事件反复调用。
+func OnChange(fn func(*Config)) (cancel func()) {
 	holder.mu.Lock()
-	holder.onApply = append(holder.onApply, fn)
+	holder.nextID++
+	id := holder.nextID
+	holder.onApply = append(holder.onApply, onChangeEntry{id: id, fn: fn})
 	holder.mu.Unlock()
+	return func() {
+		holder.mu.Lock()
+		defer holder.mu.Unlock()
+		for i := range holder.onApply {
+			if holder.onApply[i].id == id {
+				holder.onApply = append(holder.onApply[:i], holder.onApply[i+1:]...)
+				return
+			}
+		}
+	}
 }
 
 // Watch 监听配置文件变更并热更新，返回停止监听的函数（可重复调用）。
@@ -258,7 +282,10 @@ func reloadFromFile(path string) {
 		*holder.cfg = *cfg
 		cfg = holder.cfg
 	}
-	cbs := append([]func(*Config){}, holder.onApply...)
+	cbs := make([]func(*Config), 0, len(holder.onApply))
+	for _, e := range holder.onApply {
+		cbs = append(cbs, e.fn)
+	}
 	holder.mu.Unlock()
 	for _, cb := range cbs {
 		cb(cfg)

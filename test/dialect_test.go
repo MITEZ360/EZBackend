@@ -16,10 +16,10 @@ import (
 )
 
 // dialectRow 是跨方言契约测试用的最小模型，字段覆盖本框架最易出方言差异的几类：
-//  - EpochMs int64：重现「PG 上 INTEGER 装不下 epoch 毫秒、SQLite 却正常」的坑
-//  - Meta JSON：JSON/文本序列化
-//  - Enabled bool：布尔列
-//  - Code 唯一索引：唯一约束与冲突行为
+//   - EpochMs int64：重现「PG 上 INTEGER 装不下 epoch 毫秒、SQLite 却正常」的坑
+//   - Meta JSON：JSON/文本序列化
+//   - Enabled bool：布尔列
+//   - Code 唯一索引：唯一约束与冲突行为
 type dialectRow struct {
 	ID      uint64 `gorm:"primaryKey;autoIncrement"`
 	Code    string `gorm:"size:64;not null;uniqueIndex"`

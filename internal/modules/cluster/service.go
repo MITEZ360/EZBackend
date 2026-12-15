@@ -110,6 +110,36 @@ func (s *Service) Mode() string {
 	return "cluster"
 }
 
+// CheckSQLiteSingle 阻止 SQLite 跑在多节点模式。
+//
+// cluster 通过共享数据库协调节点，SQLite 只允许单写入者：两台机器同时连
+// 同一个 SQLite 文件（共享盘）会在并发写时锁库甚至损坏。启动时查最近仍活跃
+// 的其它节点，发现就直接失败并给出可操作的提示，而不是“能跑但偶发锁库”。
+func (s *Service) CheckSQLiteSingle(ctx context.Context) error {
+	if !s.cfg.Cluster.Enabled || !s.cfg.DB.IsSQLite() {
+		return nil
+	}
+	if !s.db.Migrator().HasTable(&model.ClusterNode{}) {
+		return nil
+	}
+	offline := s.cfg.Cluster.OfflineAfter
+	if offline <= 0 {
+		offline = 45 * time.Second
+	}
+	cutoff := time.Now().Add(-2 * offline)
+	var others []string
+	if err := s.db.WithContext(ctx).Model(&model.ClusterNode{}).
+		Where("id <> ? AND last_seen >= ?", s.nodeID, cutoff).
+		Pluck("id", &others).Error; err != nil {
+		return err
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	return fmt.Errorf("SQLite 不支持多节点共用（检测到其它在线节点 %s）；请改用 MySQL/PostgreSQL 后重启，详见 docs/deploy.md 扩机清单",
+		strings.Join(others, "、"))
+}
+
 // Start 登记本节点并启动后台循环：心跳、指令领取、配置版本同步。
 func (s *Service) Start(ctx context.Context) {
 	if !s.cfg.Cluster.Enabled {

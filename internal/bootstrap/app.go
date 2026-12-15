@@ -68,6 +68,8 @@ type App struct {
 	Life *lifecycle.State
 	// govCli 是数据面订阅控制面的客户端，停机第一步用它自我摘流。
 	govCli *gov.Client
+	// snapHub 把治理快照分发给订阅模块（仅非网关形态）。
+	snapHub *snapshotHub
 }
 
 // RequestRestart 由管理端运维接口调用，触发进程原地重启。
@@ -115,6 +117,11 @@ func resolveInstanceID(cfg *config.Config) string {
 	return fmt.Sprintf("%s-%d", host, os.Getpid())
 }
 
+// govServiceName 返回数据面在服务目录里的名字（解析规则见 config.GovServiceName）。
+func govServiceName(cfg *config.Config) string {
+	return cfg.GovServiceName()
+}
+
 // announceOf 组装数据面自注册参数。
 //
 // 实例标识取 host:port 而不是 hostname-pid：注册信息要跨重启保持稳定，
@@ -131,12 +138,8 @@ func announceOf(cfg *config.Config) *gov.AnnounceConfig {
 			host = "127.0.0.1"
 		}
 	}
-	service := strings.TrimSpace(cfg.Gov.ServiceName)
-	if service == "" {
-		service = "tenon-gateway"
-	}
 	return &gov.AnnounceConfig{
-		Service:    service,
+		Service:    govServiceName(cfg),
 		InstanceID: fmt.Sprintf("%s:%d", host, cfg.Server.Port),
 		Host:       host,
 		Port:       cfg.Server.Port,
@@ -144,6 +147,58 @@ func announceOf(cfg *config.Config) *gov.AnnounceConfig {
 		Zone:       cfg.Cluster.Name,
 		Labels:     map[string]string{"mode": cfg.Micro.Mode},
 	}
+}
+
+// newGovClient 为数据面装配治理客户端。
+//
+// 网关、单体与领域服务走同一套客户端：订阅快照（用于回报配置版本），按
+// gov.announce 自注册与心跳，停机时由 App.Shutdown 调 Drain 摘流。
+// gov.enabled=false 或未配置 control_url 时返回 nil（纯静态形态）。
+func newGovClient(cfg *config.Config, lg *zap.Logger, onApply func(*gov.Snapshot)) *gov.Client {
+	if !cfg.Gov.Enabled || strings.TrimSpace(cfg.Gov.ControlURL) == "" {
+		return nil
+	}
+	return gov.NewClient(gov.ClientConfig{
+		BaseURL:      cfg.Gov.ControlURL,
+		Token:        cfg.Security.InternalToken,
+		InstanceID:   resolveInstanceID(cfg),
+		Service:      govServiceName(cfg),
+		PollInterval: cfg.Gov.PollInterval,
+		SnapshotFile: cfg.Gov.SnapshotFile,
+		OnApply:      onApply,
+		Announce:     announceOf(cfg),
+		Logger:       lg,
+	})
+}
+
+// startGovClient 启动非网关形态的治理面接入：订阅快照以回报配置版本、按
+// gov.announce 自注册心跳，停机由 Shutdown 里的 drainFromControlPlane 摘流。
+// 未配置 control_url 时什么都不做（纯静态形态）。
+func (a *App) startGovClient() {
+	var onApply func(*gov.Snapshot)
+	if a.snapHub != nil {
+		onApply = a.snapHub.publish
+	}
+	gc := newGovClient(a.Cfg, a.Log, onApply)
+	if gc == nil {
+		return
+	}
+	a.bg, a.stopBg = context.WithCancel(context.Background())
+	gc.Start(a.bg)
+	// 首次拉取失败但本地快照存在时，gov.Client 不会触发 OnApply；补发一次
+	// 让订阅模块（configclient）能用本地快照里的配置启动。
+	if a.snapHub != nil {
+		if snap := gc.Snapshot(); snap != nil {
+			a.snapHub.publish(snap)
+		}
+	}
+	a.govCli = gc
+	a.Log.Info("治理面接入已启动",
+		zap.String("control", a.Cfg.Gov.ControlURL),
+		zap.String("service", govServiceName(a.Cfg)),
+		zap.Bool("announce", a.Cfg.Gov.Announce),
+		zap.Duration("poll", a.Cfg.Gov.PollInterval),
+		zap.String("snapshot", a.Cfg.Gov.SnapshotFile))
 }
 
 // Run 启动服务并阻塞，收到信号后优雅停机。
@@ -320,26 +375,14 @@ func newGateway(cfg *config.Config, lg *zap.Logger) (*App, error) {
 	// 数据面订阅控制面快照。控制面地址为空时保持纯静态路由，
 	// 这样只有 config.gateway.yaml 也能跑起来。
 	var govClient *gov.Client
-	if cfg.Gov.Enabled && strings.TrimSpace(cfg.Gov.ControlURL) != "" {
-		announce := announceOf(cfg)
-		govClient = gov.NewClient(gov.ClientConfig{
-			BaseURL:      cfg.Gov.ControlURL,
-			Token:        cfg.Security.InternalToken,
-			InstanceID:   resolveInstanceID(cfg),
-			Service:      cfg.Gov.ServiceName,
-			PollInterval: cfg.Gov.PollInterval,
-			SnapshotFile: cfg.Gov.SnapshotFile,
-			OnApply:      func(s *gov.Snapshot) { _ = gw.ApplySnapshot(s) },
-			Announce:     announce,
-			Logger:       lg,
-		})
+	if govClient = newGovClient(cfg, lg, func(s *gov.Snapshot) { _ = gw.ApplySnapshot(s) }); govClient != nil {
 		govClient.Start(bg)
 		deps.GovReload = govClient.Reload
 		lg.Info("治理快照订阅已启动",
 			zap.String("control", cfg.Gov.ControlURL),
 			zap.Duration("poll", cfg.Gov.PollInterval),
 			zap.String("snapshot", cfg.Gov.SnapshotFile))
-		if announce != nil {
+		if announce := announceOf(cfg); announce != nil {
 			lg.Info("数据面自注册已启用",
 				zap.String("service", announce.Service), zap.String("instance", announce.InstanceID),
 				zap.String("addr", fmt.Sprintf("%s:%d", announce.Host, announce.Port)))
@@ -347,10 +390,26 @@ func newGateway(cfg *config.Config, lg *zap.Logger) (*App, error) {
 	}
 
 	engine := router.New(deps)
+	// 配置文件改动后自动重建静态路由/注册表/超时重试，改规则或后端地址不用重启。
+	// 注册表按新配置重建；校验失败保留旧网关状态并关闭新建的注册表。
+	cancelHot := config.OnChange(func(c *config.Config) {
+		next, err := discovery.New(c.Micro.Registry.Type, c.Micro.Registry.Endpoints,
+			c.Micro.Registry.DNSSuffix, c.Micro.Registry.Interval)
+		if err != nil {
+			lg.Warn("网关配置热更新失败：服务发现初始化失败", zap.Error(err))
+			return
+		}
+		if err := gw.Reload(c.Micro, next); err != nil {
+			_ = next.Close()
+			lg.Warn("网关配置热更新失败，保留旧配置", zap.Error(err))
+			return
+		}
+	})
+	stopWatch := config.Watch()
 	app := &App{
 		Cfg: cfg, Log: lg, Engine: engine, Gateway: gw, Started: time.Now(),
 		bg: bg, stopBg: stopBg, Life: life, govCli: govClient,
-		closers: []func(){func() { _ = reg.Close() }},
+		closers: []func(){cancelHot, stopWatch, gw.Close},
 	}
 	app.server = newServer(cfg, engine)
 

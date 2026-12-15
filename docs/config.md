@@ -419,7 +419,7 @@ TENON_GATEWAY_ROUTES="/api/v1=tenon-core,/uploads=tenon-file"
 | `control_url` | 空 | 控制面地址，必须是 `http(s)://host[:port]`，写错启动即失败 |
 | `poll_interval` | `5s` | SSE 断连后的兜底轮询；要求 ≥ `100ms`（写裸数字会被当成纳秒） |
 | `snapshot_file` | `data/gov-snapshot.json` | 本地快照，控制面不可用时靠它启动 |
-| `service_name` | `tenon-gateway` | 数据面在服务目录里的名字（标识符，≤64） |
+| `service_name` | 空 | 数据面在服务目录里的名字（标识符，≤64）；留空时网关取 `tenon-gateway`，单体/领域服务取 `tenon-core` |
 | `self_service` | `tenon-core` | 控制面自身登记用的服务名（标识符，≤64） |
 | `announce` | `true` | 是否把自己注册为实例 |
 | `advertise_addr` | 空 | 对外声明的主机名；留空取主机名 |
@@ -443,7 +443,7 @@ TENON_GATEWAY_ROUTES="/api/v1=tenon-core,/uploads=tenon-file"
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `modules.enabled` | `[]` | 空表示全部启用；非空时作为白名单，只启用列出的模块。也可在管理端「配置中心 → 业务模块」勾选 |
+| `modules.enabled` | `[]` | 空表示全部启用；非空时作为白名单，只启用列出的模块。也可在管理端「运维中心 → 运行参数」勾选 |
 
 - **依赖自动补齐**：启用某模块时会自动启用它依赖的模块（`news` → `apikey` + `job`，
   `user` → `role` → `menu`，`cluster` → `configcenter`）。
@@ -474,7 +474,7 @@ TENON_GATEWAY_ROUTES="/api/v1=tenon-core,/uploads=tenon-file"
 
 ### 在管理端调整
 
-`运维中心 → 配置中心 → 业务模块` 提供逐个模块的勾选开关，不需要改文件：
+`运维中心 → 运行参数` 提供逐个模块的勾选开关，不需要改文件：
 
 - **优先级**：管理端保存的值写进覆盖表，优先级高于配置文件（见第 13 节）。
   想让配置文件重新生效，点该区域的「恢复配置文件值」删掉覆盖行。
@@ -535,10 +535,10 @@ Go 里裁剪有两条独立路径，别混在一起：
 
 | 产品包 | 产物 | 模块数 | 定位 |
 | --- | --- | --- | --- |
-| `internal/distribution/tenon` | `bin/tenon` | 27 | 默认版：后台 + 运维 + 会员/资讯/服务治理 |
-| `internal/distribution/base` | `bin/tenon-base` | 19 | 基础版：只有后台管理与运维 |
-| `internal/distribution/gov` | `bin/tenon-gov` | 21 | 治理面：Base + 注册发现/动态路由/治理面配置中心 |
-| `internal/distribution/content` | `bin/tenon-content` | 21 | 内容中台：Base + 资讯推送/查询 + 开放密钥 |
+| `internal/distribution/tenon` | `bin/tenon` | 28 | 默认版：后台 + 运维 + 会员/资讯/服务治理 |
+| `internal/distribution/base` | `bin/tenon-base` | 20 | 基础版：只有后台管理与运维 |
+| `internal/distribution/gov` | `bin/tenon-gov` | 23 | 治理面：Base + 注册发现/动态路由/配置中心/集群协同 |
+| `internal/distribution/content` | `bin/tenon-content` | 22 | 内容中台：Base + 资讯推送/查询 + 开放密钥 |
 
 ```bash
 make modules          # 看有哪些模块、谁依赖谁；+ 为默认产品不含
@@ -603,7 +603,8 @@ Tenon Base 1.0.0 (b864f62 2026-11-25T13:40:14Z)
 不另设发行版开关。
 
 `make dist-gov` 产物 `bin/tenon-gov`，发行版名 `Gov`：Base 的后台能力 +
-`registry` `route` `govconfig`（治理面配置中心），去掉 `routemanage`，共 21 个模块。
+`registry` `route` `govconfig`（配置中心）`cluster`（集群协同），再加 Base 也有的
+`configcenter`（运行参数）`configclient`（配置中心客户端），去掉 `routemanage`，共 23 个模块。
 它是一台可独立部署的治理控制台，配套配置
 `configs/config.gov.yaml`（端口 9020、库 `data/tenon-gov.db`、`gov.self_service: tenon-gov`），
 详见 [governance.md](governance.md) §12.1。
@@ -738,10 +739,31 @@ n, ok := modulekit.Optional[modulekit.Notifier](c, modulekit.TokenNotify)
    谁都不需要就什么都不加（`catalog` 里可留一份，供 `make modules` 列出）；
 4. 写完。`bootstrap`、`router`、`seed` 都不用改。
 
-配置项仍集中在 `internal/modules/configcenter/schema.go`，每一项带 `Module` 归属：
-模块没编进发行版时，该项连同空分组一起隐藏，不会留下"改了不生效"的输入框。
-这是下一步要下沉的部分：模块应能自报 `Schema() []Item`，否则模块搬走了、
-它的配置项还得回主工程改。
+运行参数采用**声明式模块自带清单**：模块在 `modulekit.Spec` 里通过
+`ConfigGroups` 与 `Configs` 自报分组和配置项（结构定义在
+`internal/platform/modulekit/config.go`），`configcenter` 只保留框架自身的
+`coreItems`（基础、安全、限流、日志、存储、令牌、邮件、模块开关），启动时把
+内置项与已注册模块的声明合并后统一校验：
+
+```go
+modulekit.Register(modulekit.Spec{
+    Name: "mybiz",
+    ConfigGroups: []modulekit.ConfigGroup{
+        {Name: "mybiz", Label: "我的业务", Desc: "业务参数", Order: 130},
+    },
+    Configs: []modulekit.ConfigItem{
+        {Key: "mybiz.enabled", Group: "mybiz", Name: "启用功能", Type: "bool",
+            Default: "false", Hot: true},
+    },
+})
+```
+
+- 归属模块由 `Register` 自动填为模块名；模块未编进发行版时，该项连同空分组
+  一起隐藏，不会留下"改了不生效"的输入框。
+- 键名必须是 `config.Config` 对应的点分路径（`internal/distribution/catalog` 的测试会遍历全部模块反射对账，
+  写错键名直接失败）；保存入口只接受合并后清单里的键。
+- 启动装配时还校验键唯一、分组已声明、类型非空，模块声明漂移会阻断启动。
+- 声明项不随模块裁剪而残留：`Module` 字段指向未注册模块时 `available` 判为不可见。
 
 
 ---
@@ -756,7 +778,7 @@ n, ok := modulekit.Optional[modulekit.Notifier](c, modulekit.TokenNotify)
 
 1. **文件监听**：`config.Watch()` 监听配置文件，变更后重新解析、校验，
    原地覆盖全局配置并触发 `OnChange` 回调；管理端覆盖仍然优先。
-2. **配置中心**：`运维中心 → 配置中心` 修改后调用 `config.Apply`，
+2. **运行参数（本地配置）**：`运维中心 → 运行参数` 修改后调用 `config.Apply`，
    热项立即生效，不需要重启。
 
 热生效项：日志级别、登录安全策略（验证码、失败锁定、密码强度、单点登录）、

@@ -16,7 +16,7 @@ func TestSchemaKeysExistInConfig(t *testing.T) {
 	known := map[string]bool{}
 	collectConfigKeys(reflect.TypeOf(config.Config{}), "", known)
 
-	for _, it := range items {
+	for _, it := range allItems() {
 		// modules.enabled 在装配阶段由框架直接读原始配置，不落在 Config 结构体上。
 		if it.Key == KeyModules {
 			continue

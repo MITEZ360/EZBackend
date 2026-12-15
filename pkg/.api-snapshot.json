@@ -12,6 +12,20 @@
     "type Error struct",
     "type Options struct"
   ],
+  "pkg/configclient/configclient.go": [
+    "func (c *Client) ApplySnapshot(snap *gov.Snapshot)",
+    "func (c *Client) Get(namespace, key string) (string, bool)",
+    "func (c *Client) Namespaces() []string",
+    "func (c *Client) OnChange(fn ChangeFunc) (cancel func())",
+    "func (c *Client) Reload() error",
+    "func (c *Client) Start(ctx context.Context)",
+    "func (c *Client) Value(namespace, key, fallback string) string",
+    "func (c *Client) Values(namespace string) map[string]string",
+    "func New(cfg Config) *Client",
+    "type ChangeFunc = func(namespace string, values map[string]string)",
+    "type Client struct",
+    "type Config struct"
+  ],
   "pkg/discovery/balance.go": [
     "func (b *Balancer) Fail(instanceID string)",
     "func (b *Balancer) Pick(service string, list []Instance) (Instance, bool)",

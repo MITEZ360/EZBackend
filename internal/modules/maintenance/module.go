@@ -28,6 +28,15 @@ func init() {
 			{Name: "数据库备份", Cron: "0 2 * * *", Handler: "db.backup", Params: `{}`,
 				Remark: "每天 02:00 生成数据库快照，按 backup.retain 保留最近 N 份；backup.enabled=false 时跳过"},
 		},
+		ConfigGroups: []modulekit.ConfigGroup{
+			{Name: "backup", Label: "备份", Desc: "定时备份开关与保留策略", Order: 90},
+		},
+		Configs: []modulekit.ConfigItem{
+			{Key: "backup.enabled", Group: "backup", Name: "启用定时备份", Type: "bool",
+				Desc: "关闭后 db.backup 任务会跳过执行", Default: "true", Restart: true},
+			{Key: "backup.retain", Group: "backup", Name: "备份保留份数", Type: "int",
+				Desc: "未启用分档保留时按最近 N 份清理", Default: "7", Restart: true, Min: modulekit.Num(1)},
+		},
 		Setup: setup,
 	})
 }

@@ -348,6 +348,33 @@ func TestClientRegisterAndHeartbeat(t *testing.T) {
 	}
 }
 
+// TestClientHeartbeatRepeatsSameRevision 周期心跳与版本回报是两种语义：
+// 版本没变也必须继续发，否则控制面按 last_seen 阈值把实例判离线，
+// 数据面快照里实例消失、网关开始 503。只有乱序到达的低版本才丢弃。
+func TestClientHeartbeatRepeatsSameRevision(t *testing.T) {
+	f, srv := newFakeControl(t, 1)
+	c := newTestClient(t, srv, func(cfg *ClientConfig) {
+		cfg.Announce = &AnnounceConfig{
+			Service: "tenon-core", InstanceID: "inst-1", Host: "127.0.0.1", Port: 9001,
+		}
+	})
+	c.sendHeartbeat(2)
+	c.sendHeartbeat(2) // 同版本：周期续约必须发出
+	if got := f.heartbeats.Load(); got != 2 {
+		t.Fatalf("同版本心跳也应续约，期望 2 次，实际 %d", got)
+	}
+	c.sendHeartbeat(1) // 迟到的低版本：丢弃
+	if got := f.heartbeats.Load(); got != 2 {
+		t.Fatalf("迟到的低版本心跳应被丢弃，实际累计 %d", got)
+	}
+	f.mu.Lock()
+	rev := f.lastBody["configVersion"]
+	f.mu.Unlock()
+	if rev != float64(2) {
+		t.Fatalf("心跳版本应保持最高版本 2，实际 %v", rev)
+	}
+}
+
 // TestClientNoBaseURL 未配置控制面地址时报错而不是静默成功。
 func TestClientNoBaseURL(t *testing.T) {
 	c := NewClient(ClientConfig{Logger: zap.NewNop()})

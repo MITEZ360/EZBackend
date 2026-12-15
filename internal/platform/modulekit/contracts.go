@@ -49,6 +49,10 @@ const (
 	TokenConfigRuntime Token = "configruntime"
 	// TokenGovConfigStore 治理参数仓库（govconfig 模块提供）。
 	TokenGovConfigStore Token = "configstore"
+	// TokenConfigClient 配置中心客户端（configclient 模块提供）。
+	TokenConfigClient Token = "configclient"
+	// TokenGovSnapshots 治理快照订阅入口（bootstrap 提供，仅非网关形态）。
+	TokenGovSnapshots Token = "govsnapshots"
 	// TokenAPIKey 开放接口密钥服务（apikey 模块提供）。
 	TokenAPIKey Token = "apikey"
 	// TokenRegistry 服务注册表（registry 模块提供）。

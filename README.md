@@ -30,7 +30,7 @@
 | 资源占用 | 单二进制、纯 Go SQLite 驱动（零 CGO）、静态资源内嵌 | 空闲进程约 **26MB** 内存、**18** 个 goroutine |
 | 请求速度 | 权限点/字典/参数短时缓存、批量填充避免 N+1、预编译语句 | 列表接口约 **0.45ms**（SQLite，单核） |
 | 日志记录全 | Zap JSON 结构化日志 + 访问日志 + 慢请求 + 操作审计 + 登录日志 | 可落到 ELK/Loki，按 traceId 串联 |
-| 业务覆盖 | 29 个可装配模块、231 条 REST 接口、39 个控制台页面、6 个内置任务执行器 | 覆盖中小企业通用后台需求 |
+| 业务覆盖 | 30 个可装配模块、235 条 REST 接口、39 个控制台页面、6 个内置任务执行器 | 覆盖中小企业通用后台需求 |
 | 上线保障 | 版本化迁移与回滚、定时备份与校验恢复、Swagger 自动接口文档 | 发布流程可控，不靠手写脚本 |
 | 部署弹性 | `mono` / `gateway` / `service` 三种形态同一份代码 | 从 1 台机器平滑演进到微服务 |
 | 升级切换 | 控制面按版本加权分流 + 进程两阶段终止排空 | 灰度放量、秒级回滚，在途请求不中断 |
@@ -45,11 +45,11 @@
 <!-- stats:begin -->
 | 指标 | 数值 |
 | --- | --- |
-| 可装配模块 | 29 |
-| 默认发行版模块 | 27 |
-| Base 发行版模块 | 19 |
-| 治理面发行版模块 | 21 |
-| 内容发行版模块 | 21 |
+| 可装配模块 | 30 |
+| 默认发行版模块 | 28 |
+| Base 发行版模块 | 20 |
+| 治理面发行版模块 | 23 |
+| 内容发行版模块 | 22 |
 | REST 接口 | 235 |
 | 控制台页面 | 39 |
 <!-- stats:end -->
@@ -128,6 +128,7 @@ make swag-install && make docs                              # 重新生成 OpenA
 | 菜单 | 目录/菜单/按钮三级、导航树、权限点自动收集、拖拽排序字段 |
 | 字典 | 字典类型 + 字典项、前端 `PublicData` 一次性拉取、10 分钟缓存 |
 | 参数 | 分组键值配置、公开参数（登录页可读）、敏感值加密展示 |
+| 配置中心（可选接入） | 治理面按命名空间管理业务配置并发布；服务通过可选 `configclient` 模块/SDK 接入，按 global/service 作用域过滤并热更新；不接入时服务使用本地配置文件与运行参数独立运行 |
 | 公告 | 通知/公告/预警、置顶、发布状态 |
 | 环境标识 | 本环境名称与主题色（顶部色带 + 强调色）、可跳转环境清单（名称/IP/端口/配色）、页头一键切换；清单只存在数据库（`sys_environment`），在「环境设置」页维护；身份由 `app.env` 决定，本环境的端口与协议取自 `server` 配置，跨环境整站跳转 |
 | 外观 | 主题色（选一个基色，七级色阶与 Element Plus 主色阶运行时派生）、侧栏与顶栏四种风格（随界面/深色/主题色/自定义底色，文字与选中态按亮度自动配色）、圆角三档、深色/灰色/色弱；两层配置：管理员可把一套外观设为**系统默认**（登录页也生效），个人可各自覆盖，优先级 个人 > 系统默认 > 环境色 > 出厂色；环境色仍保留在徽标与顶部色带 |
@@ -154,7 +155,7 @@ make swag-install && make docs                              # 重新生成 OpenA
 │   ├── middleware/          # trace/日志/恢复/CORS/限流/审计/指标/鉴权鉴权点
 │   ├── micro/               # 网关：前缀路由 + 服务发现 + 按版本分流 + 重试 + 熔断
 │   ├── model/               # GORM 模型（用户/角色/菜单/部门/字典/参数/日志/任务/文件/消息）
-│   ├── modules/             # 29 个可装配模块，统一 service.go + handler.go
+│   ├── modules/             # 30 个可装配模块，统一 service.go + handler.go
 │   └── platform/            # 基础设施：config logger database cache authn authz crypto idgen httpx lifecycle
 ├── pkg/                     # 通用库：errs response query utils event client discovery version
 ├── web/                     # 管理控制台：Vue 3 + TS + Element Plus + Vite
@@ -202,7 +203,7 @@ make modules               # 列出可组装的模块与依赖（+ 表示默认�
 make check-dist            # 校验每个产品的模块依赖闭包
 make build-products        # 编译全部产品
 make dist-base             # Base 发行版：只要后台管理基础功能，产物 bin/tenon-base
-make dist-gov              # 治理面发行版：Base + 注册发现/动态路由/配置中心，产物 bin/tenon-gov
+make dist-gov              # 治理面发行版：Base + 注册发现/动态路由/配置中心/集群协同，产物 bin/tenon-gov
 make dist-content          # 内容资讯发行版：Base + 资讯推送/查询 + 开放密钥，产物 bin/tenon-content
 make dist                  # 四个产品全部构建（每个各自裁剪前端后回到全量）
 make help       # 查看全部目标
@@ -215,12 +216,12 @@ make help       # 查看全部目标
 | 范围 | 模块 |
 | --- | --- |
 | 人员与权限 | `auth` `user` `role` `dept` `menu` |
-| 字典与参数 | `dict` `config` `configcenter` |
+| 字典与参数 | `dict` `config` `configcenter` `configclient` |
 | 消息 | `message` `notice` |
 | 基础运维 | `audit` `monitor` `job` `file` `maintenance` `cacheadmin` `routemanage` |
 | 工作台 | `dashboard` |
 
-共 19 个模块（默认发行版 27 个模块）。不进 Base 二进制的模块：
+共 20 个模块（默认发行版 28 个模块）。不进 Base 二进制的模块：
 `news`（资讯）、`membership`（会员）、`recharge`（充值）、`cnauth`（自助注册与短信登录）、
 `apikey`（开放密钥）、`cluster`（集群协同）、`flow`（工作流）、`registry`/`route`（服务治理）。
 
@@ -240,18 +241,18 @@ make help       # 查看全部目标
 
 `make dist-gov` 产出 `bin/tenon-gov`，是一台可以独立部署、独立运营的治理控制台：
 Base 的全部后台能力（登录、用户、角色、菜单、审计、任务、备份、文件）都在，
-再加上服务治理三个模块。
+再加上服务治理与集群协同模块。
 
 | 范围 | 模块 |
 | --- | --- |
 | 后台基础 | 与 Base 相同，但**不含 `routemanage`**（静态路由清单，已被动态路由取代） |
 | 注册发现 | `registry` |
 | 动态路由 | `route` |
-| 配置中心 | `configcenter`（运行参数 + 业务配置发布/回滚） |
+| 配置中心 | `govconfig`（集中配置：按命名空间与服务下发）、`configclient`（服务侧可选接入 SDK）、`configcenter`（本进程运行参数） |
+| 集群协同 | `cluster`（节点心跳、批量重启与配置重载） |
 
-共 19 个模块、166 条路由。相比 Base 多出 `registry` 与 `route`（10 + 10 条接口），
-少掉 `routemanage`。业务模块（资讯、会员、充值、自助注册、开放密钥、工作流、集群协同）
-一个都不进二进制，对应接口直接 404。
+共 23 个模块。相比 Base 多出 `cluster`、`govconfig`、`registry`、`route`，少掉 `routemanage`。
+业务模块（资讯、会员、充值、自助注册、开放密钥、工作流）一个都不进二进制，对应接口直接 404。
 
 它自带一套独立的库与端口，与被治理的业务系统互不影响：
 
@@ -273,6 +274,11 @@ gov:
   control_url: "http://127.0.0.1:9020"
   service_name: "tenon-gateway"
 ```
+
+服务实例接入后按 `gov.service_name` 归组；`configclient` 模块（已随各发行版编入）自动
+从控制面快照读取本服务的业务配置，业务模块可通过 `modulekit.TokenConfigClient` 读取并订阅
+变更。不配置 `gov.control_url` 或 `modules.enabled` 去掉 `configclient` 时，服务不连接任何
+配置中心，使用本地配置文件与运行参数独立运行。
 
 治理面本身是控制面，`gov.enabled` 保持 `false`——它不需要订阅自己。
 

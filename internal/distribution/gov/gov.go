@@ -23,10 +23,14 @@ import (
 	_ "github.com/MITEZ360/tenon/internal/modules/audit"
 	_ "github.com/MITEZ360/tenon/internal/modules/cacheadmin"
 	_ "github.com/MITEZ360/tenon/internal/modules/configcenter"
+	// 配置中心客户端是可选能力：未配置治理控制面时不建连接，服务照常独立运行。
+	_ "github.com/MITEZ360/tenon/internal/modules/configclient"
 	_ "github.com/MITEZ360/tenon/internal/modules/file"
 	_ "github.com/MITEZ360/tenon/internal/modules/job"
 	_ "github.com/MITEZ360/tenon/internal/modules/maintenance"
 	_ "github.com/MITEZ360/tenon/internal/modules/monitor"
+	// 物理机多节点部署靠共享库登记节点、下发重启/配置重载；依赖 configcenter。
+	_ "github.com/MITEZ360/tenon/internal/modules/cluster"
 
 	// 消息。
 	_ "github.com/MITEZ360/tenon/internal/modules/message"

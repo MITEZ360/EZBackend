@@ -25,6 +25,15 @@ func init() {
 			{ID: "m_recharge_pay_config", Parent: "m_recharge", Name: "支付配置", Type: model.MenuButton,
 				Perm: "system:recharge:config"},
 		},
+		ConfigGroups: []modulekit.ConfigGroup{
+			// 渠道凭据在「充值订单 → 支付配置」里维护（独立加密存储、保存即生效），
+			// 这里只放总开关，避免两处配置打架。
+			{Name: "payment", Label: "支付", Desc: "在线支付总开关；渠道参数在充值订单页维护", Order: 120},
+		},
+		Configs: []modulekit.ConfigItem{
+			{Key: "payment.enabled", Group: "payment", Name: "启用在线支付", Type: "bool",
+				Desc: "总开关；渠道参数在充值订单页的支付配置里维护", Default: "false", Restart: true},
+		},
 		Setup: setup,
 		Sync:  syncDefaultPrices,
 	})

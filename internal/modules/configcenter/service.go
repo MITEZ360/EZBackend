@@ -81,8 +81,9 @@ func (s *Service) List(ctx context.Context) ([]GroupView, *DeployView, error) {
 	active := append([]string(nil), s.activeModules...)
 	activeSource := s.moduleSource
 	s.mu.Unlock()
-	groups := make([]GroupView, 0, len(groupMeta))
-	for _, g := range groupMeta {
+	groupsMeta := allGroups()
+	groups := make([]GroupView, 0, len(groupsMeta))
+	for _, g := range groupsMeta {
 		visible := itemsOf(g.Name)
 		// 整组配置项都不属于当前发行版时，连分组标题一起隐藏，
 		// 否则页面上会留下一个空分组。
@@ -193,8 +194,9 @@ func (s *Service) Save(ctx context.Context, updates []Update, operator string) (
 	}
 	ops := make([]op, 0, len(updates))
 	removes := 0
+	idx := itemIndex()
 	for _, u := range updates {
-		it, ok := itemIndex[u.Key]
+		it, ok := idx[u.Key]
 		if !ok {
 			return nil, errs.BadRequest(fmt.Sprintf("配置项 %s 不允许在管理端修改", u.Key))
 		}
@@ -334,7 +336,7 @@ func (s *Service) reload(ctx context.Context, verbose bool) (*Result, error) {
 		return nil, err
 	}
 	res := &Result{ConfigVersion: s.maxVersion(ctx), Applied: make([]string, 0, len(overrides))}
-	for _, it := range items {
+	for _, it := range allItems() {
 		if _, ok := overrides[it.Key]; ok && it.Hot {
 			res.Applied = append(res.Applied, it.Key)
 		}
@@ -371,9 +373,10 @@ func (s *Service) stored(ctx context.Context) (map[string]storedValue, error) {
 	if err := s.db.WithContext(ctx).Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	idx := itemIndex()
 	out := make(map[string]storedValue, len(rows))
 	for _, r := range rows {
-		if _, ok := itemIndex[r.Key]; !ok {
+		if _, ok := idx[r.Key]; !ok {
 			// 历史遗留或已下线的键直接忽略，避免把未知键塞进配置。
 			continue
 		}
@@ -393,9 +396,10 @@ func (s *Service) stored(ctx context.Context) (map[string]storedValue, error) {
 
 // overridesOf 把字符串值转成 viper 可接受的原生类型。
 func (s *Service) overridesOf(stored map[string]storedValue) (map[string]any, error) {
+	idx := itemIndex()
 	out := make(map[string]any, len(stored))
 	for k, v := range stored {
-		it, ok := itemIndex[k]
+		it, ok := idx[k]
 		if !ok {
 			continue
 		}

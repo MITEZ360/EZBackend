@@ -28,6 +28,17 @@ func init() {
 			{ID: "m_danger", Parent: "m_ops", Name: "危险操作", Type: model.MenuPage, Path: "/ops/danger",
 				Icon: "alert", Perm: "ops:danger:view", Sort: 12},
 		},
+		ConfigGroups: []modulekit.ConfigGroup{
+			{Name: "cluster", Label: "集群", Desc: "多节点协同与心跳", Order: 100},
+		},
+		Configs: []modulekit.ConfigItem{
+			{Key: "cluster.enabled", Group: "cluster", Name: "启用集群协同", Type: "bool",
+				Desc: "节点通过共享数据库登记心跳并领取运维指令；SQLite 部署自动退化为单机", Default: "true", Restart: true},
+			{Key: "cluster.advertise_addr", Group: "cluster", Name: "节点对外地址", Type: "string",
+				Desc: "如 10.0.0.12:9000，用于在节点列表里区分机器；留空时显示 hostname:port", Default: "", Restart: true},
+			{Key: "cluster.heartbeat", Group: "cluster", Name: "心跳间隔", Type: "duration",
+				Desc: "节点上报存活状态的间隔，离线判定为其 3 倍", Default: "15s", Restart: true},
+		},
 		Setup: setup,
 	})
 }
@@ -38,6 +49,9 @@ func setup(c *modulekit.Context) error {
 		return err
 	}
 	svc := NewService(c.DB, c.Config, c.Log, cfgSvc, c.Restart)
+	if err := svc.CheckSQLiteSingle(context.Background()); err != nil {
+		return err
+	}
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {

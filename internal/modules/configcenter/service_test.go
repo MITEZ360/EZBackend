@@ -44,7 +44,7 @@ func TestLookupReturnsCurrentValues(t *testing.T) {
 
 func TestLookupMissingKey(t *testing.T) {
 	// 部署类参数不在可编辑白名单内：lookup 能取到值，但保存入口必须拒绝。
-	if _, ok := itemIndex["db.dsn"]; ok {
+	if _, ok := itemIndex()["db.dsn"]; ok {
 		t.Fatal("db.dsn 不应出现在可管理清单中")
 	}
 	cfg := &config.Config{}
@@ -112,13 +112,16 @@ func TestHumanDuration(t *testing.T) {
 }
 
 func TestEveryItemHasGroup(t *testing.T) {
-	groups := make(map[string]bool, len(groupMeta))
-	for _, g := range groupMeta {
+	if err := validateSchema(); err != nil {
+		t.Fatalf("运行参数清单校验失败: %v", err)
+	}
+	groups := make(map[string]bool, len(coreGroups))
+	for _, g := range allGroups() {
 		groups[g.Name] = true
 	}
-	for _, it := range items {
+	for _, it := range allItems() {
 		if !groups[it.Group] {
-			t.Errorf("配置项 %s 的分组 %s 未在 groupMeta 中声明", it.Key, it.Group)
+			t.Errorf("配置项 %s 的分组 %s 未声明", it.Key, it.Group)
 		}
 		if it.Hot && it.Restart {
 			t.Errorf("配置项 %s 不能同时标记热生效与需重启", it.Key)
@@ -127,7 +130,7 @@ func TestEveryItemHasGroup(t *testing.T) {
 }
 
 func TestModuleSwitchItem(t *testing.T) {
-	it, ok := itemIndex["modules.enabled"]
+	it, ok := itemIndex()[KeyModules]
 	if !ok {
 		t.Fatal("模块开关必须可在管理端修改")
 	}
@@ -152,7 +155,7 @@ func TestModuleSwitchItem(t *testing.T) {
 }
 
 func TestValidateModuleList(t *testing.T) {
-	it := itemIndex[KeyModules]
+	it := itemIndex()[KeyModules]
 	if err := validate(it, "alpha,beta"); err != nil {
 		t.Fatalf("合法模块名应通过: %v", err)
 	}

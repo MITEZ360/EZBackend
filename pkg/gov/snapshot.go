@@ -99,10 +99,16 @@ type RegistryPayload struct {
 }
 
 // ConfigItem 是配置中心下发给进程的一项配置。
+//
+// Scope/Service 随载荷一起下发、由客户端过滤：global（或空）对所有订阅方
+// 生效，service 仅对 Service 指定的服务生效。服务端不按订阅方裁剪载荷，
+// 同一命名空间的快照对所有数据面保持同一份内容指纹，304 与缓存才不会互相打架。
 type ConfigItem struct {
 	Value     string `json:"value"`
 	Type      string `json:"type"`
 	Encrypted bool   `json:"encrypted"`
+	Scope     string `json:"scope,omitempty"`
+	Service   string `json:"service,omitempty"`
 }
 
 // ConfigPayload 是一个命名空间的配置视图。

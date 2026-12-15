@@ -245,7 +245,10 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*model.GovIns
 	var svc model.GovService
 	err := s.db.WithContext(ctx).Where("name = ?", service).First(&svc).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		svc = model.GovService{Name: service, Status: "enabled", CheckType: "none",
+		// 自动建档默认用 HTTP /healthz 探活：物理机上进程被 kill 或机器断电时
+		// 靠心跳超时摘除太慢，内置默认探活让实例在几次失败内就下线，用户无需
+		// 到控制台逐个服务配置 check_type。
+		svc = model.GovService{Name: service, Status: "enabled", CheckType: "http", CheckPath: "/healthz",
 			CheckInterval: 10, CheckTimeout: 3, CheckFailThreshold: 3}
 		if err := s.db.WithContext(ctx).Create(&svc).Error; err != nil {
 			// 并发首次注册：另一个 goroutine 抢先建档，唯一索引拒绝本次插入。

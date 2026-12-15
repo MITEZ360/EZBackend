@@ -208,6 +208,7 @@ func TestPublishKeepsCiphertext(t *testing.T) {
 	if err := s.SaveItems(ctx, "app", []ItemInput{
 		{Key: "db.password", Value: "top-secret", Encrypted: true},
 		{Key: "flag", Value: "on"},
+		{Key: "only-core", Value: "x", Scope: "service", Service: "tenon-core"},
 	}, "t"); err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +238,10 @@ func TestPublishKeepsCiphertext(t *testing.T) {
 	}
 	if payload.Items["flag"].Value != "on" || payload.Items["flag"].Encrypted {
 		t.Fatalf("明文项异常: %+v", payload.Items["flag"])
+	}
+	// 作用域随载荷下发，由配置中心客户端按服务过滤。
+	if it := payload.Items["only-core"]; it.Scope != "service" || it.Service != "tenon-core" {
+		t.Fatalf("服务级作用域应随载荷下发: %+v", it)
 	}
 
 	if _, err := s.Publish(ctx, "", "t", ""); err == nil {

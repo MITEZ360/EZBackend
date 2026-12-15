@@ -158,7 +158,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("gov.enabled", true)
 	v.SetDefault("gov.poll_interval", 5*time.Second)
 	v.SetDefault("gov.snapshot_file", "data/gov-snapshot.json")
-	v.SetDefault("gov.service_name", "tenon-gateway")
+	// 不设固定默认名：网关形态默认 tenon-gateway，其它形态默认 tenon-core，
+	// 由 bootstrap 按 micro.mode 推导（服务实例不该全叫 tenon-gateway）。
+	v.SetDefault("gov.service_name", "")
 	v.SetDefault("gov.self_service", "tenon-core")
 	v.SetDefault("gov.announce", true)
 	v.SetDefault("gov.drain_delay", 5*time.Second)

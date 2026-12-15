@@ -208,7 +208,7 @@ onMounted(load)
   <div class="page">
     <div class="page-head">
       <div>
-        <h1 class="page-title">{{ $t('配置中心') }}</h1>
+        <h1 class="page-title">{{ $t('运行参数') }}</h1>
         <p class="page-desc">
           {{ $t('部署时只需配置端口、数据库与密钥；其余参数在此调整。热生效项保存即生效，需重启项会明确提示') }}
         </p>

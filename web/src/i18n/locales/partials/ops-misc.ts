@@ -284,8 +284,9 @@ export default {
   '将清空当前应用前缀下的全部缓存键（含登录会话与权限缓存），所有用户需要重新登录。该操作不可恢复，确定继续？': 'This purges every cache key under the application prefix (including sessions and permission caches); all users must sign in again. This cannot be undone. Continue?',
   '清空缓存': 'Purge cache',
 
-  // 配置中心 / 集群 / 危险操作
+  // 运行参数（本进程配置）/ 集群 / 危险操作
   '配置中心': "Config center",
+  '运行参数': "Runtime settings",
   '部署时只需配置端口、数据库与密钥；其余参数在此调整。热生效项保存即生效，需重启项会明确提示': "Deploy with only the port, database and secrets; tune everything else here. Hot items apply on save, restart items are flagged clearly.",
   '重新读取': "Reload",
   '刷新配置': "Refresh config",

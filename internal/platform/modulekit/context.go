@@ -17,6 +17,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/storage"
 	"github.com/MITEZ360/tenon/pkg/event"
+	"github.com/MITEZ360/tenon/pkg/gov"
 )
 
 // 下面几个接口是模块之间传递能力的最小契约。定义在这里而不是各自包内，
@@ -33,6 +34,20 @@ type (
 	// SessionValidator 校验登录会话是否仍然有效，由认证模块实现。
 	SessionValidator interface {
 		ValidateSession(ctx context.Context, sid, uid string) (bool, error)
+	}
+	// SnapshotHub 是治理快照订阅入口（bootstrap 提供）：模块注册回调并拿到
+	// 注销函数，快照更新时由框架回调。只在非网关形态存在。
+	SnapshotHub interface {
+		Subscribe(fn func(*gov.Snapshot)) (cancel func())
+	}
+	// ConfigClient 是配置中心客户端能力（configclient 模块提供）。
+	// 独立运行（未接入配置中心）时实现返回空值，调用方应给默认值。
+	ConfigClient interface {
+		Get(namespace, key string) (string, bool)
+		Value(namespace, key, fallback string) string
+		Values(namespace string) map[string]string
+		Namespaces() []string
+		OnChange(fn func(namespace string, values map[string]string)) (cancel func())
 	}
 )
 

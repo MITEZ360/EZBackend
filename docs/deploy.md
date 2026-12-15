@@ -42,7 +42,7 @@ export TENON_SECURITY_INTERNAL_TOKEN="$(openssl rand -hex 24)"
 
 也可以从最小配置起步：`configs/config.min.yaml` 只包含产品名与环境、监听端口、
 数据库、Redis 与签发密钥，其余参数（验证码、锁定策略、限流、上传限制、邮件、
-备份、集群心跳）在启动后到「运维中心 → 配置中心」设置。热生效项保存即生效，
+备份、集群心跳）在启动后到「运维中心 → 运行参数」设置。热生效项保存即生效，
 需重启项会明确提示，并可在「危险操作」页统一重启。
 
 这份模板**故意不写 `jwt.secret`**（`env: prod` 缺密钥会拒绝启动，防止仓库里的
@@ -51,7 +51,8 @@ export TENON_SECURITY_INTERNAL_TOKEN="$(openssl rand -hex 24)"
 
 多节点部署时所有节点共用一个数据库，并为每个节点配置 `cluster.advertise_addr`；
 节点通过共享库登记心跳并领取运维指令，「集群管理」页可以一次重启全部节点或
-下发配置重载。SQLite 不支持多实例写入，会自动退化为单机模式。
+下发配置重载。SQLite 不支持多实例写入：`cluster.enabled` 下检测到其它在线节点时
+启动会直接报错并要求改用 MySQL / PostgreSQL，不会静默带着锁库风险运行。
 
 systemd 单元：
 
@@ -83,6 +84,26 @@ WantedBy=multi-user.target
 systemctl daemon-reload && systemctl enable --now tenon
 journalctl -u tenon -f
 ```
+
+### 2.1 多机扩容清单（物理机 / 虚拟机）
+
+单机跑通后再加机器，只做部署配置，不需要新开关：
+
+1. **数据库**：换成 MySQL 或 PostgreSQL，所有节点填写同一个 DSN；SQLite 只适合单机，
+   `cluster.enabled` 下第二台节点启动会被拒绝。
+2. **共享 Redis**：配置 `redis.addr` 指向同一个 Redis，否则每个实例各自缓存会话、
+   验证码、登录失败计数、权限缓存、限流配额与任务锁；表现是同一枚登录令牌经网关
+   落到另一台实例时返回 401（`40102 登录状态已失效`），启动日志也会有「多实例部署
+   下存在本地状态」告警。单机可不配。
+3. **密钥一致**：所有节点的 `jwt.secret`、`security.internal_token`、
+   `security.data_encrypt_key` 必须相同；启动日志里的 `config_fingerprint` 一致才算配对成功。
+4. **本机配置**：`server.port`、`cluster.advertise_addr` 填本机可达地址；上传目录多机用对象存储
+   （本地目录各节点互不可见）。
+5. **接入治理面**：`gov.enabled=true`、`gov.control_url` 指向控制面，其余保持默认即可
+   （`gov.announce` 默认开，新实例启动自动注册；服务名留空时单机/领域服务默认
+   `tenon-core`、网关默认 `tenon-gateway`，需要别的名字再配 `gov.service_name`）。
+6. **验证**：控制台「服务治理 → 服务目录」看到新实例 online，网关在下一次快照周期内自动分流，
+   无需重启网关；新机器到控制面、数据库与 Redis 的出向网络要先打通。
 
 ---
 
@@ -478,6 +499,8 @@ env:
 
 ## 9. 升级流程
 
+### 9.1 单机
+
 ```bash
 # 1. 备份：页面点「立即备份」，或 CLI 执行 tenon -config ... backup
 # 2. 检查待应用版本：tenon -config ... migrate status
@@ -486,12 +509,35 @@ env:
 # 5. 回滚：停服 → tenon restore <升级前的备份> → 换回旧二进制 → 启动
 ```
 
+### 9.2 多机手工滚动升级（物理机 / 虚拟机）
+
+一台台替换后端实例，网关始终把流量发给在线实例，全程无 5xx：
+
+1. **备份**：升级前做一次数据库备份，确认可恢复。
+2. **摘流一台**：控制台「服务治理 → 服务目录」找到目标实例，点「摘流」（`draining`）；
+   网关每次拉快照时会把 draining 实例排除在转发列表外。
+3. **等待传播**：等一个 `gov.poll_interval`（默认 5s，SSE 正常时更快），确认该实例不再有新请求。
+4. **替换并重启**：在这台机器上替换二进制，`systemctl restart tenon`，确认 `/healthz`、`/readyz` 正常。
+5. **确认回来**：服务目录里该实例重新 online（新版本号可区分时也可先用动态路由的
+   `splits` 权重做小流量灰度），观察错误率与延迟。
+6. **换下一台**：对剩余实例重复第 2~5 步。
+
+> 网关进程自身不在该流程里，入口仍保持在线；升级网关副本时同样逐台替换，
+> 如果只有一个网关副本，重启会有短暂窗口，可前置 keepalived / DNS 轮询。
+
+**数据库迁移兼容约束（滚动升级必读）**：
+新版本启动会自动执行版本化迁移，而旧版本实例在灰度期间仍在运行、共用同一个库。
+因此滚动升级期间只允许**向后兼容**的迁移：只加列 / 加表 / 补索引，不删列、不改名、
+不收紧约束；删除旧列放到下一个版本再做。若迁移无法向后兼容，必须停掉全部旧实例后
+再统一启动新版本。
+
 多实例部署时，迁移与备份由 `SET NX` 任务锁保证只在一个实例执行。
 
 优雅停机保证在途请求处理完成：
 
 ```
-SIGTERM → HTTP Server.Shutdown（等待在途请求，最长 shutdown_timeout）
+SIGTERM → 标记 draining 并通知控制面 → 等实例表传播（drain_delay）
+        → HTTP Server.Shutdown（等待在途请求，最长 shutdown_timeout）
         → 定时任务停止
         → 审计队列 flush
         → 缓存/数据库连接关闭

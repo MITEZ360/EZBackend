@@ -97,8 +97,8 @@ func TestRegisterAutoCreatesServiceAndDefaults(t *testing.T) {
 	if err := db.Where("name = ?", "auto-svc").First(&svc).Error; err != nil {
 		t.Fatalf("服务未自动建档: %v", err)
 	}
-	if svc.Status != "enabled" || svc.CheckType != "none" {
-		t.Fatalf("自动建档的默认值异常: %+v", svc)
+	if svc.Status != "enabled" || svc.CheckType != "http" || svc.CheckPath != "/healthz" {
+		t.Fatalf("自动建档应默认 HTTP /healthz 探活: %+v", svc)
 	}
 
 	// 缺字段必须拒绝，不能写出半条实例。

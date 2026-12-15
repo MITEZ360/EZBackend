@@ -341,6 +341,9 @@ func (d DB) ResolveDriver() string {
 // 只允许出现在配置层——这条语义放在这里，logger 只接收布尔。
 func (d DB) QuoteIsValue() bool { return d.ResolveDriver() != "postgres" }
 
+// IsSQLite 报告当前数据库是否为 SQLite（单写入者，不支持多实例共用）。
+func (d DB) IsSQLite() bool { return d.ResolveDriver() == "sqlite" }
+
 // Redis 缓存参数。
 //
 // Enabled 为三态指针：nil 表示自动判断——Addr 非空即启用；
@@ -621,6 +624,23 @@ type Gov struct {
 	// 但轮询兜底最长要一个 poll_interval。设成 0 等于不等待，只在单机
 	// 调试时合理；生产上短于 poll_interval 就会留下一段打到死实例的窗口。
 	DrainDelay time.Duration `mapstructure:"drain_delay"`
+}
+
+// GovServiceName 返回数据面在服务目录里的名字。
+//
+// 显式配置优先；留空时按运行形态给默认值：网关是 tenon-gateway，单体与领域
+// 服务都是内核服务 tenon-core。不能固定成 tenon-gateway，否则所有服务实例
+// 都会挤进网关的服务分组。
+func (c *Config) GovServiceName() string {
+	if c != nil {
+		if name := strings.TrimSpace(c.Gov.ServiceName); name != "" {
+			return name
+		}
+		if strings.EqualFold(strings.TrimSpace(c.Micro.Mode), "gateway") {
+			return "tenon-gateway"
+		}
+	}
+	return "tenon-core"
 }
 
 // Registry 服务发现参数。

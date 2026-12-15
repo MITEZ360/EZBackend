@@ -23,6 +23,8 @@ import (
 	_ "github.com/MITEZ360/tenon/internal/modules/audit"
 	_ "github.com/MITEZ360/tenon/internal/modules/cacheadmin"
 	_ "github.com/MITEZ360/tenon/internal/modules/configcenter"
+	// 配置中心客户端是可选能力：未配置治理控制面时不建连接，服务照常独立运行。
+	_ "github.com/MITEZ360/tenon/internal/modules/configclient"
 	_ "github.com/MITEZ360/tenon/internal/modules/file"
 	_ "github.com/MITEZ360/tenon/internal/modules/job"
 	_ "github.com/MITEZ360/tenon/internal/modules/maintenance"

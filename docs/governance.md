@@ -68,7 +68,9 @@
 | --- | --- | --- | --- |
 | `registry` | 服务目录、实例注册、健康检查、元数据、拓扑 | 无 | 新建，吸收 `cluster` 的节点模型 |
 | `route` | 路由规则、编译、发布、灰度、回滚 | `registry` | **重写** `routemanage`（现仅展示 gin 路由） |
-| `configcenter` | 命名空间、配置项、版本、灰度、监听 | 无 | **重写**（现为运行参数在线编辑） |
+| `govconfig` | 配置中心：命名空间、配置项、发布与回滚，经快照 `config:<ns>` 下发 | `registry` | 治理面配置中心 |
+| `configclient` | 配置中心客户端：把 SDK 接入治理快照通道，供本服务业务模块读配置 | 无 | 可选模块（新增） |
+| `configcenter` | 本进程运行参数（`/ops/config`），独立运行时也能用的本地配置 | 无 | 保留（与配置中心不是同一模块） |
 | `cluster` | 节点视角、指令下发、版本分布、优雅下线 | `registry` | 增强现有 `cluster` |
 
 `registry` 与 `cluster` 的分工：`registry` 管"服务与实例的事实"，`cluster` 管"对 Tenon 自身实例的动作"（重启、配置纠偏、批量指令）。两者共用 `gov_instance` 表，`cluster` 是操作层，不重复建模。
@@ -79,6 +81,7 @@
 | --- | --- |
 | `pkg/gov/snapshot` | 快照类型、校验和、原子容器 `atomic.Pointer` |
 | `pkg/gov/client` | 拉取、SSE 订阅、轮询兜底、`Apply(rev)`、本地快照落盘 |
+| `pkg/configclient` | 配置中心客户端 SDK：从快照 `config:<ns>` 取配置、按服务过滤作用域、热更新回调；不依赖 `internal` |
 | `pkg/gov/routing` | 编译产物的执行器：最长前缀 + 规则链匹配 |
 | `pkg/gov/balance` | 加权轮询、最少连接、一致性哈希（升级现 `pkg/discovery.Balancer`） |
 | `pkg/gov/limit` | 进程内令牌桶，按路由/租户维度 |
@@ -202,18 +205,39 @@ type ConfigItem struct {
 
 发布粒度是**命名空间整体**，不是单 key——客户端按命名空间订阅，单 key 发布会把订阅语义复杂化。灰度按实例标签选择，不做按 key 灰度。
 
-**这份配置服务于谁，必须写清楚**：`config:<namespace>` 分区是给**接入治理面的服务**（其他语言的服务、Tenon 之外的应用）下发业务配置的口子。Tenon 自身实例的运行参数不在这里——它们存在 `runtime_config` 表，由 `configcenter` 模块编辑、`config.Apply` 原地覆盖并触发 `OnChange` 回调；多实例之间靠 `cluster` 的 `reload-config` 指令纠偏。
+**配置中心与运行参数是两套不同能力**：
 
-两者是不同消费者，不是同一件事的两套实现：
+- **配置中心（`govconfig`，治理面）**：按命名空间管理业务配置，发布后随快照 `config:<namespace>` 下发。它是集中式的、可选的；治理面 `tenon-gov` 带这个模块。
+- **运行参数（`configcenter`，本进程）**：管理 Tenon 进程自己的运行参数，存在各自库的 `runtime_config` 表，由 `config.Apply` 原地覆盖并触发 `OnChange` 回调；单机/独立部署也能用，不依赖治理面。
 
-| | 治理面配置中心（`govconfig`） | 运行参数（`configcenter`） |
+**服务如何接入配置中心**：消费侧是 `pkg/configclient` SDK（按命名空间与服务过滤、热更新回调、本地缓存，可独立接入任意 Go 服务），Tenon 服务通过可选模块 `configclient` 把 SDK 接到治理快照通道（`bootstrap` 的 `snapshotHub`），业务模块通过 `modulekit.TokenConfigClient` 读取：
+
+| | 配置中心（`govconfig`） | 运行参数（`configcenter`） |
 | --- | --- | --- |
-| 作用对象 | 订阅治理面的外部/接入服务 | Tenon 自身进程 |
-| 生效方式 | 订阅方按快照 `config:<ns>` 拉取 | `config.Apply` 原地覆盖 + 热更新回调 |
+| 作用对象 | 接入配置中心的服务的业务配置 | Tenon 本进程运行参数 |
+| 内容形态 | 任意键值，`global` / `service` 作用域 | 强类型键，按 schema 校验 |
+| 生效方式 | `pkg/configclient` 消费快照 `config:<ns>` 并回调 | `config.Apply` 原地覆盖 + 热更新回调 |
 | 跨实例一致性 | 控制面发布 + 快照版本 | 共享库 + `cluster` 下发重载指令 |
 | 界面入口 | 服务治理 / 配置中心 | 系统运维 / 运行参数 |
 
-`Snapshot.Config(namespace)` 目前没有 Tenon 自身的调用方，这是有意的：Tenon 不做自己配置的第二个消费者。将来若要让 Tenon 自身也订阅治理面配置，需要先把 `configcenter` 的来源切过去，而不是让两边同时写。
+**独立运行也是第一等形态**：不启用 `configclient` 模块（没有导入、被 `modules.enabled` 剔除或未配置 `gov.control_url`）时，服务不建立任何配置中心连接，`Value(namespace, key, fallback)` 直接返回默认值，配置只来自本地文件与运行参数。业务模块用 `modulekit.Optional[modulekit.ConfigClient]` 读取或把默认值写在调用处即可——"有这个模块就能接入配置中心，不用这个模块就可以不用配置中心"：
+
+```go
+// 业务模块的 Setup：声明依赖 configclient，再按可选方式取客户端。
+// 没接入配置中心时 value 保持本地默认，不要求治理面存在。
+cli, ok := modulekit.Optional[modulekit.ConfigClient](c, modulekit.TokenConfigClient)
+featureX := "off"
+if ok {
+    featureX = cli.Value("app", "feature.x", featureX)
+    c.OnStop(cli.OnChange(func(ns string, values map[string]string) {
+        if ns == "app" { featureX = values["feature.x"] } // 热更新
+    }))
+}
+```
+
+非 Tenon 的 Go 服务可以直接用 `pkg/configclient`（不需要模块系统）：`configclient.New(configclient.Config{ControlURL, Token, Service})` 后 `Start(ctx)`，或自己把治理快照交给 `ApplySnapshot`。
+
+`configclient` 不写运行参数：Tenon 自身运行参数始终以 `configcenter` 为唯一来源，避免同一项配置两个写入口。
 
 ## 6. 数据面
 
@@ -501,7 +525,8 @@ POST /internal/gov/ack            # 应用成功回报，用于收敛观测与�
 | `internal/micro/gateway.go` | 保留转发骨架，路由来源从配置文件改为内存快照；快照就位后不再回落配置文件 |
 | `internal/modules/cluster` | **保持独立**：它管的是"进程可运维"（重启/重载指令、运行参数版本），不是"流量可路由"；取消 SQLite 降级分支，`cluster.enabled` 是唯一开关 |
 | `internal/modules/routemanage` | 由 `route` 取代；旧模块保留只读的 gin 路由清单视图 |
-| `internal/modules/configcenter` | 双轨：`sys_runtime_config` 管进程参数（`/ops/config`），`gov_config_item` 管业务配置（`/gov/config`），分开发布与权限 |
+| `internal/modules/configcenter` | 双轨：`sys_runtime_config` 管进程运行参数（`/ops/config`），`gov_config_item` 管业务配置（`/gov/config`），分开发布与权限 |
+| `internal/modules/configclient` + `pkg/configclient` | 配置中心客户端：模块把 SDK 接到 `bootstrap` 的快照广播通道（`TokenGovSnapshots`），按 `gov.service_name` 过滤 service 作用域并热更新；不启用或未配置 `gov.control_url` 时不产生依赖 |
 | `config.gateway.yaml` | 保留 `micro.routes` 作为快照不可用时的兜底（仅在 `gov.enabled=false` 时生效） |
 | 迁移 | v12 建 `gov_*` 表；v13 写入 `gov_revision` 单行并搬迁 `sys_cluster_node` 到 `gov_instance`；v14 幂等补建版本分配器 |
 
@@ -518,15 +543,15 @@ make dist-gov     # 构建 internal/distribution/gov 定义的产品
                   # 产物 bin/tenon-gov，前端按同一份模块清单同步裁剪
 ```
 
-模块清单（19 个）：
+模块清单（23 个）：
 
 | 范围 | 模块 |
 | --- | --- |
-| 后台基础 | `auth` `user` `role` `dept` `menu` `dict` `config` `notice` `message` `audit` `monitor` `job` `file` `maintenance` `cacheadmin` `dashboard` |
-| 治理三件套 | `registry` `route` `configcenter` |
+| 后台基础 | `auth` `user` `role` `dept` `menu` `dict` `config` `configcenter` `configclient` `notice` `message` `audit` `monitor` `job` `file` `maintenance` `cacheadmin` `dashboard` `environment` |
+| 治理三件套 | `registry` `route` `govconfig` |
+| 集群协同 | `cluster` |
 
-与 Base 的差异只有两处：多 `registry` + `route`，少 `routemanage`（静态路由清单与
-动态路由语义重复，且它只读 gin 注册表，对治理面没有价值）。
+相比 Base（20 个）多出 `cluster`、`govconfig`、`registry`、`route`，少掉 `routemanage`。
 
 独立运营的边界靠**编译期裁剪**保证，不靠运行时开关：被裁掉的模块连路由注册代码都
 不在二进制里，访问 `/api/v1/news/*`、`/api/v1/membership/*` 直接 404，不存在
@@ -559,7 +584,7 @@ M2 的验收项已实测：改一条规则 t+1s 网关生效（新增 200 / 下�
 `online → draining → online` 状态机可用，灰度发布后 `promote` 与 `rollback`
 都能生成新版本并被数据面接受，网关与内核实例的 `configVersion` 在 10s 内收敛。
 
-独立发行版实测：`bin/tenon-gov` 在 9020 启动（19 模块 / 166 路由），治理三块接口全通，
+独立发行版实测：`bin/tenon-gov` 在 9020 启动（当前 23 个模块），治理三块接口全通，
 实例自注册为 `tenon-gov` 并 10s 心跳，加密配置写入后回显为 `******`，
 发布与回滚各自产出新 revision；`/api/v1/news/*`、`/api/v1/membership/*`、
 `/api/v1/cluster/*` 等被裁模块一律 404，前端四个治理页面零 console 错误。
