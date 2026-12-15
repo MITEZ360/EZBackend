@@ -333,11 +333,16 @@ func (s *Service) execute(j *model.Job, manual bool) *model.JobLog {
 	return entry
 }
 
+// truncate 按字符数截断任务输出，超长时追加标注。
+//
+// 必须按 rune 边界切：任务输出里有中文与 emoji，按字节切会在 4000 字节处留下
+// 半个 UTF-8 字符，日志与页面上都是乱码。实现统一走 utils.TruncateRunes。
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	out := utils.TruncateRunes(s, n)
+	if out == s {
 		return s
 	}
-	return s[:n] + "...(截断)"
+	return out + "...(截断)"
 }
 
 // Logs 任务日志分页。

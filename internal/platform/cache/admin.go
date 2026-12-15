@@ -232,7 +232,7 @@ func (r *redisCache) scanKeys(ctx context.Context, pattern string, limit int) ([
 
 func (l *localCache) scanKeys(pattern string, limit int) ([]KeyInfo, bool, error) {
 	now := time.Now().UnixMilli()
-	out := make([]KeyInfo, 0, minInt(limit, l.lru.Len()))
+	out := make([]KeyInfo, 0, min(limit, l.lru.Len()))
 	truncated := false
 	for _, k := range l.lru.Keys() {
 		if ok, err := path.Match(pattern, k); err != nil || !ok {
@@ -299,13 +299,6 @@ func namespaceOf(key string) string {
 
 func sortKeyInfos(list []KeyInfo) {
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Key < list[j].Key })
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 // parseInfo 把 Redis INFO 的 key:value 文本解析为映射。

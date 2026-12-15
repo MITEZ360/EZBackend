@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useMessageStore } from '@/stores/message'
 import type { MessageDetail, MessageItem, MessageSentRow, MessageType, RoleRow } from '@/api/types'
 import { fmtTime, fromNow } from '@/utils/format'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
@@ -31,52 +32,32 @@ const tab = ref<'inbox' | 'sent'>('inbox')
 const canManage = computed(() => auth.can('system:message:list'))
 
 /* ------------------------------------------------------------ 我的消息 */
-const items = ref<MessageItem[]>([])
-const total = ref(0)
-const loading = ref(false)
 const selected = ref<string[]>([])
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  status: '' as '' | 'unread' | 'read',
-  type: '',
-  keyword: '',
+
+const {
+  rows: items, total, loading, pager, filters, load: loadInbox, reload: reloadInbox,
+  changePage: changeInboxPage, changePageSize: changeInboxPageSize, resetFilters,
+} = usePagedList<MessageItem, { keyword: string; status?: '' | 'unread' | 'read'; type?: string }>({
+  fetcher: async (p) => {
+    const res = await messageApi.inbox({
+      page: p.page,
+      page_size: p.page_size,
+      status: p.status || undefined,
+      type: p.type || undefined,
+      keyword: p.keyword || undefined,
+    })
+    // 翻页后丢弃已不在当前页的选择，避免批量删除误伤
+    const list = res.list ?? []
+    selected.value = selected.value.filter((id) => list.some((m) => m.messageId === id))
+    return res
+  },
+  filters: { keyword: '', status: '', type: '' },
+  pageSize: 20,
 })
 
 const allChecked = computed(
   () => items.value.length > 0 && items.value.every((m) => selected.value.includes(m.messageId)),
 )
-
-async function loadInbox() {
-  loading.value = true
-  try {
-    const res = await messageApi.inbox({
-      page: query.page,
-      page_size: query.page_size,
-      status: query.status || undefined,
-      type: query.type || undefined,
-      keyword: query.keyword || undefined,
-    })
-    items.value = res.list ?? []
-    total.value = res.total ?? 0
-    // 翻页后丢弃已不在当前页的选择，避免批量删除误伤
-    selected.value = selected.value.filter((id) => items.value.some((m) => m.messageId === id))
-  } finally {
-    loading.value = false
-  }
-}
-
-function reloadInbox() {
-  query.page = 1
-  loadInbox()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.status = ''
-  query.type = ''
-  reloadInbox()
-}
 
 function toggleAll(checked: boolean) {
   selected.value = checked ? items.value.map((m) => m.messageId) : []
@@ -113,7 +94,7 @@ async function markRead(m: MessageItem) {
 }
 
 async function markAllRead() {
-  const res = await messageApi.markAllRead(query.type || undefined)
+  const res = await messageApi.markAllRead(filters.type || undefined)
   ElMessage.success(res.updated > 0 ? t('已标记 {count} 条为已读', { count: res.updated }) : t('没有未读消息'))
   await Promise.all([loadInbox(), store.refresh()])
 }
@@ -130,7 +111,6 @@ async function removeOne(m: MessageItem) {
   }
   await messageApi.remove(m.messageId)
   ElMessage.success(t('已删除'))
-  if (items.value.length === 1 && query.page > 1) query.page -= 1
   await Promise.all([loadInbox(), store.refresh()])
 }
 
@@ -148,7 +128,6 @@ async function removeSelected() {
   const res = await messageApi.batchRemove(selected.value)
   selected.value = []
   ElMessage.success(t('已删除 {count} 条', { count: res.deleted }))
-  if (!items.value.length && query.page > 1) query.page -= 1
   await Promise.all([loadInbox(), store.refresh()])
 }
 
@@ -164,43 +143,25 @@ async function clearRead() {
   }
   const res = await messageApi.clearRead()
   ElMessage.success(t('已清空 {count} 条已读消息', { count: res.deleted }))
-  if (!items.value.length && query.page > 1) query.page -= 1
   await Promise.all([loadInbox(), store.refresh()])
 }
 
 /* ---------------------------------------------------------- 发送记录 */
-const sentRows = ref<MessageSentRow[]>([])
-const sentTotal = ref(0)
-const sentLoading = ref(false)
-const sentQuery = reactive({
-  page: 1,
-  page_size: 10,
-  keyword: '',
-  type: '',
-  status: '' as '' | 'sent' | 'revoked',
+const {
+  rows: sentRows, total: sentTotal, loading: sentLoading, pager: sentPager, filters: sentFilters,
+  load: loadSent, reload: reloadSent, changePage: changeSentPage, changePageSize: changeSentPageSize,
+} = usePagedList<MessageSentRow, { keyword: string; type?: string; status?: '' | 'sent' | 'revoked' }>({
+  fetcher: (p) =>
+    messageApi.sent({
+      page: p.page,
+      page_size: p.page_size,
+      keyword: p.keyword || undefined,
+      type: p.type || undefined,
+      status: p.status || undefined,
+    }),
+  filters: { keyword: '', type: '', status: '' },
+  pageSize: 10,
 })
-
-async function loadSent() {
-  sentLoading.value = true
-  try {
-    const res = await messageApi.sent({
-      page: sentQuery.page,
-      page_size: sentQuery.page_size,
-      keyword: sentQuery.keyword || undefined,
-      type: sentQuery.type || undefined,
-      status: sentQuery.status || undefined,
-    })
-    sentRows.value = res.list ?? []
-    sentTotal.value = res.total ?? 0
-  } finally {
-    sentLoading.value = false
-  }
-}
-
-function reloadSent() {
-  sentQuery.page = 1
-  loadSent()
-}
 
 async function revoke(row: MessageSentRow) {
   try {
@@ -358,7 +319,7 @@ onMounted(async () => {
                 @change="(v: any) => toggleAll(Boolean(v))"
               />
               <el-input
-                v-model="query.keyword"
+                v-model="filters.keyword"
                 :placeholder="$t('搜索标题或正文')"
                 :prefix-icon="Search"
                 clearable
@@ -366,15 +327,15 @@ onMounted(async () => {
                 @keyup.enter="reloadInbox"
                 @clear="reloadInbox"
               />
-              <el-select v-model="query.status" :placeholder="$t('全部状态')" clearable style="width: 120px" @change="reloadInbox">
+              <el-select v-model="filters.status" :placeholder="$t('全部状态')" clearable style="width: 120px" @change="reloadInbox">
                 <el-option :label="$t('未读')" value="unread" />
                 <el-option :label="$t('已读')" value="read" />
               </el-select>
-              <el-select v-model="query.type" :placeholder="$t('全部类型')" clearable style="width: 120px" @change="reloadInbox">
+              <el-select v-model="filters.type" :placeholder="$t('全部类型')" clearable style="width: 120px" @change="reloadInbox">
                 <el-option v-for="(m, k) in TYPE_META" :key="k" :label="m.label" :value="k" />
               </el-select>
               <el-button @click="reloadInbox">{{ $t('查询') }}</el-button>
-              <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+              <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
             </div>
             <div class="toolbar-right">
               <template v-if="selected.length">
@@ -422,7 +383,7 @@ onMounted(async () => {
             </div>
 
             <div v-if="!loading && !items.length" class="empty">
-              <p>{{ query.keyword || query.status || query.type ? $t('没有符合条件的消息') : $t('暂无消息') }}</p>
+              <p>{{ filters.keyword || filters.status || filters.type ? $t('没有符合条件的消息') : $t('暂无消息') }}</p>
               <span>{{ $t('系统通知、公告与管理员发送的站内信都会出现在这里') }}</span>
             </div>
           </div>
@@ -430,14 +391,14 @@ onMounted(async () => {
           <div class="pager">
             <span class="total">{{ $t('共 {count} 条消息', { count: total }) }}</span>
             <el-pagination
-              v-model:current-page="query.page"
-              v-model:page-size="query.page_size"
+              v-model:current-page="pager.page"
+              v-model:page-size="pager.pageSize"
               :total="total"
               :page-sizes="[20, 50]"
               layout="sizes, prev, pager, next"
               background
-              @current-change="loadInbox"
-              @size-change="reloadInbox"
+              @current-change="changeInboxPage"
+              @size-change="changeInboxPageSize"
             />
           </div>
         </el-tab-pane>
@@ -450,7 +411,7 @@ onMounted(async () => {
           <div class="toolbar">
             <div class="toolbar-left">
               <el-input
-                v-model="sentQuery.keyword"
+                v-model="sentFilters.keyword"
                 :placeholder="$t('搜索标题')"
                 :prefix-icon="Search"
                 clearable
@@ -458,10 +419,10 @@ onMounted(async () => {
                 @keyup.enter="reloadSent"
                 @clear="reloadSent"
               />
-              <el-select v-model="sentQuery.type" :placeholder="$t('全部类型')" clearable style="width: 120px" @change="reloadSent">
+              <el-select v-model="sentFilters.type" :placeholder="$t('全部类型')" clearable style="width: 120px" @change="reloadSent">
                 <el-option v-for="(m, k) in TYPE_META" :key="k" :label="m.label" :value="k" />
               </el-select>
-              <el-select v-model="sentQuery.status" :placeholder="$t('全部状态')" clearable style="width: 120px" @change="reloadSent">
+              <el-select v-model="sentFilters.status" :placeholder="$t('全部状态')" clearable style="width: 120px" @change="reloadSent">
                 <el-option :label="$t('已发送')" value="sent" />
                 <el-option :label="$t('已撤回')" value="revoked" />
               </el-select>
@@ -543,14 +504,14 @@ onMounted(async () => {
           <div class="pager">
             <span class="total">{{ $t('共 {count} 条发送记录', { count: sentTotal }) }}</span>
             <el-pagination
-              v-model:current-page="sentQuery.page"
-              v-model:page-size="sentQuery.page_size"
+              v-model:current-page="sentPager.page"
+              v-model:page-size="sentPager.pageSize"
               :total="sentTotal"
               :page-sizes="[10, 20, 50]"
               layout="sizes, prev, pager, next"
               background
-              @current-change="loadSent"
-              @size-change="reloadSent"
+              @current-change="changeSentPage"
+              @size-change="changeSentPageSize"
             />
           </div>
         </el-tab-pane>

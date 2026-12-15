@@ -3,10 +3,8 @@ package sms
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha1"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/pkg/httpc"
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
 const (
@@ -85,13 +84,7 @@ func aliyunSignature(accessKeySecret, stringToSign string) string {
 }
 
 // aliyunNonce 生成随机签名 nonce。
-func aliyunNonce() (string, error) {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
-}
+func aliyunNonce() (string, error) { return utils.RandomHex(16) }
 
 // newAliyun 构造阿里云短信发送器。
 func newAliyun(cfg config.SMS, log *zap.Logger) (Sender, error) {

@@ -149,19 +149,6 @@ func Stats(db *gorm.DB) (PoolStats, error) {
 	}, nil
 }
 
-// Paginate 是通用的分页 Scope。
-func Paginate(page, size int) func(*gorm.DB) *gorm.DB {
-	return func(db *gorm.DB) *gorm.DB {
-		if page <= 0 {
-			page = 1
-		}
-		if size <= 0 {
-			size = 20
-		}
-		return db.Offset((page - 1) * size).Limit(size)
-	}
-}
-
 var _ gormlogger.Interface
 
 // SemconvSystem 把驱动名映射为 OpenTelemetry 语义约定的 db.system.name。

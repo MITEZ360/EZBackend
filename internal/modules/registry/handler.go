@@ -2,12 +2,11 @@ package registry
 
 import (
 	"crypto/subtle"
-	"errors"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/middleware"
+	"github.com/MITEZ360/tenon/internal/platform/database"
 	"github.com/MITEZ360/tenon/internal/platform/httpx"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/response"
@@ -45,7 +44,7 @@ func (h *Handler) Services(c *gin.Context) {
 	list, err := h.svc.ListServices(c.Request.Context())
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "读取服务目录失败"))
+		response.Fail(c, database.WrapErr(err, "读取服务目录失败"))
 		return
 	}
 	response.OK(c, gin.H{"list": list})
@@ -77,7 +76,7 @@ func (h *Handler) CreateService(c *gin.Context) {
 	row, err := h.svc.CreateService(c.Request.Context(), in)
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "创建服务失败"))
+		response.Fail(c, database.WrapErr(err, "创建服务失败"))
 		return
 	}
 	middleware.AuditInfo(c, "服务治理", "新增服务 "+row.Name)
@@ -111,7 +110,7 @@ func (h *Handler) UpdateService(c *gin.Context) {
 	row, err := h.svc.UpdateService(c.Request.Context(), c.Param("id"), in)
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "更新服务失败"))
+		response.Fail(c, database.WrapErr(err, "更新服务失败"))
 		return
 	}
 	middleware.AuditInfo(c, "服务治理", "编辑服务 "+row.Name)
@@ -139,7 +138,7 @@ func (h *Handler) UpdateService(c *gin.Context) {
 func (h *Handler) DeleteService(c *gin.Context) {
 	if err := h.svc.DeleteService(c.Request.Context(), c.Param("id")); err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "删除服务失败"))
+		response.Fail(c, database.WrapErr(err, "删除服务失败"))
 		return
 	}
 	middleware.AuditInfo(c, "服务治理", "删除服务")
@@ -167,7 +166,7 @@ func (h *Handler) Instances(c *gin.Context) {
 	list, err := h.svc.ListInstances(c.Request.Context(), c.Query("service"), c.Query("status"))
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "读取实例列表失败"))
+		response.Fail(c, database.WrapErr(err, "读取实例列表失败"))
 		return
 	}
 	response.OK(c, gin.H{"list": list})
@@ -202,7 +201,7 @@ func (h *Handler) SetStatus(c *gin.Context) {
 	}
 	if err := h.svc.SetStatus(c.Request.Context(), c.Param("id"), body.Status); err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "修改实例状态失败"))
+		response.Fail(c, database.WrapErr(err, "修改实例状态失败"))
 		return
 	}
 	action := "实例摘流"
@@ -234,7 +233,7 @@ func (h *Handler) Versions(c *gin.Context) {
 	list, err := h.svc.Versions(c.Request.Context())
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "读取版本分布失败"))
+		response.Fail(c, database.WrapErr(err, "读取版本分布失败"))
 		return
 	}
 	response.OK(c, gin.H{"list": list})
@@ -265,7 +264,7 @@ func (h *Handler) Register(c *gin.Context) {
 	row, err := h.svc.Register(c.Request.Context(), in)
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "注册实例失败"))
+		response.Fail(c, database.WrapErr(err, "注册实例失败"))
 		return
 	}
 	response.OK(c, row)
@@ -295,7 +294,7 @@ func (h *Handler) Heartbeat(c *gin.Context) {
 	}
 	if err := h.svc.Heartbeat(c.Request.Context(), in); err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "心跳失败"))
+		response.Fail(c, database.WrapErr(err, "心跳失败"))
 		return
 	}
 	response.OK(c, gin.H{"ok": true})
@@ -322,7 +321,7 @@ func (h *Handler) Deregister(c *gin.Context) {
 	instanceID := c.Param("id")
 	if err := h.svc.DeregisterScoped(c.Request.Context(), c.Query("service"), instanceID); err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "注销实例失败"))
+		response.Fail(c, database.WrapErr(err, "注销实例失败"))
 		return
 	}
 	response.OK(c, gin.H{"ok": true})
@@ -359,7 +358,7 @@ func (h *Handler) Drain(c *gin.Context) {
 	}
 	if err := h.svc.MarkDraining(c.Request.Context(), body.Service, body.InstanceID); err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "实例摘流失败"))
+		response.Fail(c, database.WrapErr(err, "实例摘流失败"))
 		return
 	}
 	response.OK(c, gin.H{"status": "draining", "instanceId": body.InstanceID})
@@ -379,15 +378,4 @@ func (h *Handler) internalOnly() gin.HandlerFunc {
 		}
 		c.Next()
 	}
-}
-
-func wrapErr(err error, msg string) error {
-	var e *errs.Error
-	if errors.As(err, &e) {
-		return e
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return errs.NotFound("记录不存在")
-	}
-	return errs.Internal(msg).WithCause(err)
 }

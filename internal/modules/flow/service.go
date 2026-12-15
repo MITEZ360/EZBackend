@@ -263,14 +263,6 @@ func (s *Service) ListTasks(ctx context.Context, p *query.Params, userID, status
 	return list, total, nil
 }
 
-func (s *Service) GetTask(ctx context.Context, id string) (*model.FlowTask, error) {
-	var t model.FlowTask
-	if err := s.db.WithContext(ctx).First(&t, "id = ?", id).Error; err != nil {
-		return nil, errs.NotFound("任务不存在")
-	}
-	return &t, nil
-}
-
 // TaskDetail 任务详情，带所属实例摘要，便于审批页展示业务信息。
 type TaskDetail struct {
 	Task     *model.FlowTask     `json:"task"`

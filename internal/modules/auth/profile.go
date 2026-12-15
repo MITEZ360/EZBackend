@@ -2,12 +2,13 @@ package auth
 
 import (
 	"context"
+	"time"
+
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/uipref"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/i18n"
-	"time"
 )
 
 // Profile 返回个人资料、菜单与权限。
@@ -111,37 +112,16 @@ func (s *Service) ValidatePassword(ctx context.Context, pw string) error {
 }
 
 func (s *Service) checkPasswordPolicy(ctx context.Context, pw string) error {
-	minLen := s.cfg.Security.PasswordMinLen
-	if minLen < 8 {
-		minLen = 8
+	policy := authn.PasswordPolicy{
+		MinLen: s.cfg.Security.PasswordMinLen,
+		Level:  s.cfg.Security.PasswordStrength,
 	}
-	level := s.cfg.Security.PasswordStrength
-	var upper, lower, digit, special bool
-	for _, r := range pw {
-		switch {
-		case r >= 'A' && r <= 'Z':
-			upper = true
-		case r >= 'a' && r <= 'z':
-			lower = true
-		case r >= '0' && r <= '9':
-			digit = true
-		default:
-			special = true
-		}
-	}
-	if len([]rune(pw)) < minLen {
+	switch v, minLen := policy.Check(pw); v {
+	case authn.ViolationTooShort:
 		return errs.BadRequest(i18n.Tf(ctx, "密码长度至少 {0} 位", minLen))
-	}
-	kinds := 0
-	for _, b := range []bool{upper, lower, digit, special} {
-		if b {
-			kinds++
-		}
-	}
-	if level >= 2 && (!digit || !(upper || lower)) {
+	case authn.ViolationNeedLetterDigit:
 		return errs.BadRequest("密码需同时包含字母与数字")
-	}
-	if level >= 3 && kinds < 4 {
+	case authn.ViolationNeedAllKinds:
 		return errs.BadRequest("密码需包含大写字母、小写字母、数字与特殊符号")
 	}
 	return nil

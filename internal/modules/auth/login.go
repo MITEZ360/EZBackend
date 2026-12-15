@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/pkg/errs"
@@ -11,9 +15,6 @@ import (
 	"github.com/MITEZ360/tenon/pkg/telemetry"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
-	"net/http"
-	"strings"
-	"time"
 )
 
 // Login 校验凭据并签发令牌。

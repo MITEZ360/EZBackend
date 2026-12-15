@@ -1,0 +1,61 @@
+import { flushPromises } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { lastParam, mountPage } from './_mount'
+
+const mocks = vi.hoisted(() => ({ keys: vi.fn(), overview: vi.fn() }))
+
+vi.mock('@/api/ops', () => ({
+  cacheApi: {
+    keys: mocks.keys,
+    overview: mocks.overview,
+    remove: vi.fn(),
+    flush: vi.fn(),
+  },
+}))
+
+import CacheAdminPage from '@/modules/cacheadmin/pages/index.vue'
+
+describe('缓存管理页', () => {
+  beforeEach(() => {
+    mocks.keys.mockReset()
+    mocks.overview.mockReset()
+    mocks.keys.mockResolvedValue({
+      list: [{ key: 'user:1', namespace: 'user', type: 'string', size: 12, ttl: -1 }],
+      total: 100,
+      truncated: true,
+    })
+    mocks.overview.mockResolvedValue({
+      kind: 'local', prefix: '', version: '', dbKeys: 1, usedMemory: 0, hits: 0, misses: 0,
+      capacity: 1000, keys: 1, expiring: 0, persistent: 1, keyBytes: 12, truncated: false, namespaces: [],
+    })
+  })
+
+  it('挂载后同时拉取概况与第一页键列表，并同步 truncated 标记', async () => {
+    const w = await mountPage(CacheAdminPage)
+    expect(mocks.keys).toHaveBeenCalledTimes(1)
+    expect(lastParam(mocks.keys)).toMatchObject({ page: 1, page_size: 20, keyword: undefined, namespace: undefined })
+    expect(mocks.overview).toHaveBeenCalledTimes(1)
+    expect(w.vm.truncated).toBe(true)
+    w.unmount()
+  })
+
+  it('关键字去空白后下发，命名空间筛选与翻页生效', async () => {
+    const w = await mountPage(CacheAdminPage)
+    w.vm.filters.keyword = ' user '
+    w.vm.filters.namespace = 'user'
+    await w.vm.changePage(2)
+    await flushPromises()
+    expect(lastParam(mocks.keys)).toMatchObject({ page: 2, keyword: 'user', namespace: 'user' })
+
+    // 清理后 truncated 标记应随后端响应复位
+    mocks.keys.mockResolvedValue({ list: [], total: 0, truncated: false })
+    await w.vm.resetFilters()
+    await flushPromises()
+    const p = lastParam(mocks.keys)
+    expect(p).toMatchObject({ page: 1, page_size: 20 })
+    expect(p.keyword).toBeUndefined()
+    expect(p.namespace).toBeUndefined()
+    expect(w.vm.truncated).toBe(false)
+    w.unmount()
+  })
+})

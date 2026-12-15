@@ -4,15 +4,21 @@ package utils
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"math/big"
 	"net"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/MITEZ360/tenon/pkg/errs"
 )
 
 // ClientIP 返回客户端 IP。代理头只由 Gin 按 SetTrustedProxies 的可信列表解析；
@@ -147,11 +153,24 @@ func RandomString(n int) string {
 
 // RandomToken 生成 n 字节熵的 URL 安全随机令牌。
 func RandomToken(n int) string {
+	if n <= 0 {
+		n = 32
+	}
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		return RandomString(n * 2)
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// RandomHex 生成 n 字节熵的小写十六进制随机串（长度 2n）。签名 nonce 之类
+// 只要求"每次都不同且不可预测"的字段用它，不要各自再写一份 rand.Read + hex。
+func RandomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
 
 // FormatBytes 将字节数转为可读形式。
@@ -218,16 +237,6 @@ func DaysAgo(now time.Time, n int) time.Time {
 	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc)
 }
 
-// Contains 判断字符串切片是否包含目标。
-func Contains(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
-}
-
 // UniqueStrings 去重并保持顺序。
 func UniqueStrings(list []string) []string {
 	seen := make(map[string]struct{}, len(list))
@@ -245,21 +254,6 @@ func UniqueStrings(list []string) []string {
 	return out
 }
 
-// NoCache 关闭接口缓存。
-func NoCache(c *gin.Context) {
-	c.Header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-	c.Header("Pragma", "no-cache")
-	c.Header("Expires", "0")
-}
-
-// IsAjax 判断是否为异步请求。
-func IsAjax(c *gin.Context) bool {
-	if c.GetHeader("X-Requested-With") == "XMLHttpRequest" {
-		return true
-	}
-	return strings.Contains(c.GetHeader("Accept"), "application/json")
-}
-
 // Int8Or 返回指针指向的值，nil 时返回默认值。
 // 用于区分"未提供"与"显式传 0"——后者在状态、排序等字段上有实际含义。
 func Int8Or(p *int8, def int8) int8 {
@@ -268,3 +262,55 @@ func Int8Or(p *int8, def int8) int8 {
 	}
 	return *p
 }
+
+// OrDefault 返回去掉首尾空白后非空的字符串，否则返回默认值。
+func OrDefault(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
+}
+
+// OrDefaultInt 返回正数原值，否则返回默认值。
+func OrDefaultInt(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+// ParseStringMap 解析 JSON 对象形式的字符串映射（标签、请求头、query 等）。
+// 空串、"{}" 与非法 JSON 一律返回 nil：这些字段在库里是文本列，历史数据可能
+// 为空，调用方按"没有附加项"处理即可，不必逐处判空。
+func ParseStringMap(raw string) map[string]string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "{}" {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(raw), &m); err != nil || len(m) == 0 {
+		return nil
+	}
+	return m
+}
+
+// ValidateIdent 校验标识类字段（服务名、命名空间等）：非空、长度受限、
+// 只允许字母数字与 . _ -，且以字母或数字开头。
+//
+// 这些标识会拼进缓存键、发布域与转发目标，放行空白或斜杠会让"按名字查找"
+// 变得不可靠。
+func ValidateIdent(label, v string, maxLen int) error {
+	if v == "" {
+		return errs.Validation(label + "不能为空")
+	}
+	if len(v) > maxLen {
+		return errs.Validation(fmt.Sprintf("%s过长（上限 %d 字符）", label, maxLen))
+	}
+	if !identRe.MatchString(v) {
+		return errs.Validation(label + "只能包含字母、数字、中划线、下划线与点，且需以字母或数字开头")
+	}
+	return nil
+}
+
+// identRe 是标识类字段的统一格式：首字符字母或数字，其余允许 . _ -。
+var identRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)

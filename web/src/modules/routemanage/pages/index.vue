@@ -6,12 +6,10 @@ import { CopyDocument, Refresh, Search } from '@element-plus/icons-vue'
 import { routeApi } from '@/api/ops'
 import type { RouteEntry } from '@/api/types'
 import { copyText } from '@/utils/format'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
-const rows = ref<RouteEntry[]>([])
-const total = ref(0)
-const loading = ref(false)
 const groups = ref<{ name: string; count: number }[]>([])
 const stats = reactive({ registered: 0, unregistered: 0, anon: 0, self: 0, perm: 0, ungrantable: 0 })
 
@@ -34,52 +32,30 @@ const EDIT_KINDS = [
   { value: 'api_key', label: '仅 API 密钥' },
 ]
 
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  method: '',
-  group: '',
-  kind: '',
-})
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await routeApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword.trim() || undefined,
-      method: query.method || undefined,
-      group: query.group || undefined,
-      kind: query.kind || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-    groups.value = res.groups ?? []
-    stats.registered = res.registered ?? 0
-    stats.unregistered = res.unregistered ?? 0
-    stats.anon = res.anon ?? 0
-    stats.self = res.self ?? 0
-    stats.perm = res.perm ?? 0
-    stats.ungrantable = res.ungrantable ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.method = ''
-  query.group = ''
-  query.kind = ''
-  reload()
-}
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<RouteEntry, { keyword: string; method?: string; group?: string; kind?: string }>({
+    fetcher: async (p) => {
+      const res = await routeApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword.trim() || undefined,
+        method: p.method || undefined,
+        group: p.group || undefined,
+        kind: p.kind || undefined,
+      })
+      // 分组下拉与顶部统计随列表一起刷新
+      groups.value = res.groups ?? []
+      stats.registered = res.registered ?? 0
+      stats.unregistered = res.unregistered ?? 0
+      stats.anon = res.anon ?? 0
+      stats.self = res.self ?? 0
+      stats.perm = res.perm ?? 0
+      stats.ungrantable = res.ungrantable ?? 0
+      return res
+    },
+    filters: { keyword: '', method: '', group: '', kind: '' },
+    pageSize: 20,
+  })
 
 /* -------------------------------------------------------------- 示例抽屉 */
 const drawer = ref(false)
@@ -213,7 +189,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索路径 / 作用 / 权限')"
             :prefix-icon="Search"
             clearable
@@ -222,7 +198,7 @@ onMounted(load)
             @clear="reload"
           />
           <el-select
-            v-model="query.method"
+            v-model="filters.method"
             :placeholder="$t('全部方法')"
             clearable
             style="width: 126px"
@@ -231,7 +207,7 @@ onMounted(load)
             <el-option v-for="m in METHODS" :key="m" :label="m" :value="m" />
           </el-select>
           <el-select
-            v-model="query.group"
+            v-model="filters.group"
             :placeholder="$t('全部分组')"
             clearable
             filterable
@@ -246,7 +222,7 @@ onMounted(load)
             />
           </el-select>
           <el-select
-            v-model="query.kind"
+            v-model="filters.kind"
             :placeholder="$t('全部鉴权')"
             clearable
             style="width: 140px"
@@ -260,7 +236,7 @@ onMounted(load)
             />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" circle :title="$t('刷新')" @click="load" />
@@ -348,14 +324,14 @@ onMounted(load)
 
       <div class="pager">
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="sizes, prev, pager, next"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

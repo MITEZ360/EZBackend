@@ -93,15 +93,6 @@ func orDefaultDuration(v, def time.Duration) time.Duration {
 	return v
 }
 
-// RedisClient 返回底层 Redis 客户端；当前为进程内缓存时返回 false。
-// 限流、分布式锁等组件复用同一个连接池，避免重复建连。
-func RedisClient(c Cache) (*redis.Client, bool) {
-	if rc, ok := c.(*redisCache); ok {
-		return rc.rdb, true
-	}
-	return nil, false
-}
-
 // ---- Redis 实现 ----
 
 type redisCache struct {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"go.uber.org/zap"
@@ -53,7 +52,7 @@ func (s *ConfigStore) Namespaces(ctx context.Context) ([]model.GovConfigNamespac
 // CreateNamespace 新建命名空间。
 func (s *ConfigStore) CreateNamespace(ctx context.Context, in NamespaceInput) (*model.GovConfigNamespace, error) {
 	ns := strings.TrimSpace(in.Namespace)
-	if err := validateNamespace(ns); err != nil {
+	if err := utils.ValidateIdent("命名空间", ns, 64); err != nil {
 		return nil, err
 	}
 	var count int64
@@ -75,25 +74,6 @@ func (s *ConfigStore) CreateNamespace(ctx context.Context, in NamespaceInput) (*
 		return nil, err
 	}
 	return &row, nil
-}
-
-// namespaceRe 命名空间会拼进快照分区键（config:<ns>）与发布域（config:<ns>），
-// 允许空格或斜杠会让分区名产生歧义，也让"按命名空间查找"变得不可靠。
-var namespaceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
-const maxNamespaceLen = 64
-
-func validateNamespace(ns string) error {
-	if ns == "" {
-		return errs.Validation("命名空间不能为空")
-	}
-	if len(ns) > maxNamespaceLen {
-		return errs.Validation(fmt.Sprintf("命名空间过长（上限 %d 字符）", maxNamespaceLen))
-	}
-	if !namespaceRe.MatchString(ns) {
-		return errs.Validation("命名空间只能包含字母、数字、中划线、下划线与点，且需以字母或数字开头")
-	}
-	return nil
 }
 
 // maxItemValue 单个配置值的大小上限。配置会随快照整体下发，没有上限时
@@ -246,7 +226,7 @@ func (s *ConfigStore) SaveItems(ctx context.Context, namespace string, items []I
 		}
 		rows = append(rows, model.GovConfigItem{
 			Namespace: namespace, Key: key, Value: value,
-			Type: orDefault(it.Type, "string"), Encrypted: it.Encrypted,
+			Type: utils.OrDefault(it.Type, "string"), Encrypted: it.Encrypted,
 			Scope: scope, Service: it.Service, UpdatedBy: operator,
 		})
 	}
@@ -394,11 +374,4 @@ func (s *ConfigStore) bump() {
 	if s.gov != nil {
 		s.gov.Bump()
 	}
-}
-
-func orDefault(v, def string) string {
-	if strings.TrimSpace(v) == "" {
-		return def
-	}
-	return v
 }

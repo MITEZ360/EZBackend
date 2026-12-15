@@ -3,6 +3,8 @@ package auth
 
 import (
 	"context"
+	"time"
+
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/authz"
@@ -12,7 +14,6 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
-	"time"
 )
 
 type Service struct {

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/pkg/errs"
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
 // Service 是服务注册与发现的领域实现。
@@ -104,7 +104,7 @@ type ServiceInput struct {
 // CreateService 新建服务；名称必须唯一。
 func (s *Service) CreateService(ctx context.Context, in ServiceInput) (*model.GovService, error) {
 	name := strings.TrimSpace(in.Name)
-	if err := validateServiceName(name); err != nil {
+	if err := utils.ValidateIdent("服务名", name, 64); err != nil {
 		return nil, err
 	}
 	var count int64
@@ -116,10 +116,10 @@ func (s *Service) CreateService(ctx context.Context, in ServiceInput) (*model.Go
 	}
 	row := model.GovService{
 		Name: name, Owner: in.Owner, Group: in.Group, Desc: in.Desc, Meta: in.Meta,
-		Status:    orDefault(in.Status, "enabled"),
-		CheckType: orDefault(in.CheckType, "none"), CheckPath: in.CheckPath,
-		CheckInterval: orDefaultInt(in.CheckInterval, 10), CheckTimeout: orDefaultInt(in.CheckTimeout, 3),
-		CheckFailThreshold: orDefaultInt(in.CheckFailThreshold, 3),
+		Status:    utils.OrDefault(in.Status, "enabled"),
+		CheckType: utils.OrDefault(in.CheckType, "none"), CheckPath: in.CheckPath,
+		CheckInterval: utils.OrDefaultInt(in.CheckInterval, 10), CheckTimeout: utils.OrDefaultInt(in.CheckTimeout, 3),
+		CheckFailThreshold: utils.OrDefaultInt(in.CheckFailThreshold, 3),
 	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		// 上面的 Count 与这里的 Create 之间存在窗口：并发同名创建时，唯一索引
@@ -146,11 +146,11 @@ func (s *Service) UpdateService(ctx context.Context, id string, in ServiceInput)
 	}
 	updates := map[string]any{
 		"owner": in.Owner, "group": in.Group, "desc": in.Desc, "meta": in.Meta,
-		"status":     orDefault(in.Status, row.Status),
-		"check_type": orDefault(in.CheckType, row.CheckType), "check_path": in.CheckPath,
-		"check_interval":       orDefaultInt(in.CheckInterval, row.CheckInterval),
-		"check_timeout":        orDefaultInt(in.CheckTimeout, row.CheckTimeout),
-		"check_fail_threshold": orDefaultInt(in.CheckFailThreshold, row.CheckFailThreshold),
+		"status":     utils.OrDefault(in.Status, row.Status),
+		"check_type": utils.OrDefault(in.CheckType, row.CheckType), "check_path": in.CheckPath,
+		"check_interval":       utils.OrDefaultInt(in.CheckInterval, row.CheckInterval),
+		"check_timeout":        utils.OrDefaultInt(in.CheckTimeout, row.CheckTimeout),
+		"check_fail_threshold": utils.OrDefaultInt(in.CheckFailThreshold, row.CheckFailThreshold),
 	}
 	if err := s.db.WithContext(ctx).Model(&row).Updates(updates).Error; err != nil {
 		return nil, err
@@ -221,7 +221,7 @@ type RegisterInput struct {
 func (s *Service) Register(ctx context.Context, in RegisterInput) (*model.GovInstance, error) {
 	service := strings.TrimSpace(in.Service)
 	host := strings.TrimSpace(in.Host)
-	if err := validateServiceName(service); err != nil {
+	if err := utils.ValidateIdent("服务名", service, 64); err != nil {
 		return nil, err
 	}
 	if err := validateHost(host); err != nil {
@@ -265,11 +265,11 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*model.GovIns
 			labels = string(b)
 		}
 	}
-	status := orDefault(in.Status, "online")
+	status := utils.OrDefault(in.Status, "online")
 	row := model.GovInstance{
 		ServiceID: service, InstanceID: instanceID, Name: in.Name,
 		Host: host, Port: in.Port, Version: in.Version, Zone: in.Zone,
-		Weight: orDefaultInt(in.Weight, 100), Labels: labels, Status: status,
+		Weight: utils.OrDefaultInt(in.Weight, 100), Labels: labels, Status: status,
 		ConfigVersion: in.ConfigVer, LastSeen: time.Now(), StartedAt: time.Now(),
 	}
 	// upsert：新实例插入，老实例只更新可变字段，不覆盖创建时间与主键。
@@ -590,7 +590,7 @@ func probeAddr(ins model.GovInstance) string {
 }
 
 func (s *Service) probe(ctx context.Context, svc model.GovService, ins model.GovInstance) bool {
-	timeout := time.Duration(orDefaultInt(svc.CheckTimeout, 3)) * time.Second
+	timeout := time.Duration(utils.OrDefaultInt(svc.CheckTimeout, 3)) * time.Second
 	// 用 JoinHostPort 而不是 "%s:%d"：IPv6 地址要加方括号，直拼会得到
 	// 2001:db8::1:8080 这种无法拨号的字符串。
 	addr := probeAddr(ins)
@@ -633,28 +633,6 @@ func (s *Service) bump() {
 	}
 }
 
-// serviceNameRe 服务名只能是标识符形态。
-//
-// 服务名同时是路由目标（route.service）与实例登记的外键，允许空格、斜杠
-// 会在路由前缀、日志、URL 里到处需要转义；限制成标识符是最省事的做法。
-// 中划线、下划线、点都放行，覆盖 k8s / 传统命名习惯。
-var serviceNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-
-const maxServiceNameLen = 64
-
-func validateServiceName(name string) error {
-	if name == "" {
-		return errs.Validation("服务名不能为空")
-	}
-	if len(name) > maxServiceNameLen {
-		return errs.Validation(fmt.Sprintf("服务名过长（上限 %d 字符）", maxServiceNameLen))
-	}
-	if !serviceNameRe.MatchString(name) {
-		return errs.Validation("服务名只能包含字母、数字、中划线、下划线与点，且需以字母或数字开头")
-	}
-	return nil
-}
-
 // validateHost 主机名或 IP。不允许空白与斜杠：它们拼进 addr 后无法拨号，
 // 只会在转发时变成一连串 connect 失败。
 func validateHost(host string) error {
@@ -668,18 +646,4 @@ func validateHost(host string) error {
 		return errs.Validation("主机不能包含空白或斜杠: " + host)
 	}
 	return nil
-}
-
-func orDefault(v, def string) string {
-	if strings.TrimSpace(v) == "" {
-		return def
-	}
-	return v
-}
-
-func orDefaultInt(v, def int) int {
-	if v <= 0 {
-		return def
-	}
-	return v
 }

@@ -3,6 +3,10 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"net/http"
+	"strings"
+	"time"
+
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/authn"
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
@@ -10,9 +14,6 @@ import (
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
-	"net/http"
-	"strings"
-	"time"
 )
 
 // SetupTOTP 生成动态口令密钥（尚未启用）。

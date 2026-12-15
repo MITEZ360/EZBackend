@@ -52,6 +52,8 @@ type boot struct {
 	cfg        *config.Config
 	lg         *zap.Logger
 	instanceID string
+	// stopWatch 停止配置文件监听；装配成功时移交给 App.closers，停机调用。
+	stopWatch func()
 
 	db              *gorm.DB
 	migrationMode   string
@@ -106,6 +108,7 @@ func New(cfgPath string, product ...string) (*App, error) {
 		{"初始化基础设施", b.initInfra},
 		{"装配模块", b.assembleModules},
 		{"构建引擎", b.buildEngine},
+		{"监听配置", b.startConfigWatch},
 		{"收尾自检", b.finalize},
 	}
 	for _, s := range steps {
@@ -128,6 +131,10 @@ func New(cfgPath string, product ...string) (*App, error) {
 
 // cleanup 幂等释放；装配失败与正常退出都会走它。
 func (b *boot) cleanup() {
+	if b.stopWatch != nil {
+		b.stopWatch()
+		b.stopWatch = nil
+	}
 	if b.store != nil {
 		_ = b.store.Close()
 		b.store = nil
@@ -180,7 +187,18 @@ func (b *boot) initLogging() error {
 	// 实例标识与拓扑已经由 Resource 字段固定输出（service.instance.id /
 	// cloud.region / cloud.availability_zone），这里再带一遍会在同一行出现
 	// 重复键；未配置机房时还会输出空串，污染索引。只补 Resource 里没有的指纹。
-	lg.Info("运行标识", zap.String("config_fingerprint", b.cfg.ConsistencyFingerprint()))
+	// 发行版标识与配置文件路径写进结构化日志，而不是在 New 之前 fmt.Printf：
+	// stdout 是采集端的输入流，任何一行非 JSON 都会让 filelog / ndjson 解析
+	// 断在这里（或把横幅当成一条 body）。产品名同时用于与前端产物清单比对，
+	// 运维核对"跑的是哪个产品"直接看这一行。
+	fields := []zap.Field{
+		zap.String("config_fingerprint", b.cfg.ConsistencyFingerprint()),
+		zap.String("config_file", b.cfgPath),
+	}
+	if b.product != "" {
+		fields = append(fields, zap.String("product", b.product))
+	}
+	lg.Info("运行标识", fields...)
 	// 节点号把机房维度拼进哈希：多机房同名主机不能算出同一个雪花节点号。
 	if err := idgen.Init(idgen.NodeFromSegments(b.cfg.Runtime.Region, b.cfg.Runtime.Zone)); err != nil {
 		lg.Warn("雪花节点初始化失败，使用默认节点", zap.Error(err))
@@ -446,6 +464,17 @@ func (b *boot) buildEngine() error {
 	return nil
 }
 
+// startConfigWatch 启动配置文件监听：文件变更后重新解析并触发 OnChange（docs/config.md §13）。
+//
+// 放在「构建引擎」之后而不是 loadConfig 里：监听 goroutine 里的 fsnotify 会读
+// time.Local，而 initTime 要改写它，先起监听就是数据竞争；放到这里两件事都已完成，
+// 各模块的 OnChange 回调也都注册好了。网关形态在「构建引擎」就提前返回，不监听
+// 文件：它不装配业务模块，没有需要热生效的回调。
+func (b *boot) startConfigWatch() error {
+	b.stopWatch = config.Watch()
+	return nil
+}
+
 // finalize 构造 App、同步启用模块集、跑启动自检。
 func (b *boot) finalize() error {
 	b.app = &App{
@@ -454,6 +483,11 @@ func (b *boot) finalize() error {
 		restartCh: make(chan struct{}, 1), Events: b.bus,
 		Instance: resolveInstanceID(b.cfg), Started: time.Now(),
 		Modules: b.registry.asSet(), mods: b.mods, Life: b.life,
+	}
+	if b.stopWatch != nil {
+		// 停机时由 App.Shutdown 关闭监听；移交后 boot 不再持有。
+		b.app.closers = append(b.app.closers, b.stopWatch)
+		b.stopWatch = nil
 	}
 
 	// 配置中心需要知道实际启用的集合（含依赖补齐），供管理端区分

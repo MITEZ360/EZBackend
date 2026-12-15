@@ -26,11 +26,6 @@ type Meta struct {
 	Group  string `yaml:"group" json:"group"`
 	Title  string `yaml:"title" json:"title"`
 	Desc   string `yaml:"desc" json:"desc"`
-	// Perm/Public/Auth 仅为兼容旧目录保留：页面展示的鉴权信息已改由运行时
-	// 声明提供，这些字段不再参与任何判断。
-	Perm   string `yaml:"perm" json:"perm"`
-	Public bool   `yaml:"public" json:"public"`
-	Auth   string `yaml:"auth" json:"auth"`
 	Query  string `yaml:"query" json:"-"`
 	Body   string `yaml:"body" json:"-"`
 }

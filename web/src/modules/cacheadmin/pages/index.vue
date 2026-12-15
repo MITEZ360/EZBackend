@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh, Search } from '@element-plus/icons-vue'
 import { cacheApi } from '@/api/ops'
 import type { CacheKey, CacheOverview } from '@/api/types'
+import { usePagedList } from '@/composables/usePagedList'
 import { fmtBytes, fmtDuration } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 
@@ -12,18 +13,24 @@ const { t } = useI18n()
 const auth = useAuthStore()
 
 const overview = ref<CacheOverview | null>(null)
-const rows = ref<CacheKey[]>([])
-const total = ref(0)
 const truncated = ref(false)
-const loading = ref(false)
 const selected = ref<CacheKey[]>([])
 
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  namespace: '',
-})
+const { rows, total, loading, pager, filters, load: loadKeys, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<CacheKey, { keyword: string; namespace?: string }>({
+    fetcher: async (p) => {
+      const res = await cacheApi.keys({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword.trim() || undefined,
+        namespace: p.namespace || undefined,
+      })
+      truncated.value = Boolean(res.truncated)
+      return res
+    },
+    filters: { keyword: '', namespace: '' },
+    pageSize: 20,
+  })
 
 /** 已知命名空间的作用说明；未登记的命名空间只显示名称，不影响清理。 */
 const NS_META: Record<string, { label: string; desc: string }> = {
@@ -51,40 +58,12 @@ async function loadOverview() {
   overview.value = await cacheApi.overview()
 }
 
-async function loadKeys() {
-  loading.value = true
-  try {
-    const res = await cacheApi.keys({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword.trim() || undefined,
-      namespace: query.namespace || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-    truncated.value = Boolean(res.truncated)
-  } finally {
-    loading.value = false
-  }
-}
-
 async function loadAll() {
   await Promise.all([loadOverview(), loadKeys()])
 }
 
-function reload() {
-  query.page = 1
-  loadKeys()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.namespace = ''
-  reload()
-}
-
 function pickNamespace(name: string) {
-  query.namespace = query.namespace === name ? '' : name
+  filters.namespace = filters.namespace === name ? '' : name
   reload()
 }
 
@@ -285,7 +264,7 @@ onMounted(loadAll)
           :key="ns.name || 'default'"
           type="button"
           class="ns-chip"
-          :class="{ active: query.namespace === ns.name }"
+          :class="{ active: filters.namespace === ns.name }"
           :title="nsDesc(ns.name)"
           @click="pickNamespace(ns.name)"
         >
@@ -309,7 +288,7 @@ onMounted(loadAll)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('按键名前缀搜索，支持 * 通配')"
             :prefix-icon="Search"
             clearable
@@ -318,7 +297,7 @@ onMounted(loadAll)
             @clear="reload"
           />
           <el-select
-            v-model="query.namespace"
+            v-model="filters.namespace"
             :placeholder="$t('全部命名空间')"
             clearable
             style="width: 168px"
@@ -332,7 +311,7 @@ onMounted(loadAll)
             />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button
@@ -391,14 +370,14 @@ onMounted(loadAll)
 
       <div class="pager">
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="total, sizes, prev, pager, next"
           background
-          @current-change="loadKeys"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

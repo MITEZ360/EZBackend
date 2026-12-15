@@ -1,28 +1,42 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh, Search } from '@element-plus/icons-vue'
 import { logApi } from '@/api/ops'
 import type { OperationLogRow } from '@/api/types'
 import { fmtShortTime, fmtTime, fromNow } from '@/utils/format'
 import { useI18n } from 'vue-i18n'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
-const rows = ref<OperationLogRow[]>([])
-const total = ref(0)
-const loading = ref(false)
 const clearing = ref(false)
 
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  module: '',
-  method: '',
-  status: '' as '' | 'success' | 'fail',
-  range: [] as string[],
-})
+// 后端按 HTTP 状态码存储，成功/失败各自映射为状态码集合
+function statusCodes(v?: '' | 'success' | 'fail') {
+  if (v === 'success') return '200,201,204'
+  if (v === 'fail') return '400,401,403,404,409,429,500,501,503'
+  return undefined
+}
+
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<
+    OperationLogRow,
+    { keyword: string; module: string; method: string; status?: '' | 'success' | 'fail'; range?: string[] }
+  >({
+    fetcher: (p) =>
+      logApi.operations({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        module: p.module || undefined,
+        status_in: statusCodes(p.status),
+        created_at_gte: p.range?.[0] || undefined,
+        created_at_lte: p.range?.[1] || undefined,
+      }),
+    filters: { keyword: '', module: '', method: '', status: '', range: [] },
+    pageSize: 20,
+  })
 
 // value 保持后端约定的中文模块名，label 仅用于展示
 const MODULES = computed(() => [
@@ -40,45 +54,6 @@ const MODULES = computed(() => [
   { label: t('在线用户'), value: '在线用户' },
 ])
 
-async function load() {
-  loading.value = true
-  try {
-    const res = await logApi.operations({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      module: query.module || undefined,
-      status_in: statusCodes(query.status),
-      created_at_gte: query.range?.[0] || undefined,
-      created_at_lte: query.range?.[1] || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-/** 后端按 HTTP 状态码存储，成功/失败各自映射为状态码集合 */
-function statusCodes(v: '' | 'success' | 'fail') {
-  if (v === 'success') return '200,201,204'
-  if (v === 'fail') return '400,401,403,404,409,429,500,501,503'
-  return undefined
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.module = ''
-  query.method = ''
-  query.status = ''
-  query.range = []
-  reload()
-}
 
 async function clearLogs() {
   let days = 30
@@ -189,7 +164,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索账号 / 路径 / 动作 / 链路号')"
             :prefix-icon="Search"
             clearable
@@ -197,15 +172,15 @@ onMounted(load)
             @keyup.enter="reload"
             @clear="reload"
           />
-          <el-select v-model="query.module" :placeholder="$t('全部模块')" clearable filterable style="width: 130px" @change="reload">
+          <el-select v-model="filters.module" :placeholder="$t('全部模块')" clearable filterable style="width: 130px" @change="reload">
             <el-option v-for="m in MODULES" :key="m.value" :label="m.label" :value="m.value" />
           </el-select>
-          <el-select v-model="query.status" :placeholder="$t('全部结果')" clearable style="width: 118px" @change="reload">
+          <el-select v-model="filters.status" :placeholder="$t('全部结果')" clearable style="width: 118px" @change="reload">
             <el-option :label="$t('成功')" value="success" />
             <el-option :label="$t('失败')" value="fail" />
           </el-select>
           <el-date-picker
-            v-model="query.range"
+            v-model="filters.range"
             type="daterange"
             value-format="YYYY-MM-DD"
             :range-separator="$t('至')"
@@ -215,7 +190,7 @@ onMounted(load)
             @change="reload"
           />
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" circle :title="$t('刷新')" @click="load" />
@@ -276,14 +251,14 @@ onMounted(load)
       <div class="pager">
         <span class="total">{{ $t('共 {count} 条记录', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="sizes, prev, pager, next, jumper"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

@@ -43,7 +43,6 @@ oauth:
       user_info_url: https://graph.qq.com/user/get_user_info
       scopes: [get_user_info]
       protocol: qq
-      token_response_json: true
       profile_prefetch_url: https://graph.qq.com/oauth2.0/me
       profile_prefetch_fields:
         openid: openid

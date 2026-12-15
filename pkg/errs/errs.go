@@ -65,11 +65,6 @@ func New(status, code int, msg string) *Error {
 	return &Error{Status: status, Code: code, Message: msg}
 }
 
-// Newf 构造带格式化文案的业务错误。
-func Newf(status, code int, format string, args ...any) *Error {
-	return New(status, code, fmt.Sprintf(format, args...))
-}
-
 // 常用构造器，覆盖 90% 的业务场景。
 func BadRequest(msg string) *Error   { return New(http.StatusBadRequest, CodeBadRequest, msg) }
 func Unauthorized(msg string) *Error { return New(http.StatusUnauthorized, CodeUnauthorized, msg) }
@@ -106,15 +101,6 @@ func From(err error) *Error {
 		return New(http.StatusBadRequest, CodeValidation, "参数校验失败").WithDetails(ve.FieldErrors())
 	}
 	return Wrap(http.StatusInternalServerError, CodeInternal, "服务内部错误", err)
-}
-
-// Is 判断错误是否匹配指定业务码。
-func Is(err error, code int) bool {
-	var e *Error
-	if errors.As(err, &e) {
-		return e.Code == code
-	}
-	return false
 }
 
 // CodePayloadTooLarge 请求体超过服务端限制。

@@ -25,6 +25,7 @@ import (
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/gov"
 	"github.com/MITEZ360/tenon/pkg/response"
+	"github.com/MITEZ360/tenon/pkg/utils"
 	"go.uber.org/zap"
 )
 
@@ -339,7 +340,7 @@ func (s *Server) buildRegistry(ctx context.Context, rev int64) (gov.Part, error)
 	for _, ins := range instances {
 		byService[ins.ServiceID] = append(byService[ins.ServiceID], gov.Instance{
 			ID: ins.InstanceID, Addr: net.JoinHostPort(ins.Host, strconv.Itoa(ins.Port)),
-			Version: ins.Version, Zone: ins.Zone, Weight: ins.Weight, Labels: parseMap(ins.Labels),
+			Version: ins.Version, Zone: ins.Zone, Weight: ins.Weight, Labels: utils.ParseStringMap(ins.Labels),
 		})
 	}
 	out := map[string]gov.Service{}
@@ -438,16 +439,4 @@ func marshalPart(v any) (gov.Part, error) {
 	}
 	_ = json.Unmarshal(b, &meta)
 	return gov.Part{Rev: meta.Rev, Payload: b, Checksum: gov.Checksum(b)}, nil
-}
-
-func parseMap(raw string) map[string]string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "{}" {
-		return nil
-	}
-	var m map[string]string
-	if err := json.Unmarshal([]byte(raw), &m); err != nil || len(m) == 0 {
-		return nil
-	}
-	return m
 }

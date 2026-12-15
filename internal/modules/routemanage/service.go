@@ -257,20 +257,6 @@ func (s *Service) ResetPolicy(ctx context.Context, method, path, actor string) e
 	return s.policy.Reset(ctx, method, path, actor)
 }
 
-// Methods 返回实际存在的方法集合，前端筛选下拉使用。
-func (s *Service) Methods() []string {
-	seen := map[string]bool{}
-	for _, r := range s.routes() {
-		seen[strings.ToUpper(r.Method)] = true
-	}
-	out := make([]string, 0, len(seen))
-	for m := range seen {
-		out = append(out, m)
-	}
-	sort.Strings(out)
-	return out
-}
-
 func filter(all []Entry, q Query) []Entry {
 	kw := strings.ToLower(strings.TrimSpace(q.Keyword))
 	method := strings.ToUpper(strings.TrimSpace(q.Method))

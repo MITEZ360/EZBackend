@@ -187,12 +187,3 @@ func errorType(code int) string {
 	}
 	return "/errors/" + strconv.Itoa(code)
 }
-
-// NoContent 输出 204。
-func NoContent(c *gin.Context) { c.Status(http.StatusNoContent) }
-
-// Download 输出附件下载响应头。
-func Download(c *gin.Context, filename string) {
-	c.Header("Content-Disposition", "attachment; filename="+strconv.Quote(filename))
-	c.Header("Content-Type", "application/octet-stream")
-}

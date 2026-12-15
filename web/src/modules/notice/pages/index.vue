@@ -6,6 +6,7 @@ import { Bell, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { noticeApi, type NoticePayload } from '@/api/system'
 import type { NoticeRow } from '@/api/types'
 import { fmtTime, fromNow } from '@/utils/format'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
@@ -15,45 +16,19 @@ const TYPE_META = computed<Record<string, { label: string; tone: 'primary' | 'su
   warning: { label: t('预警'), tone: 'warning' },
 }))
 
-const rows = ref<NoticeRow[]>([])
-const total = ref(0)
-const loading = ref(false)
-const query = reactive({
-  page: 1,
-  page_size: 10,
-  keyword: '',
-  type: '' as string,
-  status: undefined as number | undefined,
-})
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await noticeApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      type: query.type || undefined,
-      status: query.status,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.type = ''
-  query.status = undefined
-  reload()
-}
+const { rows, total, loading, pager, filters, load, reload, changePage, resetFilters } =
+  usePagedList<NoticeRow, { keyword: string; type?: string; status?: number }>({
+    fetcher: (p) =>
+      noticeApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        type: p.type || undefined,
+        status: p.status,
+      }),
+    filters: { keyword: '', type: '', status: undefined },
+    pageSize: 10,
+  })
 
 /* ---------------------------------------------------------------- 查看 */
 const viewVisible = ref(false)
@@ -149,7 +124,6 @@ async function removeNotice(row: NoticeRow) {
   }
   await noticeApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   load()
 }
 
@@ -178,7 +152,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索标题')"
             :prefix-icon="Search"
             clearable
@@ -186,17 +160,17 @@ onMounted(load)
             @keyup.enter="reload"
             @clear="reload"
           />
-          <el-select v-model="query.type" :placeholder="$t('全部类型')" clearable style="width: 120px" @change="reload">
+          <el-select v-model="filters.type" :placeholder="$t('全部类型')" clearable style="width: 120px" @change="reload">
             <el-option :label="$t('通知')" value="notice" />
             <el-option :label="$t('公告')" value="announcement" />
             <el-option :label="$t('预警')" value="warning" />
           </el-select>
-          <el-select v-model="query.status" :placeholder="$t('全部状态')" clearable style="width: 118px" @change="reload">
+          <el-select v-model="filters.status" :placeholder="$t('全部状态')" clearable style="width: 118px" @change="reload">
             <el-option :label="$t('已发布')" :value="1" />
             <el-option :label="$t('草稿')" :value="0" />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" circle :title="$t('刷新')" @click="load" />
@@ -244,15 +218,15 @@ onMounted(load)
         </div>
       </div>
 
-      <div v-if="total > query.page_size" class="pager">
+      <div v-if="total > pager.pageSize" class="pager">
         <span class="total">{{ $t('共 {count} 条', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           layout="prev, pager, next"
           background
-          @current-change="load"
+          @current-change="changePage"
         />
       </div>
     </div>

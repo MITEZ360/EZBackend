@@ -7,6 +7,7 @@ import type { JobLogRow, JobRow } from '@/api/types'
 import { fmtTime, fromNow } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -20,46 +21,22 @@ const CRON_PRESETS = computed(() => [
   { label: t('每月 1 日 03:00'), expr: '0 3 1 * *' },
 ])
 
-const rows = ref<JobRow[]>([])
-const total = ref(0)
-const loading = ref(false)
 const running = ref<Set<string>>(new Set())
 
-const query = reactive({
-  page: 1,
-  page_size: 10,
-  keyword: '',
-  status: undefined as number | undefined,
-})
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<JobRow, { keyword: string; status?: number }>({
+    fetcher: (p) =>
+      jobApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        status: p.status,
+      }),
+    filters: { keyword: '', status: undefined },
+    pageSize: 10,
+  })
 
 const handlers = ref<string[]>([])
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await jobApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      status: query.status,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.status = undefined
-  reload()
-}
 
 /* ---------------------------------------------------------------- 表单 */
 const formVisible = ref(false)
@@ -211,41 +188,35 @@ async function removeJob(row: JobRow) {
   }
   await jobApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   load()
 }
 
 /* -------------------------------------------------------------- 执行日志 */
 const logVisible = ref(false)
 const logJob = ref<JobRow | null>(null)
-const logs = ref<JobLogRow[]>([])
-const logTotal = ref(0)
-const logLoading = ref(false)
-const logQuery = reactive({ page: 1, page_size: 10 })
 const logDetail = ref<JobLogRow | null>(null)
+
+// 执行日志是弹窗里的第二个列表，同样交给 usePagedList：翻页竞态与越界回退等价处理。
+const {
+  rows: logs, total: logTotal, loading: logLoading, pager: logPager, filters: logFilters,
+  reload: reloadLogs, changePage: changeLogPage,
+} = usePagedList<JobLogRow, { jobId: string }>({
+  fetcher: (p) =>
+    jobApi.logs({
+      jobId: p.jobId,
+      page: p.page,
+      page_size: p.page_size,
+    }),
+  filters: { jobId: '' },
+  pageSize: 10,
+})
 
 async function openLogs(row: JobRow) {
   logJob.value = row
   logVisible.value = true
-  logQuery.page = 1
   logDetail.value = null
-  await loadLogs()
-}
-
-async function loadLogs() {
-  if (!logJob.value) return
-  logLoading.value = true
-  try {
-    const res = await jobApi.logs({
-      jobId: logJob.value.id,
-      page: logQuery.page,
-      page_size: logQuery.page_size,
-    })
-    logs.value = res.list ?? []
-    logTotal.value = res.total ?? 0
-  } finally {
-    logLoading.value = false
-  }
+  logFilters.jobId = row.id
+  await reloadLogs()
 }
 
 function successRate(row: JobRow) {
@@ -283,7 +254,7 @@ onMounted(async () => {
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索任务名 / 执行器')"
             :prefix-icon="Search"
             clearable
@@ -291,12 +262,12 @@ onMounted(async () => {
             @keyup.enter="reload"
             @clear="reload"
           />
-          <el-select v-model="query.status" :placeholder="$t('全部状态')" clearable style="width: 118px" @change="reload">
+          <el-select v-model="filters.status" :placeholder="$t('全部状态')" clearable style="width: 118px" @change="reload">
             <el-option :label="$t('运行中')" :value="1" />
             <el-option :label="$t('已停用')" :value="0" />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" circle :title="$t('刷新')" @click="load" />
@@ -363,7 +334,7 @@ onMounted(async () => {
 
         <template #empty>
           <div class="table-empty">
-            <p>{{ query.keyword || query.status !== undefined ? $t('没有匹配的任务') : $t('还没有配置定时任务') }}</p>
+            <p>{{ filters.keyword || filters.status !== undefined ? $t('没有匹配的任务') : $t('还没有配置定时任务') }}</p>
             <span>{{ $t('任务由「cron 表达式 + 已注册执行器」组成，支持手动触发与执行日志追溯') }}</span>
             <el-button v-perm="'ops:job:create'" size="small" type="primary" plain @click="openCreate">
               {{ $t('创建第一个任务') }}
@@ -392,14 +363,14 @@ onMounted(async () => {
       <div class="pager">
         <span class="total">{{ $t('共 {count} 个任务', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[10, 20, 50]"
           layout="sizes, prev, pager, next"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>
@@ -509,15 +480,15 @@ onMounted(async () => {
           </el-table-column>
         </el-table>
 
-        <div v-if="logTotal > logQuery.page_size" class="log-pager">
+        <div v-if="logTotal > logPager.pageSize" class="log-pager">
           <el-pagination
-            v-model:current-page="logQuery.page"
-            :page-size="logQuery.page_size"
+            v-model:current-page="logPager.page"
+            :page-size="logPager.pageSize"
             :total="logTotal"
             layout="prev, pager, next"
             small
             background
-            @current-change="loadLogs"
+            @current-change="changeLogPage"
           />
         </div>
 

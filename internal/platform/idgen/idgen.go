@@ -3,7 +3,6 @@ package idgen
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"hash/fnv"
 	"os"
@@ -13,6 +12,8 @@ import (
 
 	"github.com/bwmarrin/snowflake"
 	"github.com/google/uuid"
+
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
 var (
@@ -89,16 +90,10 @@ func UUIDv7() string {
 }
 
 // Token 返回 n 字节熵的 URL 安全随机串。
-func Token(n int) string {
-	if n <= 0 {
-		n = 32
-	}
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return uuid.NewString()
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
+//
+// 实现只有 pkg/utils.RandomToken 一份：调用方不止这里，各写一份迟早会在
+// 默认长度与回退策略上分叉。
+func Token(n int) string { return utils.RandomToken(n) }
 
 // OrderNo 生成业务单号：前缀 + 时间 + 4 位随机。
 func OrderNo(prefix string) string {

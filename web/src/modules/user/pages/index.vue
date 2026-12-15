@@ -8,6 +8,7 @@ import { membershipApi, type GrantMembershipPayload } from '@/api/membership'
 import { deptApi, roleApi } from '@/api/system'
 import type { DeptNode, MembershipLevel, RoleBrief, UserRow } from '@/api/types'
 import { fmtDate, fmtTime, fromNow, saveBlob } from '@/utils/format'
+import { usePagedList } from '@/composables/usePagedList'
 import { hasModule } from '@/utils/modules'
 import { confirmFieldRules, passwordFieldRules } from '@/utils/password'
 import ResetPasswordDialog from '@/modules/user/components/ResetPasswordDialog.vue'
@@ -20,23 +21,37 @@ const hasMembership = hasModule('membership')
 const auth = useAuthStore()
 const { t } = useI18n()
 
-const rows = ref<UserRow[]>([])
-const total = ref(0)
-const loading = ref(false)
 const exporting = ref(false)
 
 const deptTree = ref<DeptNode[]>([])
 const roles = ref<RoleBrief[]>([])
 
-const query = reactive({
-  page: 1,
-  page_size: 10,
-  keyword: '',
-  status: undefined as number | undefined,
-  deptId: '',
-  membershipState: '' as '' | 'member' | 'expired' | 'none',
-  membershipLevelId: '',
-})
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<
+    UserRow,
+    {
+      keyword: string
+      status?: number
+      deptId: string
+      membershipState: '' | 'member' | 'expired' | 'none'
+      membershipLevelId: string
+    }
+  >({
+    fetcher: (p) =>
+      userApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        status: p.status,
+        deptId: p.deptId || undefined,
+        membershipState: p.membershipState || undefined,
+        membershipLevelId: p.membershipLevelId || undefined,
+      }),
+    filters: {
+      keyword: '', status: undefined, deptId: '', membershipState: '', membershipLevelId: '',
+    },
+    pageSize: 10,
+  })
 
 const deptOptions = computed(() => toOptions(deptTree.value))
 
@@ -48,48 +63,16 @@ function toOptions(nodes: DeptNode[]): Record<string, unknown>[] {
   }))
 }
 
-async function load() {
-  loading.value = true
-  try {
-    const res = await userApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      status: query.status,
-      deptId: query.deptId || undefined,
-      membershipState: query.membershipState || undefined,
-      membershipLevelId: query.membershipLevelId || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.status = undefined
-  query.deptId = ''
-  query.membershipState = ''
-  query.membershipLevelId = ''
-  reload()
-}
 
 async function onExport() {
   exporting.value = true
   try {
     const blob = await userApi.exportExcel({
-      keyword: query.keyword || undefined,
-      status: query.status,
-      deptId: query.deptId || undefined,
-      membershipState: query.membershipState || undefined,
-      membershipLevelId: query.membershipLevelId || undefined,
+      keyword: filters.keyword || undefined,
+      status: filters.status,
+      deptId: filters.deptId || undefined,
+      membershipState: filters.membershipState || undefined,
+      membershipLevelId: filters.membershipLevelId || undefined,
     })
     saveBlob(blob, `用户列表_${fmtDate(new Date())}.xlsx`)
     ElMessage.success(t('已导出'))
@@ -381,7 +364,6 @@ async function removeUser(row: UserRow) {
   }
   await userApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   load()
 }
 
@@ -438,7 +420,6 @@ async function batchRemove() {
     } else {
       ElMessage.success(t('已删除 {count} 个账号', { count: res.deleted }))
     }
-    if (rows.value.length === ids.length && query.page > 1) query.page -= 1
     load()
   } finally {
     batchDeleting.value = false
@@ -543,7 +524,7 @@ onMounted(async () => {
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索用户名 / 昵称 / 手机号')"
             :prefix-icon="Search"
             clearable
@@ -552,7 +533,7 @@ onMounted(async () => {
             @clear="reload"
           />
           <el-tree-select
-            v-model="query.deptId"
+            v-model="filters.deptId"
             :data="deptOptions"
             :placeholder="$t('全部部门')"
             check-strictly
@@ -561,7 +542,7 @@ onMounted(async () => {
             @change="reload"
           />
           <el-select
-            v-model="query.status"
+            v-model="filters.status"
             :placeholder="$t('全部状态')"
             clearable
             style="width: 118px"
@@ -572,7 +553,7 @@ onMounted(async () => {
           </el-select>
           <el-select
             v-if="hasMembership"
-            v-model="query.membershipState"
+            v-model="filters.membershipState"
             :placeholder="$t('会员状态')"
             clearable
             style="width: 128px"
@@ -583,7 +564,7 @@ onMounted(async () => {
             <el-option :label="$t('非会员')" value="none" />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button
@@ -747,14 +728,14 @@ onMounted(async () => {
       <div class="pager">
         <span class="total">{{ $t('共 {count} 条', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[10, 20, 50, 100]"
           layout="sizes, prev, pager, next, jumper"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

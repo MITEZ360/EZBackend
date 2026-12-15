@@ -29,9 +29,6 @@ func TestCatalogNoDuplicate(t *testing.T) {
 		if m.Group == "" {
 			t.Errorf("%s 缺少分组", k)
 		}
-		if m.Public && m.Perm != "" {
-			t.Errorf("%s 同时标记 public 与权限点", k)
-		}
 	}
 }
 

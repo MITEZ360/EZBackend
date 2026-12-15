@@ -3,13 +3,10 @@ package httpx
 
 import (
 	"errors"
-	"fmt"
-	"net/http"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -151,33 +148,9 @@ func (w *validatorWrapper) ValidateStruct(obj any) error {
 
 func (w *validatorWrapper) Engine() any { return w.v }
 
-// Bind 解析 JSON/表单/查询参数并校验；失败时直接输出 422 响应并返回 false。
-func Bind(c *gin.Context, dst any) bool {
-	if err := c.ShouldBind(dst); err != nil {
-		response.Fail(c, ValidationErrorFor(c, err))
-		return false
-	}
-	if !checkStruct(c, dst) {
-		return false
-	}
-	return true
-}
-
 // BindJSON 只解析 JSON。
 func BindJSON(c *gin.Context, dst any) bool {
 	if err := c.ShouldBindJSON(dst); err != nil {
-		response.Fail(c, ValidationErrorFor(c, err))
-		return false
-	}
-	if !checkStruct(c, dst) {
-		return false
-	}
-	return true
-}
-
-// BindQuery 只解析查询字符串。
-func BindQuery(c *gin.Context, dst any) bool {
-	if err := c.ShouldBindQuery(dst); err != nil {
 		response.Fail(c, ValidationErrorFor(c, err))
 		return false
 	}
@@ -283,45 +256,6 @@ func asValidationErrors(err error, target *validator.ValidationErrors) bool {
 	return true
 }
 
-// PasswordStrength 校验密码复杂度，level: 1 长度 2 字母+数字 3 四类字符。
-func PasswordStrength(pw string, minLen, level int) error {
-	if minLen <= 0 {
-		minLen = 8
-	}
-	if len([]rune(pw)) < minLen {
-		return errs.BadRequest(fmt.Sprintf("密码长度至少 %d 位", minLen))
-	}
-	if level <= 1 {
-		return nil
-	}
-	var up, low, digit, special bool
-	for _, r := range pw {
-		switch {
-		case unicode.IsUpper(r):
-			up = true
-		case unicode.IsLower(r):
-			low = true
-		case unicode.IsDigit(r):
-			digit = true
-		default:
-			special = true
-		}
-	}
-	kinds := 0
-	for _, b := range []bool{up, low, digit, special} {
-		if b {
-			kinds++
-		}
-	}
-	if level == 2 && (kinds < 2 || !digit) {
-		return errs.BadRequest("密码需同时包含字母与数字")
-	}
-	if level >= 3 && kinds < 4 {
-		return errs.BadRequest("密码需包含大写字母、小写字母、数字与特殊符号")
-	}
-	return nil
-}
-
 // QueryInt 读取整型查询参数。
 func QueryInt(c *gin.Context, key string, def int) int {
 	v := c.Query(key)
@@ -334,6 +268,3 @@ func QueryInt(c *gin.Context, key string, def int) int {
 	}
 	return n
 }
-
-// NoContent 返回 204。
-func NoContent(c *gin.Context) { c.Status(http.StatusNoContent) }

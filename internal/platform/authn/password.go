@@ -30,18 +30,35 @@ func CheckPassword(hash, password string) bool {
 
 // PasswordPolicy 描述密码策略。
 type PasswordPolicy struct {
+	// MinLen 低于 8 时按 8 执行：这是全局下限，配置写小了也不能放宽。
 	MinLen int
 	Level  int // 1: 仅长度 2: 字母+数字 3: 大小写+数字+符号
 }
 
-// ValidatePassword 按策略校验密码强度。
-func ValidatePassword(pw string, p PasswordPolicy) error {
-	if p.MinLen <= 0 {
-		p.MinLen = 8
+// Violation 是策略校验的结果。调用方据此决定文案（是否走 i18n、提示哪一条），
+// 规则本身只在 Check 里实现一次。
+type Violation int
+
+const (
+	// ViolationNone 满足策略。
+	ViolationNone Violation = iota
+	// ViolationTooShort 长度不足，MinLen 是实际要求的长度。
+	ViolationTooShort
+	// ViolationNeedLetterDigit 需要同时包含字母与数字。
+	ViolationNeedLetterDigit
+	// ViolationNeedAllKinds 需要同时包含大写、小写、数字与符号。
+	ViolationNeedAllKinds
+)
+
+// minPasswordLen 是密码长度的全局下限：配置写得更小也不生效。
+const minPasswordLen = 8
+
+// Check 按策略校验密码强度，返回具体违反项与要求的最小长度。
+func (p PasswordPolicy) Check(pw string) (Violation, int) {
+	if p.MinLen < minPasswordLen {
+		p.MinLen = minPasswordLen
 	}
-	if len([]rune(pw)) < p.MinLen {
-		return fmt.Errorf("%w: 长度至少 %d 位", ErrPasswordTooWeak, p.MinLen)
-	}
+	length := len([]rune(pw))
 	var hasUpper, hasLower, hasDigit, hasSpecial bool
 	for _, r := range pw {
 		switch {
@@ -55,23 +72,31 @@ func ValidatePassword(pw string, p PasswordPolicy) error {
 			hasSpecial = true
 		}
 	}
-	kinds := 0
-	for _, b := range []bool{hasUpper, hasLower, hasDigit, hasSpecial} {
-		if b {
-			kinds++
-		}
+	if length < p.MinLen {
+		return ViolationTooShort, p.MinLen
 	}
-	switch p.Level {
-	case 1:
-		return nil
-	case 2:
-		if kinds < 2 || !hasDigit || !(hasLower || hasUpper) {
-			return fmt.Errorf("%w: 需同时包含字母与数字", ErrPasswordTooWeak)
-		}
-	case 3:
-		if kinds < 4 {
-			return fmt.Errorf("%w: 需包含大写字母、小写字母、数字与特殊符号", ErrPasswordTooWeak)
-		}
+	if p.Level <= 1 {
+		return ViolationNone, p.MinLen
+	}
+	if !hasDigit || !(hasLower || hasUpper) {
+		return ViolationNeedLetterDigit, p.MinLen
+	}
+	if p.Level >= 3 && !(hasUpper && hasLower && hasDigit && hasSpecial) {
+		return ViolationNeedAllKinds, p.MinLen
+	}
+	return ViolationNone, p.MinLen
+}
+
+// ValidatePassword 按策略校验密码强度，错误信息固定中文，供不接 i18n 的调用方
+// （种子数据、开放注册以外的内部流程）使用。
+func ValidatePassword(pw string, p PasswordPolicy) error {
+	switch v, minLen := p.Check(pw); v {
+	case ViolationTooShort:
+		return fmt.Errorf("%w: 长度至少 %d 位", ErrPasswordTooWeak, minLen)
+	case ViolationNeedLetterDigit:
+		return fmt.Errorf("%w: 需同时包含字母与数字", ErrPasswordTooWeak)
+	case ViolationNeedAllKinds:
+		return fmt.Errorf("%w: 需包含大写字母、小写字母、数字与特殊符号", ErrPasswordTooWeak)
 	}
 	return nil
 }

@@ -689,32 +689,13 @@ func (s *Service) Export(ctx context.Context, p *query.Params, sc Scope, deptFil
 }
 
 func checkStrength(ctx context.Context, pw string, minLen, level int) error {
-	if minLen < 8 {
-		minLen = 8
-	}
-	if len([]rune(pw)) < minLen {
-		return errs.BadRequest(i18n.Tf(ctx, "密码长度至少 {0} 位", minLen))
-	}
-	if level <= 1 {
-		return nil
-	}
-	var upper, lower, digit, special bool
-	for _, r := range pw {
-		switch {
-		case r >= 'A' && r <= 'Z':
-			upper = true
-		case r >= 'a' && r <= 'z':
-			lower = true
-		case r >= '0' && r <= '9':
-			digit = true
-		default:
-			special = true
-		}
-	}
-	if level >= 2 && (!digit || !(upper || lower)) {
+	policy := authn.PasswordPolicy{MinLen: minLen, Level: level}
+	switch v, want := policy.Check(pw); v {
+	case authn.ViolationTooShort:
+		return errs.BadRequest(i18n.Tf(ctx, "密码长度至少 {0} 位", want))
+	case authn.ViolationNeedLetterDigit:
 		return errs.BadRequest("密码需同时包含字母与数字")
-	}
-	if level >= 3 && !(upper && lower && digit && special) {
+	case authn.ViolationNeedAllKinds:
 		return errs.BadRequest("密码需包含大写字母、小写字母、数字与特殊符号")
 	}
 	return nil

@@ -1,60 +1,32 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh, Search } from '@element-plus/icons-vue'
 import { logApi } from '@/api/ops'
 import type { LoginLogRow } from '@/api/types'
 import { fmtTime, fromNow } from '@/utils/format'
 import { useI18n } from 'vue-i18n'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
-const rows = ref<LoginLogRow[]>([])
-const total = ref(0)
-const loading = ref(false)
 const clearing = ref(false)
 
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  status: undefined as number | undefined,
-  range: [] as string[],
-})
-
-function buildQuery() {
-  return {
-    page: query.page,
-    page_size: query.page_size,
-    keyword: query.keyword || undefined,
-    status: query.status,
-    created_at_gte: query.range?.[0] || undefined,
-    created_at_lte: query.range?.[1] || undefined,
-  }
-}
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await logApi.logins(buildQuery())
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.status = undefined
-  query.range = []
-  reload()
-}
+// 分页、竞态与越界回退由 usePagedList 统一处理（竞态丢弃旧响应、删空最后一页自动回退）。
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<LoginLogRow, { keyword: string; status?: number; range: string[] }>({
+    fetcher: (p) =>
+      logApi.logins({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        status: p.status,
+        created_at_gte: p.range?.[0] || undefined,
+        created_at_lte: p.range?.[1] || undefined,
+      }),
+    filters: { keyword: '', status: undefined, range: [] },
+    pageSize: 20,
+  })
 
 async function clearLogs() {
   let days = 30
@@ -104,7 +76,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索账号 / IP / 结果')"
             :prefix-icon="Search"
             clearable
@@ -112,12 +84,12 @@ onMounted(load)
             @keyup.enter="reload"
             @clear="reload"
           />
-          <el-select v-model="query.status" :placeholder="$t('全部结果')" clearable style="width: 120px" @change="reload">
+          <el-select v-model="filters.status" :placeholder="$t('全部结果')" clearable style="width: 120px" @change="reload">
             <el-option :label="$t('登录成功')" :value="1" />
             <el-option :label="$t('登录失败')" :value="0" />
           </el-select>
           <el-date-picker
-            v-model="query.range"
+            v-model="filters.range"
             type="daterange"
             value-format="YYYY-MM-DD"
             :range-separator="$t('至')"
@@ -127,7 +99,7 @@ onMounted(load)
             @change="reload"
           />
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" circle :title="$t('刷新')" @click="load" />
@@ -183,14 +155,14 @@ onMounted(load)
       <div class="pager">
         <span class="total">{{ $t('共 {count} 条记录', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="sizes, prev, pager, next, jumper"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

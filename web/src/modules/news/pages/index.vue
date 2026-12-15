@@ -8,6 +8,7 @@ import type { NewsArticle, NewsCategory, NewsSource, NewsStats } from '@/api/typ
 import ContentEditor from '@/components/ContentEditor.vue'
 import { formatLabel, renderContent, type ContentFormat } from '@/utils/content'
 import { fmtNumber, fmtTime } from '@/utils/format'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
@@ -19,40 +20,25 @@ function fmtShort(v?: string) {
   return s.length >= 16 ? s.slice(5) : s
 }
 
-const rows = ref<NewsArticle[]>([])
-const total = ref(0)
-const loading = ref(false)
 const stats = ref<NewsStats | null>(null)
 const categories = ref<NewsCategory[]>([])
 const sources = ref<NewsSource[]>([])
 
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  category: '',
-  sourceId: '',
-  range: [] as string[],
-})
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await newsApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      category: query.category || undefined,
-      sourceId: query.sourceId || undefined,
-      from: query.range?.[0] || undefined,
-      to: query.range?.[1] || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<NewsArticle, { keyword: string; category?: string; sourceId?: string; range: string[] }>({
+    fetcher: (p) =>
+      newsApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        category: p.category || undefined,
+        sourceId: p.sourceId || undefined,
+        from: p.range?.[0] || undefined,
+        to: p.range?.[1] || undefined,
+      }),
+    filters: { keyword: '', category: '', sourceId: '', range: [] },
+    pageSize: 20,
+  })
 
 async function loadStats() {
   stats.value = await newsApi.stats()
@@ -68,23 +54,10 @@ async function loadOptions() {
   sources.value = srcs.list ?? []
 }
 
-function reload() {
-  query.page = 1
-  load()
-}
-
 function refreshAll() {
   load()
   loadStats()
   loadOptions()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.category = ''
-  query.sourceId = ''
-  query.range = []
-  reload()
 }
 
 onMounted(() => {
@@ -219,7 +192,6 @@ async function remove(row: NewsArticle) {
   }
   await newsApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   await Promise.all([load(), loadStats()])
 }
 
@@ -303,7 +275,7 @@ function sourceOf(code: string) {
     <section class="card">
       <div class="toolbar">
         <el-input
-          v-model="query.keyword"
+          v-model="filters.keyword"
           :placeholder="$t('搜索标题、摘要或作者')"
           clearable
           style="width: 260px"
@@ -311,7 +283,7 @@ function sourceOf(code: string) {
           @keyup.enter="reload"
           @clear="reload"
         />
-        <el-select v-model="query.sourceId" :placeholder="$t('全部来源')" clearable style="width: 160px" @change="reload">
+        <el-select v-model="filters.sourceId" :placeholder="$t('全部来源')" clearable style="width: 160px" @change="reload">
           <el-option v-for="s in sources" :key="s.id" :label="s.name" :value="s.id">
             <span class="opt">
               <span class="opt-icon" :style="{ background: s.color || 'var(--bg-subtle)' }">
@@ -322,7 +294,7 @@ function sourceOf(code: string) {
             </span>
           </el-option>
         </el-select>
-        <el-select v-model="query.category" :placeholder="$t('全部分类')" clearable style="width: 150px" @change="reload">
+        <el-select v-model="filters.category" :placeholder="$t('全部分类')" clearable style="width: 150px" @change="reload">
           <el-option v-for="c in categories" :key="c.code" :label="c.name" :value="c.code">
             <span class="opt">
               <span class="opt-icon" :style="{ background: c.color || 'var(--bg-subtle)' }">
@@ -334,7 +306,7 @@ function sourceOf(code: string) {
           </el-option>
         </el-select>
         <el-date-picker
-          v-model="query.range"
+          v-model="filters.range"
           type="daterange"
           value-format="YYYY-MM-DD"
           :start-placeholder="$t('开始日期')"
@@ -343,7 +315,7 @@ function sourceOf(code: string) {
           @change="reload"
         />
         <el-button type="primary" @click="reload">{{ $t('查询') }}</el-button>
-        <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+        <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
       </div>
 
       <el-table :data="rows" v-loading="loading" row-key="id" class="news-table">
@@ -437,13 +409,13 @@ function sourceOf(code: string) {
 
       <div class="pager">
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </section>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
@@ -7,6 +7,7 @@ import { newsSourceApi } from '@/api/news'
 import type { NewsSource } from '@/api/types'
 import { fmtNumber, fmtTime } from '@/utils/format'
 import IconField from '@/components/IconField.vue'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
@@ -18,30 +19,17 @@ function fmtShort(v?: string) {
   return s.length >= 16 ? s.slice(5) : s
 }
 
-const rows = ref<NewsSource[]>([])
-const total = ref(0)
-const loading = ref(false)
-const query = reactive({ page: 1, page_size: 20, keyword: '' })
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await newsSourceApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize } =
+  usePagedList<NewsSource, { keyword: string }>({
+    fetcher: (p) =>
+      newsSourceApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+      }),
+    filters: { keyword: '' },
+    pageSize: 20,
+  })
 
 onMounted(load)
 
@@ -183,7 +171,7 @@ const KIND_LABEL = computed<Record<string, string>>(() => ({
     <section class="card">
       <div class="toolbar">
         <el-input
-          v-model="query.keyword"
+          v-model="filters.keyword"
           :placeholder="$t('搜索编码或名称')"
           clearable
           style="width: 240px"
@@ -268,13 +256,13 @@ const KIND_LABEL = computed<Record<string, string>>(() => ({
 
       <div class="pager">
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </section>

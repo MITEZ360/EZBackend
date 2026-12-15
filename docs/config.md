@@ -115,23 +115,36 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 | `trusted_proxies` | 空 | 可信代理的 CIDR 列表（如 `["10.42.0.0/16"]`）。**网关之后必须配**，否则取到的是网关 IP |
 | `trust_proxy` | `false` | 旧开关：`true` 等于信任任意来源的 `X-Forwarded-For`，可被伪造绕过限流。仅为兼容保留 |
 | `tls_cert` / `tls_key` | 空 | 同时配置则启用 HTTPS |
-| `web_dir` | `web` | 前端资源目录（已内嵌，仅调试用） |
 
 ## 3. log
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `level` | `info` | `debug` / `info` / `warn` / `error` |
-| `format` | `json` | `json`（便于采集）/ `console`（人读） |
-| `dir` / `filename` | `logs` / `tenon.log` | 落盘位置 |
+| `format` | `json` | `json`（便于采集）/ `console`（只在 stdout 是终端时彩色，管道仍输出 JSON） |
+| `dir` / `filename` | `logs` / `tenon.log` | 落盘位置；`dir: ""` 关掉文件出口，只写 stdout |
 | `max_size_mb` | `64` | 单文件大小上限，超出轮转 |
 | `max_age_days` | `14` | 保留天数 |
 | `max_backups` | `30` | 最多保留文件数 |
-| `compress` | `true` | 轮转后 gzip |
-| `console` | `true` | 是否同时输出到控制台（容器内建议关） |
+| `compress` | `true` | 轮转后 gzip。tail 型采集器不读归档，容器形态建议关掉 |
+| `console` | `true` | 是否输出到 stdout。**容器形态必须为 true**，否则日志只落在容器内 |
 | `caller` | `true` | 是否记录调用位置 |
+| `redact` | `true` | 敏感字段掩码（口令、令牌、手机号、邮箱、证件、SQL 常量归一化） |
+| `sampling_initial` | `100` | 每秒每类日志全量条数；`0` 关闭采样 |
+| `sampling_thereafter` | `100` | 超出后每 N 条留 1 条；`<=1` 不采样 |
 
-日志默认带 `Sampler`（每秒 100 条/每个重复消息后限流），避免异常风暴打满磁盘。
+采样只作用于 Warn 及以下，**Error 及以上全量保留**——异常风暴时被丢掉的恰恰是最该
+留下的那几条。
+
+容器形态的推荐配置（只写 stdout，由运行时日志驱动交给采集端）：
+
+```yaml
+log:
+  dir: ""
+  console: true
+```
+
+等价的环境变量是 `TENON_LOG_DIR=""`：空字符串是显式覆盖，不会退回默认 `logs` 目录。
 
 ## 4. db
 

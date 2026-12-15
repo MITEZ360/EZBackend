@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { fileApi } from '@/api/ops'
 import type { FileRow } from '@/api/types'
+import { usePagedList } from '@/composables/usePagedList'
 import { fmtBytes, fmtTime, fromNow, saveBlob } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
@@ -11,42 +12,18 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const auth = useAuthStore()
 
-const rows = ref<FileRow[]>([])
-const total = ref(0)
-const loading = ref(false)
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  ext: '',
-})
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await fileApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      ext: query.ext || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.ext = ''
-  reload()
-}
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<FileRow, { keyword: string; ext?: string }>({
+    fetcher: (p) =>
+      fileApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        ext: p.ext || undefined,
+      }),
+    filters: { keyword: '', ext: '' },
+    pageSize: 20,
+  })
 
 /* ---------------------------------------------------------------- 上传 */
 const fileInput = ref<HTMLInputElement>()
@@ -140,7 +117,6 @@ async function removeFile(row: FileRow) {
   }
   await fileApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   load()
 }
 
@@ -216,7 +192,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索文件名')"
             :prefix-icon="Search"
             clearable
@@ -224,11 +200,11 @@ onMounted(load)
             @keyup.enter="reload"
             @clear="reload"
           />
-          <el-select v-model="query.ext" :placeholder="$t('全部类型')" clearable style="width: 130px" @change="reload">
+          <el-select v-model="filters.ext" :placeholder="$t('全部类型')" clearable style="width: 130px" @change="reload">
             <el-option v-for="e in ACCEPT" :key="e" :label="e" :value="e" />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <span class="count-hint">
@@ -285,8 +261,8 @@ onMounted(load)
 
         <template #empty>
           <div class="table-empty">
-            <p>{{ query.keyword || query.ext ? $t('没有匹配的文件') : $t('还没有上传过文件') }}</p>
-            <el-button v-if="!query.keyword && !query.ext && auth.can('ops:file:upload')" size="small" type="primary" plain @click="pick">
+            <p>{{ filters.keyword || filters.ext ? $t('没有匹配的文件') : $t('还没有上传过文件') }}</p>
+            <el-button v-if="!filters.keyword && !filters.ext && auth.can('ops:file:upload')" size="small" type="primary" plain @click="pick">
               {{ $t('上传第一个文件') }}
             </el-button>
           </div>
@@ -296,14 +272,14 @@ onMounted(load)
       <div class="pager">
         <span class="total">{{ $t('共 {count} 个文件', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="sizes, prev, pager, next"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

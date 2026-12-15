@@ -5,51 +5,30 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { configApi, type ConfigPayload } from '@/api/system'
 import type { ConfigRow } from '@/api/types'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 
-const rows = ref<ConfigRow[]>([])
-const total = ref(0)
-const loading = ref(false)
-
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  group: '',
-})
-
 const groups = ref<string[]>([])
 
-async function load() {
-  loading.value = true
-  try {
-    const res = await configApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      group: query.group || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-    const set = new Set(groups.value)
-    for (const r of rows.value) if (r.group) set.add(r.group)
-    groups.value = [...set].sort()
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.group = ''
-  reload()
-}
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<ConfigRow, { keyword: string; group?: string }>({
+    fetcher: async (p) => {
+      const res = await configApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        group: p.group || undefined,
+      })
+      // 分组候选项随列表累积：表里可能新增了分组，下拉要跟上
+      const set = new Set(groups.value)
+      for (const r of res.list ?? []) if (r.group) set.add(r.group)
+      groups.value = [...set].sort()
+      return res
+    },
+    filters: { keyword: '', group: '' },
+    pageSize: 20,
+  })
 
 /* ---------------------------------------------------------------- 表单 */
 const formVisible = ref(false)
@@ -96,7 +75,7 @@ function resetForm() {
 function openCreate() {
   editingId.value = ''
   resetForm()
-  if (query.group) form.group = query.group
+  if (filters.group) form.group = filters.group
   formVisible.value = true
 }
 
@@ -148,7 +127,6 @@ async function removeConfig(row: ConfigRow) {
   }
   await configApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   load()
 }
 
@@ -173,7 +151,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索参数名 / 键 / 备注')"
             :prefix-icon="Search"
             clearable
@@ -182,7 +160,7 @@ onMounted(load)
             @clear="reload"
           />
           <el-select
-            v-model="query.group"
+            v-model="filters.group"
             :placeholder="$t('全部分组')"
             clearable
             filterable
@@ -193,7 +171,7 @@ onMounted(load)
             <el-option v-for="g in groups" :key="g" :label="g" :value="g" />
           </el-select>
           <el-button @click="reload">{{ $t('查询') }}</el-button>
-          <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+          <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" circle :title="$t('刷新')" @click="load" />
@@ -253,14 +231,14 @@ onMounted(load)
       <div class="pager">
         <span class="total">{{ $t('共 {count} 项参数', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="sizes, prev, pager, next"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

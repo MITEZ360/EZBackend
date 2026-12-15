@@ -2,8 +2,6 @@ package pay
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/pkg/httpc"
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
 const wechatUnifiedOrderURL = "https://api.mch.weixin.qq.com/pay/unifiedorder"
@@ -166,12 +165,12 @@ func signMap(m map[string]string, signType, apiKey string) string {
 	}
 }
 
-// nonce 生成微信支付要求的随机字符串。
+// nonce 生成微信支付要求的随机字符串（32 字符以内）。
 func nonce() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	v, err := utils.RandomHex(16)
+	if err != nil {
 		// crypto/rand 失败属于极端情况，退化为时间戳仍可保证单次唯一性。
 		return strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
-	return hex.EncodeToString(b[:])
+	return v
 }

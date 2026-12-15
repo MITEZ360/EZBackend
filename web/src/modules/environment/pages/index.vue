@@ -6,37 +6,26 @@ import { Link, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { environmentApi, type EnvPayload } from '@/api/system'
 import { useEnvironmentStore } from '@/stores/environment'
 import type { EnvRow } from '@/api/types'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 const env = useEnvironmentStore()
 
-const rows = ref<EnvRow[]>([])
-const total = ref(0)
-const loading = ref(false)
-const query = reactive({ page: 1, page_size: 20, keyword: '' })
+// 分页、竞态与越界回退由 usePagedList 统一处理；本环境那条记录由 self 算出。
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize } =
+  usePagedList<EnvRow, { keyword: string }>({
+    fetcher: (p) =>
+      environmentApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+      }),
+    filters: { keyword: '' },
+    pageSize: 20,
+  })
 
 /** 本环境那条记录：用来在顶部提示里展示，避免用户在一堆行里找自己 */
 const self = computed(() => rows.value.find((r) => r.current) ?? null)
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await environmentApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
 
 /* ---------------------------------------------------------------- 表单 */
 const formVisible = ref(false)
@@ -164,7 +153,6 @@ async function removeEnv(row: EnvRow) {
   }
   await environmentApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   await afterMutate()
 }
 
@@ -215,7 +203,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索环境名称 / 标识 / 地址')"
             :prefix-icon="Search"
             clearable
@@ -313,14 +301,14 @@ onMounted(load)
 
       <div class="pager">
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"
           background
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </div>

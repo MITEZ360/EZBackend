@@ -15,6 +15,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/gov"
+	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
 // Service 是动态路由的领域实现。
@@ -208,10 +209,10 @@ func (s *Service) build(in RouteInput) (*model.GovRoute, error) {
 		version = ""
 	}
 	return &model.GovRoute{
-		Name: orDefault(in.Name, prefix), Priority: priority, Prefix: prefix,
+		Name: utils.OrDefault(in.Name, prefix), Priority: priority, Prefix: prefix,
 		Methods: methods, Headers: headers, Query: query,
 		Service: service, Version: version, Splits: marshalSplits(splits),
-		Weight: orDefaultInt(in.Weight, 100),
+		Weight: utils.OrDefaultInt(in.Weight, 100),
 		Strip:  in.Strip, TimeoutMs: in.TimeoutMs, Retries: in.Retries, Status: status,
 	}, nil
 }
@@ -358,7 +359,7 @@ func (s *Service) compileRows(rows []model.GovRoute) ([]gov.Route, error) {
 		seen[key] = r.Name
 		out = append(out, gov.Route{
 			ID: r.ID, Name: r.Name, Priority: r.Priority, Prefix: r.Prefix,
-			Methods: splitMethods(r.Methods), Headers: parseMap(r.Headers), Query: parseMap(r.Query),
+			Methods: splitMethods(r.Methods), Headers: utils.ParseStringMap(r.Headers), Query: utils.ParseStringMap(r.Query),
 			Service: r.Service, Version: r.Version, Splits: parseSplits(r.Splits), Weight: r.Weight,
 			Strip:     r.Strip,
 			TimeoutMs: r.TimeoutMs, Retries: r.Retries,
@@ -376,7 +377,7 @@ func conflictKey(r model.GovRoute) string {
 }
 
 func sortedJSON(raw string) string {
-	m := parseMap(raw)
+	m := utils.ParseStringMap(raw)
 	if len(m) == 0 {
 		return ""
 	}
@@ -603,30 +604,4 @@ func marshalMap(m map[string]string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
-}
-
-func parseMap(raw string) map[string]string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "{}" {
-		return nil
-	}
-	var m map[string]string
-	if err := json.Unmarshal([]byte(raw), &m); err != nil || len(m) == 0 {
-		return nil
-	}
-	return m
-}
-
-func orDefault(v, def string) string {
-	if strings.TrimSpace(v) == "" {
-		return def
-	}
-	return v
-}
-
-func orDefaultInt(v, def int) int {
-	if v <= 0 {
-		return def
-	}
-	return v
 }

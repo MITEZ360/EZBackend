@@ -32,13 +32,26 @@ SNAPSHOT = ROOT / "pkg" / ".api-snapshot.json"
 #   - migrate：goose dialect 映射
 #   - platform/backup：备份必须按驱动分支（转储/恢复工具不同）
 #   - bootstrap/runtime：启动期按驱动做 SQLite 特判
+#
+# 条目以 "/" 结尾表示「整个包都允许」：方言判断属于包级职责，按文件列会在
+# 按用例拆文件后误报（同一个包里换了个文件名不该算违规）。
 DIALECT_WHITELIST = {
-    "internal/platform/config/config.go",
-    "internal/platform/database/database.go",
-    "internal/platform/migrate/migrate.go",
-    "internal/platform/backup/backup.go",
+    "internal/platform/config/",
+    "internal/platform/database/",
+    "internal/platform/migrate/",
+    "internal/platform/backup/",
     "internal/bootstrap/runtime.go",
 }
+
+
+def _dialect_allowed(path: str) -> bool:
+    for entry in DIALECT_WHITELIST:
+        if entry.endswith("/"):
+            if path.startswith(entry):
+                return True
+        elif path == entry:
+            return True
+    return False
 
 DIALECT_LITERAL = re.compile(r'"(sqlite|mysql|postgres|postgresql|mariadb)"')
 # 只把「出现在比较/分支上下文」的方言字面量算作违规，避免 import 路径、
@@ -142,7 +155,7 @@ def rule_dialect_whitelist() -> list[str]:
     for base in [ROOT / "internal", ROOT / "pkg", ROOT / "cmd"]:
         for p in go_files(base):
             r = rel(p)
-            if r in DIALECT_WHITELIST:
+            if _dialect_allowed(r):
                 continue
             for no, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
                 s = line.strip()

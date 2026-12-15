@@ -101,8 +101,3 @@ func RandomBytes(n int) []byte {
 	_, _ = rand.Read(b)
 	return b
 }
-
-// AESKey 生成 32 字节密钥的 base64 表示，供运维初始化使用。
-func AESKey() string {
-	return base64.RawStdEncoding.EncodeToString(RandomBytes(32))
-}

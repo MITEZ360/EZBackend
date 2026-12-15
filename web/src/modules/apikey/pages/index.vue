@@ -5,53 +5,28 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import { CopyDocument, Plus, Refresh } from '@element-plus/icons-vue'
 import { apikeyApi, type APIKeyPayload, type IssuedKey } from '@/api/apikey'
 import type { APIKeyRow } from '@/api/types'
+import { usePagedList } from '@/composables/usePagedList'
 import { copyText, fmtTime as formatTime } from '@/utils/format'
 
 const { t } = useI18n()
 
-const rows = ref<APIKeyRow[]>([])
-const total = ref(0)
-const loading = ref(false)
 const scopeOptions = ref<string[]>([])
 /** 调用示例里展示当前站点地址 */
 const origin = window.location.origin
 
-const query = reactive({
-  page: 1,
-  page_size: 20,
-  keyword: '',
-  kind: '' as '' | 'service' | 'client',
-  status: undefined as number | undefined,
-})
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await apikeyApi.list({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-      kind: query.kind || undefined,
-      status: query.status,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
-
-function resetQuery() {
-  query.keyword = ''
-  query.kind = ''
-  query.status = undefined
-  reload()
-}
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<APIKeyRow, { keyword: string; kind?: '' | 'service' | 'client'; status?: number }>({
+    fetcher: (p) =>
+      apikeyApi.list({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+        kind: p.kind || undefined,
+        status: p.status,
+      }),
+    filters: { keyword: '', kind: '', status: undefined },
+    pageSize: 20,
+  })
 
 onMounted(async () => {
   await Promise.all([
@@ -212,7 +187,6 @@ async function remove(row: APIKeyRow) {
   }
   await apikeyApi.remove(row.id)
   ElMessage.success(t('已删除'))
-  if (rows.value.length === 1 && query.page > 1) query.page -= 1
   await load()
 }
 
@@ -266,19 +240,19 @@ function expireText(row: APIKeyRow) {
     <section class="card">
       <div class="toolbar">
         <el-input
-          v-model="query.keyword"
+          v-model="filters.keyword"
           :placeholder="$t('搜索名称、前缀或备注')"
           clearable
           style="width: 240px"
           @keyup.enter="reload"
           @clear="reload"
         />
-        <el-select v-model="query.kind" :placeholder="$t('全部类型')" clearable style="width: 128px" @change="reload">
+        <el-select v-model="filters.kind" :placeholder="$t('全部类型')" clearable style="width: 128px" @change="reload">
           <el-option :label="$t('服务端')" value="service" />
           <el-option :label="$t('客户端')" value="client" />
         </el-select>
         <el-select
-          v-model="query.status"
+          v-model="filters.status"
           :placeholder="$t('全部状态')"
           clearable
           style="width: 118px"
@@ -288,7 +262,7 @@ function expireText(row: APIKeyRow) {
           <el-option :label="$t('停用')" :value="0" />
         </el-select>
         <el-button @click="reload">{{ $t('查询') }}</el-button>
-        <el-button text @click="resetQuery">{{ $t('重置') }}</el-button>
+        <el-button text @click="resetFilters">{{ $t('重置') }}</el-button>
       </div>
 
       <el-table :data="rows" v-loading="loading" row-key="id" class="key-table">
@@ -395,13 +369,13 @@ function expireText(row: APIKeyRow) {
 
       <div class="pager">
         <el-pagination
-          v-model:current-page="query.page"
-          v-model:page-size="query.page_size"
+          v-model:current-page="pager.page"
+          v-model:page-size="pager.pageSize"
           :total="total"
           :page-sizes="[20, 50, 100]"
           layout="total, sizes, prev, pager, next"
-          @current-change="load"
-          @size-change="reload"
+          @current-change="changePage"
+          @size-change="changePageSize"
         />
       </div>
     </section>

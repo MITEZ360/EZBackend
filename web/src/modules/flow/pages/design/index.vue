@@ -18,9 +18,10 @@ import {
   type FlowDefPayload,
   type FlowNode,
 } from '../../api'
-import type { ListQuery, PageResult } from '@/api/types'
+import type { ListQuery } from '@/api/types'
 import { fmtTime } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
+import { usePagedList } from '@/composables/usePagedList'
 import FlowNodeCard from './FlowNodeCard.vue'
 import { fromNodes, newNode, nodeMeta, toNodes } from './converter'
 
@@ -28,29 +29,20 @@ const auth = useAuthStore()
 const can = (perm: string) => auth.can(perm)
 
 /* --------------------------------------------------------------- 列表态 */
-const rows = ref<FlowDef[]>([])
-const total = ref(0)
-const loading = ref(false)
-const listQuery = reactive({ page: 1, page_size: 10, keyword: '', status: undefined as number | undefined })
-
-async function load() {
-  loading.value = true
-  try {
-    const q: ListQuery = {
-      page: listQuery.page,
-      page_size: listQuery.page_size,
-      keyword: listQuery.keyword || undefined,
-    }
-    if (listQuery.status !== undefined) q.status = listQuery.status
-    const res: PageResult<FlowDef> = await flowApi.flows(q)
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-function reload() { listQuery.page = 1; load() }
-function resetQuery() { listQuery.keyword = ''; listQuery.status = undefined; reload() }
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize, resetFilters } =
+  usePagedList<FlowDef, { keyword: string; status?: number }>({
+    fetcher: (p) => {
+      const q: ListQuery = {
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+      }
+      if (p.status !== undefined) q.status = p.status
+      return flowApi.flows(q)
+    },
+    filters: { keyword: '', status: undefined },
+    pageSize: 10,
+  })
 
 /* --------------------------------------------------------------- 设计态 */
 const editing = ref(false)
@@ -237,14 +229,14 @@ onMounted(load)
       </div>
       <div class="card">
         <div class="toolbar">
-          <el-input v-model="listQuery.keyword" placeholder="搜索标识或名称" clearable
+          <el-input v-model="filters.keyword" placeholder="搜索标识或名称" clearable
                     prefix-icon="Search" style="width: 240px" @keyup.enter="reload" @clear="reload" />
-          <el-select v-model="listQuery.status" placeholder="状态" clearable style="width: 120px" @change="reload">
+          <el-select v-model="filters.status" placeholder="状态" clearable style="width: 120px" @change="reload">
             <el-option label="草稿" :value="0" />
             <el-option label="已发布" :value="1" />
           </el-select>
           <el-button :icon="Search" @click="reload">查询</el-button>
-          <el-button :icon="Refresh" @click="resetQuery">重置</el-button>
+          <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
         </div>
 
         <el-table :data="rows" v-loading="loading" stripe style="width: 100%">
@@ -276,9 +268,9 @@ onMounted(load)
         </el-table>
 
         <div class="pager">
-          <el-pagination v-model:current-page="listQuery.page" v-model:page-size="listQuery.page_size"
+          <el-pagination v-model:current-page="pager.page" v-model:page-size="pager.pageSize"
                          :total="total" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper"
-                         background @size-change="load" @current-change="load" />
+                         background @size-change="changePageSize" @current-change="changePage" />
         </div>
       </div>
     </template>

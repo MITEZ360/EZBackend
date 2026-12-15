@@ -99,9 +99,6 @@ func NewService(db *gorm.DB, cfg *config.Config, log *zap.Logger, cfgSvc modulek
 // NodeID 返回本节点标识。
 func (s *Service) NodeID() string { return s.nodeID }
 
-// Enabled 判断当前部署是否支持多节点协同。
-func (s *Service) Enabled() bool { return s.cfg.Cluster.Enabled }
-
 // Mode 返回 cluster / disabled，供页面提示。
 //
 // 集群协同只取决于 cluster.enabled：数据库是否支持多写入由配置决定，
@@ -133,10 +130,13 @@ func (s *Service) Start(ctx context.Context) {
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
-	s.wg.Add(3)
+	s.wg.Add(4)
 	go s.loop(interval, s.heartbeat)
 	go s.loop(3*time.Second, s.processOnce)
 	go s.loop(10*time.Second, s.syncConfig)
+	// 指令保留期按天计，每小时扫一次足够；用单独循环是因为前三个循环的
+	// 间隔都是秒级，混进去会让清理频率与心跳绑死。
+	go s.loop(time.Hour, s.cleanupOnce)
 	s.log.Info("集群协同已启动", zap.String("node", s.nodeID), zap.String("host", s.host),
 		zap.Int("port", s.port), zap.String("mode", s.Mode()))
 }
@@ -468,6 +468,22 @@ func (s *Service) Commands(ctx context.Context, limit int) ([]*CommandView, erro
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// commandRetentionDays 是指令记录的保留天数。指令本身只用于下发与回看，
+// 超过保留期没有运维价值，但表会随每次重启/重启类操作线性增长。
+const commandRetentionDays = 30
+
+// cleanupOnce 是保留期清理的循环入口。
+func (s *Service) cleanupOnce(ctx context.Context) error {
+	n, err := s.Cleanup(ctx, commandRetentionDays)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		s.log.Info("已清理过期集群指令", zap.Int64("deleted", n))
+	}
+	return nil
 }
 
 // Cleanup 删除超过保留期的指令记录，避免指令表无限增长。

@@ -1,15 +1,13 @@
 package route
 
 import (
-	"errors"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/middleware"
+	"github.com/MITEZ360/tenon/internal/platform/database"
 	"github.com/MITEZ360/tenon/internal/platform/httpx"
-	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/response"
 )
 
@@ -40,7 +38,7 @@ func (h *Handler) List(c *gin.Context) {
 	list, err := h.svc.List(c.Request.Context())
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "读取路由规则失败"))
+		response.Fail(c, database.WrapErr(err, "读取路由规则失败"))
 		return
 	}
 	response.OK(c, gin.H{"list": list})
@@ -72,7 +70,7 @@ func (h *Handler) Create(c *gin.Context) {
 	row, err := h.svc.Create(c.Request.Context(), in)
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "创建路由规则失败"))
+		response.Fail(c, database.WrapErr(err, "创建路由规则失败"))
 		return
 	}
 	middleware.AuditInfo(c, "服务治理", "新增路由 "+row.Prefix)
@@ -106,7 +104,7 @@ func (h *Handler) Update(c *gin.Context) {
 	row, err := h.svc.Update(c.Request.Context(), c.Param("id"), in)
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "更新路由规则失败"))
+		response.Fail(c, database.WrapErr(err, "更新路由规则失败"))
 		return
 	}
 	middleware.AuditInfo(c, "服务治理", "编辑路由 "+row.Prefix)
@@ -134,7 +132,7 @@ func (h *Handler) Update(c *gin.Context) {
 func (h *Handler) Delete(c *gin.Context) {
 	if err := h.svc.Delete(c.Request.Context(), c.Param("id")); err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "删除路由规则失败"))
+		response.Fail(c, database.WrapErr(err, "删除路由规则失败"))
 		return
 	}
 	middleware.AuditInfo(c, "服务治理", "删除路由")
@@ -167,7 +165,7 @@ func (h *Handler) Compile(c *gin.Context) {
 	out, err := h.svc.Compile(c.Request.Context(), in)
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "规则校验失败"))
+		response.Fail(c, database.WrapErr(err, "规则校验失败"))
 		return
 	}
 	response.OK(c, gin.H{"routes": out, "count": len(out)})
@@ -199,10 +197,10 @@ func (h *Handler) Publish(c *gin.Context) {
 	rel, err := h.svc.Publish(c.Request.Context(), in)
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "发布路由规则失败"))
+		response.Fail(c, database.WrapErr(err, "发布路由规则失败"))
 		return
 	}
-	action := "发布路由规则 r" + itoa(rel.Revision)
+	action := "发布路由规则 r" + strconv.FormatInt(rel.Revision, 10)
 	if rel.Stage == "canary" {
 		action += "（灰度）"
 	}
@@ -231,7 +229,7 @@ func (h *Handler) Releases(c *gin.Context) {
 	list, err := h.svc.Releases(c.Request.Context(), c.Query("domain"))
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "读取发布记录失败"))
+		response.Fail(c, database.WrapErr(err, "读取发布记录失败"))
 		return
 	}
 	response.OK(c, gin.H{"list": list})
@@ -260,10 +258,10 @@ func (h *Handler) Promote(c *gin.Context) {
 	rel, err := h.svc.Promote(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "转全量失败"))
+		response.Fail(c, database.WrapErr(err, "转全量失败"))
 		return
 	}
-	middleware.AuditInfo(c, "服务治理", "灰度转全量 r"+itoa(rel.Revision))
+	middleware.AuditInfo(c, "服务治理", "灰度转全量 r"+strconv.FormatInt(rel.Revision, 10))
 	response.OK(c, rel)
 }
 
@@ -290,22 +288,9 @@ func (h *Handler) Rollback(c *gin.Context) {
 	rel, err := h.svc.Rollback(c.Request.Context(), c.Param("id"), c.GetString("username"))
 	if err != nil {
 		_ = c.Error(err)
-		response.Fail(c, wrapErr(err, "回滚失败"))
+		response.Fail(c, database.WrapErr(err, "回滚失败"))
 		return
 	}
-	middleware.AuditInfo(c, "服务治理", "回滚路由到 r"+itoa(rel.Revision))
+	middleware.AuditInfo(c, "服务治理", "回滚路由到 r"+strconv.FormatInt(rel.Revision, 10))
 	response.OK(c, rel)
 }
-
-func wrapErr(err error, msg string) error {
-	var e *errs.Error
-	if errors.As(err, &e) {
-		return e
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return errs.NotFound("记录不存在")
-	}
-	return errs.Internal(msg).WithCause(err)
-}
-
-func itoa(v int64) string { return strconv.FormatInt(v, 10) }

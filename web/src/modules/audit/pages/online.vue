@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
@@ -7,34 +7,22 @@ import { logApi } from '@/api/ops'
 import type { OnlineSessionRow } from '@/api/types'
 import { fmtDuration, fmtTime, fromNow } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'
+import { usePagedList } from '@/composables/usePagedList'
 
 const { t } = useI18n()
 const auth = useAuthStore()
 
-const rows = ref<OnlineSessionRow[]>([])
-const total = ref(0)
-const loading = ref(false)
-const query = reactive({ page: 1, page_size: 20, keyword: '' })
-
-async function load() {
-  loading.value = true
-  try {
-    const res = await logApi.online({
-      page: query.page,
-      page_size: query.page_size,
-      keyword: query.keyword || undefined,
-    })
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  query.page = 1
-  load()
-}
+const { rows, total, loading, pager, filters, load, reload, changePage } =
+  usePagedList<OnlineSessionRow, { keyword: string }>({
+    fetcher: (p) =>
+      logApi.online({
+        page: p.page,
+        page_size: p.page_size,
+        keyword: p.keyword || undefined,
+      }),
+    filters: { keyword: '' },
+    pageSize: 20,
+  })
 
 async function kick(row: OnlineSessionRow) {
   const self = row.id === auth.user?.sessionId
@@ -83,7 +71,7 @@ onMounted(load)
       <div class="toolbar">
         <div class="toolbar-left">
           <el-input
-            v-model="query.keyword"
+            v-model="filters.keyword"
             :placeholder="$t('搜索昵称 / 账号 / IP')"
             :prefix-icon="Search"
             clearable
@@ -153,15 +141,15 @@ onMounted(load)
         </template>
       </el-table>
 
-      <div v-if="total > query.page_size" class="pager">
+      <div v-if="total > pager.pageSize" class="pager">
         <span class="total">{{ $t('共 {count} 个会话', { count: total }) }}</span>
         <el-pagination
-          v-model:current-page="query.page"
-          :page-size="query.page_size"
+          v-model:current-page="pager.page"
+          :page-size="pager.pageSize"
           :total="total"
           layout="prev, pager, next"
           background
-          @current-change="load"
+          @current-change="changePage"
         />
       </div>
     </div>

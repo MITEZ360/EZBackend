@@ -3,25 +3,20 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { flowApi, type DelegatePayload, type FlowDelegate } from '../api'
-import type { ListQuery, PageResult } from '@/api/types'
+import type { ListQuery } from '@/api/types'
 import { fmtTime } from '@/utils/format'
+import { usePagedList } from '@/composables/usePagedList'
 
-const rows = ref<FlowDelegate[]>([])
-const total = ref(0)
-const loading = ref(false)
-const listQuery = reactive({ page: 1, page_size: 10, all: false })
-
-async function load() {
-  loading.value = true
-  try {
-    const q: ListQuery = { page: listQuery.page, page_size: listQuery.page_size }
-    if (listQuery.all) q.all = 1
-    const res: PageResult<FlowDelegate> = await flowApi.delegates(q)
-    rows.value = res.list ?? []
-    total.value = res.total ?? 0
-  } finally { loading.value = false }
-}
-function reload() { listQuery.page = 1; load() }
+const { rows, total, loading, pager, filters, load, reload, changePage, changePageSize } =
+  usePagedList<FlowDelegate, { all: boolean }>({
+    fetcher: (p) => {
+      const q: ListQuery = { page: p.page, page_size: p.page_size }
+      if (p.all) q.all = 1
+      return flowApi.delegates(q)
+    },
+    filters: { all: false },
+    pageSize: 10,
+  })
 
 const dialogVisible = ref(false)
 const editingId = ref('')
@@ -98,7 +93,7 @@ onMounted(load)
     </div>
     <div class="card">
       <div class="toolbar">
-        <el-checkbox v-model="listQuery.all" @change="reload">查看全部</el-checkbox>
+        <el-checkbox v-model="filters.all" @change="reload">查看全部</el-checkbox>
         <el-button :icon="Refresh" @click="reload">刷新</el-button>
       </div>
       <el-table :data="rows" v-loading="loading" stripe style="width: 100%">
@@ -125,9 +120,9 @@ onMounted(load)
         <template #empty><el-empty description="暂无委托记录" /></template>
       </el-table>
       <div class="pager">
-        <el-pagination v-model:current-page="listQuery.page" v-model:page-size="listQuery.page_size"
+        <el-pagination v-model:current-page="pager.page" v-model:page-size="pager.pageSize"
                        :total="total" :page-sizes="[10, 20, 50]" layout="sizes, prev, pager, next, jumper"
-                       background @size-change="load" @current-change="load" />
+                       background @size-change="changePageSize" @current-change="changePage" />
       </div>
     </div>
 

@@ -36,7 +36,7 @@ func (a *App) logRuntime() {
 		fields = append(fields, zap.String("mailer", "disabled"))
 	}
 	if a.Cfg.MultiInstance() {
-		fields = append(fields, zap.Int("instances", maxInt(a.Cfg.Runtime.Instances, 1)))
+		fields = append(fields, zap.Int("instances", max(a.Cfg.Runtime.Instances, 1)))
 	}
 	if a.SelfCheck != nil {
 		fields = append(fields, zap.Bool("selfcheck", a.SelfCheck.OK), zap.Int("selfcheckItems", len(a.SelfCheck.Items)))
@@ -71,7 +71,7 @@ func (a *App) checkStateless() error {
 	}
 
 	if len(issues) == 0 {
-		a.Log.Info("无状态校验通过", zap.Int("instances", maxInt(a.Cfg.Runtime.Instances, 1)))
+		a.Log.Info("无状态校验通过", zap.Int("instances", max(a.Cfg.Runtime.Instances, 1)))
 		return nil
 	}
 	if mode == "strict" {
@@ -81,11 +81,4 @@ func (a *App) checkStateless() error {
 		zap.Strings("issues", issues),
 		zap.String("hint", "配置 Redis / 对象存储 / 共享数据库，或显式设置 runtime.stateless=off"))
 	return nil
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }

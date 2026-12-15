@@ -285,14 +285,6 @@ func (a *App) drainFromControlPlane(ctx context.Context) {
 	a.Log.Info("已从服务目录摘流，等待实例表传播", zap.Duration("delay", delay))
 }
 
-// Addr 返回监听地址。
-func (a *App) Addr() string {
-	if a.server == nil {
-		return ""
-	}
-	return a.server.Addr
-}
-
 // Mode 返回当前运行形态：mono / gateway / service。
 func (a *App) Mode() string {
 	m := strings.ToLower(strings.TrimSpace(a.Cfg.Micro.Mode))
