@@ -23,6 +23,7 @@ const current: EnvPublic = {
   env: 'staging',
   color: '#f59e0b',
   siteName: 'Tenon 预发布',
+  icon: '/uploads/brand/icon.png',
   version: '1.0.0',
 } as EnvPublic
 
@@ -105,3 +106,23 @@ describe('environment siteName', () => {
     expect(trimmed.siteName).toBe('我的平台')
   })
 })
+
+describe('environment siteIcon', () => {
+  it('站点图标取当前环境的 icon 并去掉首尾空白，缺失时为空串', async () => {
+    const store = await freshStore()
+    expect(store.siteIcon).toBe('')
+    await store.loadCurrent()
+    expect(store.siteIcon).toBe('/uploads/brand/icon.png')
+
+    const trimmed = await freshStore()
+    mocks.current.mockResolvedValueOnce({ ...current, icon: '  https://cdn.example.com/logo.png  ' })
+    await trimmed.loadCurrent()
+    expect(trimmed.siteIcon).toBe('https://cdn.example.com/logo.png')
+
+    const empty = await freshStore()
+    mocks.current.mockResolvedValueOnce({ ...current, icon: '   ' })
+    await empty.loadCurrent()
+    expect(empty.siteIcon).toBe('')
+  })
+})
+

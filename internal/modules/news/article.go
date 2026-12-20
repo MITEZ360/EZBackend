@@ -170,7 +170,7 @@ func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (*model
 		}
 	}
 
-	oldTitle, oldContent, oldFormat := a.Title, a.Content, a.ContentFormat
+	oldTitle, oldContent, oldFormat, oldPremium := a.Title, a.Content, a.ContentFormat, a.Premium
 
 	// 原摘要若是正文自动截取的前 120 字，正文改了就该跟着变；
 	// 运营手写过的摘要则保持不变——那是他的判断，不该被重新计算覆盖。
@@ -241,8 +241,8 @@ func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (*model
 	// 否则上游下次推送会因为指纹不同而误判成一次更新。
 	// 格式也算内容的一部分——同样的字节按 markdown 和按纯文本渲染，
 	// 读者看到的是两个东西。
-	if a.Title != oldTitle || a.Content != oldContent || a.ContentFormat != oldFormat {
-		a.ContentHash = contentHash(a.Title, a.ContentFormat, a.Content)
+	if a.Title != oldTitle || a.Content != oldContent || a.ContentFormat != oldFormat || a.Premium != oldPremium {
+		a.ContentHash = contentHash(a.Title, a.ContentFormat, a.Content, a.Premium)
 		mark("content_hash")
 	}
 
@@ -262,6 +262,10 @@ func (s *Service) Update(ctx context.Context, id string, in UpdateInput) (*model
 		mark("category")
 	}
 
+	if in.Premium != nil {
+		a.Premium = *in.Premium
+		mark("premium")
+	}
 	if in.Tags != nil {
 		a.Tags = cleanTags(in.Tags)
 		mark("tags")

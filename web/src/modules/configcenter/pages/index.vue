@@ -7,9 +7,12 @@ import { clusterApi, configApi } from '@/api/ops'
 import type { ConfigApplyResult, ConfigDeploy, ConfigGroup, ConfigItem } from '@/api/types'
 import { hasModule } from '@/utils/modules'
 import { useAuthStore } from '@/stores/auth'
+import { useEnvironmentStore } from '@/stores/environment'
+import SystemIconField from '@/components/SystemIconField.vue'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+const env = useEnvironmentStore()
 
 // 集群下发是可选能力：Base / Content 不含 cluster 模块，此时只能改本实例，
 // 保存后的"重启全部节点"入口不出现。
@@ -49,6 +52,12 @@ function shown(item: ConfigItem) {
   if (pending.value[item.key] !== undefined) return pending.value[item.key]
   return item.secret ? '' : item.value
 }
+
+/** 系统图标无图时的预览首字：优先当前编辑中的服务名称，其次是已加载站点名 */
+const iconFallback = computed(() => {
+  const nameItem = current.value?.items.find((i) => i.key === 'app.name')
+  return (nameItem ? shown(nameItem) : '') || env.siteName || 'Tenon'
+})
 
 function setValue(item: ConfigItem, value: string) {
   if (value === item.value) {
@@ -153,6 +162,10 @@ async function save() {
     const res: ConfigApplyResult = await configApi.save(items)
     ElMessage.success(t(res.message))
     await load()
+    // 站点名/图标属于公开环境信息，保存后立刻刷新，侧栏、登录页与 favicon 无需手动刷新。
+    if (items.some((i) => i.key === 'app.icon' || i.key === 'app.name')) {
+      await env.loadCurrent(true)
+    }
     if (res.needRestart?.length) {
       await promptRestart(res.needRestart)
     }
@@ -284,7 +297,7 @@ onMounted(load)
             v-for="item in current.items"
             :key="item.key"
             class="cfg-row"
-            :class="{ wide: item.choices?.length }"
+            :class="{ wide: item.choices?.length || item.key === 'app.icon' }"
           >
             <div class="cfg-meta">
               <div class="cfg-name">
@@ -316,7 +329,14 @@ onMounted(load)
             </div>
 
             <div class="cfg-control">
-              <div v-if="item.choices?.length" class="module-grid">
+              <SystemIconField
+                v-if="item.key === 'app.icon'"
+                :model-value="shown(item)"
+                :fallback="iconFallback"
+                :disabled="!auth.can('ops:config:update')"
+                @update:model-value="(v: string) => setValue(item, v)"
+              />
+              <div v-else-if="item.choices?.length" class="module-grid">
                 <div
                   v-for="c in item.choices"
                   :key="c.value"

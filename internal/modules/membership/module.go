@@ -11,7 +11,7 @@ func init() {
 		Pkg:       "github.com/MITEZ360/tenon/internal/modules/membership",
 		Name:      "membership",
 		Label:     "会员等级",
-		Desc:      "演示业务：会员等级与用户等级关联",
+		Desc:      "会员等级、权益定义与用户开通/续费",
 		DependsOn: []string{"user"},
 		Models:    []any{&model.MembershipLevel{}},
 		Menus: []modulekit.Menu{

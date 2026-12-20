@@ -292,3 +292,25 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 		}
 	}
 }
+
+// TestMockProvider mock 方式不需要 host，转发成功但只写日志；
+// 与 sms.provider=mock 同一约定，供本地联调邮箱验证码。
+func TestMockProvider(t *testing.T) {
+	m, err := New(config.Mail{Provider: "mock"}, zap.NewNop())
+	if err != nil || m == nil {
+		t.Fatalf("mock 方式应创建实例: %v", err)
+	}
+	if m.Kind() != "mock" {
+		t.Fatalf("Kind 应为 mock，实际 %s", m.Kind())
+	}
+	if err := m.Send(context.Background(), []string{"a@example.com"}, "主题", "正文"); err != nil {
+		t.Fatalf("mock 发送不应失败: %v", err)
+	}
+	if err := m.Health(context.Background()); err != nil || m.Close() != nil {
+		t.Fatalf("mock Health/Close 应正常: %v", err)
+	}
+	off := false
+	if m2, _ := New(config.Mail{Provider: "mock", Enabled: &off}, zap.NewNop()); m2 != nil {
+		t.Fatal("enabled=false 时 mock 也应关闭")
+	}
+}

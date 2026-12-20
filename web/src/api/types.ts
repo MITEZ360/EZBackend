@@ -568,6 +568,8 @@ export interface NewsArticle {
   url?: string
   author?: string
   category: string
+  /** 高级内容：开启 news.premium 后仅会员可读详情 */
+  premium?: boolean
   tags: string[]
   coverUrl?: string
   wordCount: number
@@ -768,5 +770,7 @@ export interface EnvPublic {
   env: string
   color: string
   siteName: string
+  /** 站点图标地址（app.icon）；空串表示使用名称首字与默认 favicon */
+  icon: string
   version: string
 }

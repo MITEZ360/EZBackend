@@ -1,7 +1,8 @@
-// Package mailer 提供 SMTP 邮件发送能力。
+// Package mailer 提供 SMTP 邮件发送能力，并支持本地 mock 方式。
 //
 // 与缓存、数据库一致：未配置 mail.host 时不创建实例，不占用连接与内存；
-// 配置后自动激活，供告警、通知类功能使用。
+// 配置后自动激活，供告警、通知类功能使用。mail.provider=mock 时只把邮件
+// 写入日志，用于本地联调（与 sms.provider=mock 同一约定）。
 package mailer
 
 import (
@@ -29,13 +30,17 @@ type Mailer interface {
 	Close() error
 }
 
-// New 依据配置创建邮件客户端；未配置 host 时返回 (nil, nil)。
+// New 依据配置创建邮件客户端；未启用时返回 (nil, nil)。
 func New(cfg config.Mail, log *zap.Logger) (Mailer, error) {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	if !cfg.UseSMTP() {
+	if !cfg.Use() {
 		return nil, nil
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Provider), "mock") {
+		log.Info("邮件通知以 mock 方式启用：验证码只写入日志，不真实发送")
+		return &mockMailer{log: log}, nil
 	}
 	port := cfg.Port
 	if port <= 0 {
@@ -177,6 +182,25 @@ func (m *smtpMailer) Health(ctx context.Context) error {
 }
 
 func (m *smtpMailer) Close() error { return nil }
+
+// mockMailer 仅用于本地开发：把收件人、主题与正文写入日志，不建立连接。
+type mockMailer struct {
+	log *zap.Logger
+}
+
+func (m *mockMailer) Kind() string { return "mock" }
+
+func (m *mockMailer) Send(_ context.Context, to []string, subject, body string) error {
+	if m.log != nil {
+		m.log.Info("mail mock send",
+			zap.Strings("to", compact(to)), zap.String("subject", subject), zap.String("body", body))
+	}
+	return nil
+}
+
+func (m *mockMailer) Health(context.Context) error { return nil }
+
+func (m *mockMailer) Close() error { return nil }
 
 func compact(in []string) []string {
 	out := make([]string, 0, len(in))

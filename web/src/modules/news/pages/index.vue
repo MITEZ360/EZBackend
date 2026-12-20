@@ -100,6 +100,7 @@ const editForm = reactive({
   content: '',
   contentFormat: 'plain' as ContentFormat,
   category: '',
+  premium: false,
   tags: '',
   coverUrl: '',
   url: '',
@@ -119,6 +120,7 @@ async function openEdit(row: NewsArticle) {
     content: full.content ?? '',
     contentFormat: full.contentFormat ?? 'plain',
     category: full.category,
+    premium: full.premium ?? false,
     tags: (full.tags ?? []).join(', '),
     coverUrl: full.coverUrl ?? '',
     url: full.url ?? '',
@@ -140,6 +142,7 @@ async function saveEdit() {
       content: editForm.content,
       contentFormat: editForm.contentFormat,
       category: editForm.category,
+      premium: editForm.premium,
       tags: editForm.tags
         .split(/[,，\s]+/)
         .map((s) => s.trim())
@@ -337,6 +340,7 @@ function sourceOf(code: string) {
                 <span v-if="row.contentFormat && row.contentFormat !== 'plain'" class="fmt-chip">
                   {{ formatLabel(row.contentFormat) }}
                 </span>
+                <span v-if="row.premium" class="fmt-chip premium-chip">{{ $t('高级内容') }}</span>
               </div>
             </div>
           </template>
@@ -437,6 +441,7 @@ function sourceOf(code: string) {
             </span>
             <span v-for="t in detail.tags ?? []" :key="t" class="tag-chip">#{{ t }}</span>
             <span class="fmt-chip">{{ formatLabel(detail.contentFormat) }}</span>
+            <span v-if="detail.premium" class="fmt-chip premium-chip">{{ $t('高级内容') }}</span>
           </div>
 
           <blockquote v-if="detail.summary" class="detail-summary">{{ detail.summary }}</blockquote>
@@ -501,6 +506,10 @@ function sourceOf(code: string) {
           </el-form-item>
         </div>
 
+        <el-form-item :label="$t('高级内容')">
+          <el-switch v-model="editForm.premium" />
+          <span class="dim premium-tip">{{ $t('开启后详情仅对拥有会员权益 news.premium 的用户开放（需在运行参数开启高级内容会员控制）') }}</span>
+        </el-form-item>
         <el-form-item :label="$t('标签')">
           <el-input v-model="editForm.tags" :placeholder="$t('逗号或空格分隔，最多 12 个')" />
         </el-form-item>
@@ -687,6 +696,15 @@ function sourceOf(code: string) {
   background: var(--bg-subtle);
   border: 1px solid var(--line);
   border-radius: 4px;
+}
+.premium-chip {
+  color: #b26a00;
+  background: #fff7e6;
+  border-color: #ffd591;
+}
+.premium-tip {
+  margin-left: 8px;
+  font-size: 12px;
 }
 
 .source-name {

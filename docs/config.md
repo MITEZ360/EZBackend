@@ -24,7 +24,7 @@
 | 限流 | 跟随缓存实现 | 进程内令牌桶 | Redis 令牌桶（跨实例共享配额） |
 | 任务锁 | 跟随缓存实现 | 进程内锁 | Redis 分布式锁（多实例只跑一份） |
 | 文件存储 | `storage.type=auto` 时看 `storage.s3.bucket` 与 `endpoint` | 本地磁盘 | MinIO / OSS / S3 / COS |
-| 邮件 | `mail.host` 非空 | 不创建实例 | SMTP |
+| 邮件 | `mail.provider=mock` 或 `mail.host` 非空 | 不创建实例 | SMTP / mock（写日志） |
 | 服务发现 | `micro.registry.type` | 静态列表 | DNS（K8s Headless） |
 
 显式关闭：`redis.enabled: false`、`mail.enabled: false`、`storage.type: local`。
@@ -64,7 +64,8 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `app.name` | `Tenon 企业服务端框架` | 服务名，写入日志与网关调用方标识 |
+| `app.name` | `Tenon 企业服务端框架` | 服务名，写入日志与网关调用方标识；同时是管理端页面标题与登录页/侧栏品牌名的来源 |
+| `app.icon` | 空 | 系统图标地址（`/uploads/...` 或外部图片 URL），用于侧栏、登录页与浏览器标签页 favicon；为空时回退名称首字与内置 `/favicon.svg`。可在「运行参数 → 基础」上传图片或填写地址，热生效 |
 | `app.env` | `dev` | `dev` / `test` / `prod`（也可自定义 `staging`）；`prod` 会启用额外的安全校验。**同时是"我是谁"的判定依据**：启动时按它在环境清单里找到对应记录并置为当前，页头显示该记录的名称与主题色 |
 | `app.version` | 构建注入版本 | 版本号，健康检查返回，同时是实例注册到服务目录时自报的 `version`——**灰度分流按它匹配**。默认取 `-X pkg/version.Version`（`make VERSION=1.1.0 build`），配置里写死则覆盖 |
 | `app.timezone` | `Asia/Shanghai` | IANA 时区名。启动时设为进程 `time.Local`，统一影响 GORM 时间戳、cron 调度、备份文件名、会员到期解析等；非法值启动失败 |
@@ -318,7 +319,8 @@ storage:
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `host` | 空 | **填写即启用**；留空不创建实例 |
+| `provider` | `smtp` | `smtp` 走 SMTP；`mock` 只把邮件写入日志（本地联调，无需 host） |
+| `host` | 空 | smtp 下**填写即启用**；留空不创建实例 |
 | `enabled` | 空（自动） | 可选，显式 `false` 关闭 |
 | `port` | `587` | 465 走隐式 TLS（SMTPS），其它端口按服务端能力 STARTTLS |
 | `username` / `password` | 空 | 留空表示不认证（内网中继） |
@@ -383,6 +385,8 @@ storage:
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `retention_days` | `7` | 资讯保留天数。超期由 `news.cleanup` 任务物理删除，查询侧也会强制加上该时间窗 |
+| `premium` | `false` | 高级内容会员控制：开启后带 `premium` 标记的资讯详情要求登录且拥有 `news.premium` 会员权益（列表仍可看摘要） |
+| `free_window_days` | `0` | 非会员可见的历史天数上限；0 不限制。会员始终可见完整保留期 |
 
 调整保留期后无需重启：清理任务与查询侧都实时读取该值。若某个任务需要不同口径，
 可在定时任务的参数里显式传 `{"days": N}` 覆盖。
@@ -520,7 +524,8 @@ Go 里裁剪有两条独立路径，别混在一起：
 编译期裁剪改的是产品清单：`internal/distribution/<产品>/*.go` 只有空白导入，
 删一行就少一个模块的全部代码——路由、表、菜单、任务、后台循环一并消失。
 默认产品只收通用后台能力（登录、RBAC、组织、运维控制台、消息/会员/API 密钥/资讯/服务治理），
-国内能力（自助注册/短信登录、会员充值）不在其中，它们是独立的可选模块。
+国内能力（自助注册/短信登录、会员充值）不在默认产品中，是独立的可选模块；
+`tenon-msg` 已显式收录它们。
 
 运行期实际启用集合通过匿名接口 `GET /api/v1/public/modules` 暴露（含常驻模块与依赖补齐），
 前端挂载前取一次，用它决定页面与软调用是否可用。编译期清单只说明"代码在不在二进制里"，
@@ -538,16 +543,16 @@ Go 里裁剪有两条独立路径，别混在一起：
 | `internal/distribution/tenon` | `bin/tenon` | 28 | 默认版：后台 + 运维 + 会员/资讯/服务治理 |
 | `internal/distribution/base` | `bin/tenon-base` | 20 | 基础版：只有后台管理与运维 |
 | `internal/distribution/gov` | `bin/tenon-gov` | 23 | 治理面：Base + 注册发现/动态路由/配置中心/集群协同 |
-| `internal/distribution/content` | `bin/tenon-content` | 22 | 内容中台：Base + 资讯推送/查询 + 开放密钥 |
+| `internal/distribution/msg` | `bin/tenon-msg` | 25 | 消息管理：内容中台（资讯推送/查询 + 开放密钥）+ 邮箱注册 + 会员/充值 |
 
 ```bash
 make modules          # 看有哪些模块、谁依赖谁；+ 为默认产品不含
-make check-dist       # 校验四个产品的依赖闭包（缺依赖、常驻缺失即失败）
+make check-dist       # 校验全部产品的依赖闭包（缺依赖、常驻缺失即失败）
 make build            # 默认产品（全量前端 + bin/tenon）
 make dist-base        # 基础版
 make dist-gov         # 治理面
-make dist-content     # 内容中台
-make dist             # 四个产品全部构建
+make dist-msg         # 消息管理（内容中台 + 注册 + 会员/充值）
+make dist             # 全部产品构建
 ```
 
 `dist-<产品名>` 是一条通用规则：产品名就是 `internal/distribution/` 下的目录名，
@@ -569,7 +574,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/distribution/acme"
 )
 
-func main() { bootstrap.Main(acme.Name) }
+func main() { bootstrap.Main(acme.Name, acme.Product) }
 ```
 
 不用改 Makefile：`make check-dist`、`make build-products`、`make dist-acme`
@@ -609,11 +614,16 @@ Tenon Base 1.0.0 (b864f62 2026-11-25T13:40:14Z)
 `configs/config.gov.yaml`（端口 9020、库 `data/tenon-gov.db`、`gov.self_service: tenon-gov`），
 详见 [governance.md](governance.md) §12.1。
 
-`make dist-content` 产物 `bin/tenon-content`，发行版名 `Content`：Base 的后台能力 +
-`news` `apikey`。配套配置 `configs/config.content.yaml`（端口 9030、库 `data/content.db`）。
-它只做内容：上游用 `news:ingest` 密钥推送、下游用 `news:read` 密钥查询，
-会员、充值、工作流、集群、治理面一个都不进二进制。资讯的保留窗口由
-`news.retention_days` 控制，该值同时决定"多久以前的数据推送时会被直接拒收"——
+`make dist-msg` 产物 `bin/tenon-msg`，发行版名 `Msg`：Base 的后台能力 + `news` `apikey`
++ `cnauth`（邮箱注册）`membership`（会员等级/权益）`recharge`（充值）。配套配置
+`configs/config.msg.yaml`（端口 9040、库 `data/msg.db`）。它独立运行，不依赖治理面，
+是唯一的「内容 + 用户运营」发行版（原 `content` 发行版已并入）：上游用 `news:ingest`
+密钥推送，开放读接口默认公开（不登录也可读），可在后台「路由管理」收紧为 `api_key`
+（此时下游读接口需要 `news:read` scope）；只做内容中台时关闭 `cn.register_enabled`
+等注册开关即可。邮箱注册只允许 `cn.email_domains` / `cn.email_allowlist` 内的地址，
+手机短信注册留待后续。`news.premium` 开启后带 `premium` 标记的消息详情仅对拥有
+`news.premium` 会员权益的用户开放，`news.free_window_days` 可限制非会员可见的历史窗口。
+资讯的保留窗口由 `news.retention_days` 控制，该值同时决定"多久以前的数据推送时会被直接拒收"——
 当长期档案用时记得调大。
 
 ### 资讯中心：可裁剪的独立模块
@@ -630,8 +640,8 @@ Tenon Base 1.0.0 (b864f62 2026-11-25T13:40:14Z)
 | 定时任务 | `news.cleanup` 不补种 |
 | 模块开关 | 配置中心的候选清单里没有 `news`（代码都不在，勾了也没用） |
 
-要做"只有内容、没有会员"的产品，就复制 `internal/distribution/content`
-再删掉不需要的导入；要验证某个组合能不能跑，用 `make check-dist` 加
+要做"只有内容、没有会员"的产品，就复制 `internal/distribution/msg` 并删掉
+`cnauth` / `membership` / `recharge` 的导入（也可同时删 `configclient`）；要验证某个组合能不能跑，用 `make check-dist` 加
 `go build ./cmd/<产品>`，不需要先改任何全局清单。
 
 > 包是裁剪的最小单位。`system` 包同时注册了 `dict` / `config` / `notice` /
@@ -639,29 +649,30 @@ Tenon Base 1.0.0 (b864f62 2026-11-25T13:40:14Z)
 > 没有实际影响。若将来某个包内含多个**可选**模块，包级裁剪后会全带进来，
 > 那时应把可选模块拆到独立包，而不是靠运行期开关掩盖。
 
-### 国内能力：两个独立模块
+### 国内能力：两个可选模块
 
-中国大陆常用的注册/短信与支付/充值做成两个模块，`catalog` 收录但任何产品都不装：
+中国大陆常用的注册/短信与支付/充值做成两个模块，`catalog` 收录；默认发行版不含，
+`tenon-msg` 已内置它们（含 `membership`）：
 
 | 模块 | 依赖 | 内容 |
 | --- | --- | --- |
-| `cnauth` | `auth` | 手机号自助注册、短信验证码登录、找回密码 |
+| `cnauth` | `auth` | 邮箱注册（验证码 + 域名/白名单）、短信注册/登录、找回密码 |
 | `recharge` | `membership` | 等级售价、充值下单、微信/支付宝回调、订单管理 |
 
 ```bash
-# 典型用法：复制 tenon 产品包，加上 cnauth / recharge，再建一个 cmd 入口
+# 典型用法：直接使用内置 tenon-msg，或复制 tenon 产品包加上 cnauth / recharge 再建一个 cmd 入口
 cp -r internal/distribution/tenon internal/distribution/cn
-# 在 internal/distribution/cn/cn.go 里补两行空白导入，然后把 Name 改成 "CN"
+# 在 internal/distribution/cn/cn.go 里补两行空白导入，然后把 Name/Product 改成 "CN"
 ```
 
 体量与边界和资讯中心一致：
 
 | 影响面 | 默认发行版 |
 | --- | --- |
-| 路由 | `/api/v1/auth/register`、`/api/v1/auth/sms/code`、`/api/v1/auth/login/phone`、`/api/v1/pay/notify/*`、`/api/v1/recharge/*` 全部 404 |
-| 数据表 | 新库不建 `cn_sms_code` / `cn_recharge_order` / `cn_payment_config` |
+| 路由 | `/api/v1/auth/register`、`/api/v1/auth/email/code`、`/api/v1/auth/sms/code`、`/api/v1/auth/login/phone`、`/api/v1/pay/notify/*`、`/api/v1/recharge/*` 全部 404 |
+| 数据表 | 新库不建 `cn_sms_code` / `cn_email_code` / `cn_recharge_order` / `cn_payment_config` |
 | 菜单 | 充值订单与支付配置按钮不出现 |
-| 配置中心 | 「注册与短信」「支付」两组整组隐藏 |
+| 配置中心 | 「注册与验证」「支付」两组整组隐藏 |
 | 登录页 | `public/cn-config` 404，注册入口保持隐藏 |
 
 两点实现细节：
@@ -796,10 +807,10 @@ modulekit.Register(modulekit.Spec{
 "默认值"不会在文件里重复一遍。所以单看一个配置文件往往只有十几行，读它等于
 读"这套部署与默认值的差异"：
 
-- `config.yaml` / `config.base.yaml` / `config.gov.yaml` / `config.content.yaml`：
+- `config.yaml` / `config.base.yaml` / `config.gov.yaml` / `config.msg.yaml`：
   产品名、端口、日志文件名、库文件；
 - `config.service.yaml` / `config.gateway.yaml`：再加 `micro.*` 形态参数；
-- `config.cn.yaml`：再加国内渠道定义；
+- `config.cn.yaml`：可选模块（注册/短信/支付）与 OAuth 渠道示例；
 - `config.oauth.example.yaml`：只有 oauth 段的片段，复制进主配置使用。
 
 想加一项参数，先看本文档有没有默认值：有就不要写进文件，需要改时在配置中心

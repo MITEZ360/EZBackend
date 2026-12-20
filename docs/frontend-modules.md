@@ -101,7 +101,7 @@ web/src/modules/registry.ts  ──▶  router（MODULE_ROUTES / MODULE_PUBLIC_R
 
 ```bash
 make dist-base
-  └─ scripts/build_product.py            # fcntl 文件锁：四个产品共用 web/dist，必须串行
+  └─ scripts/build_product.py            # fcntl 文件锁：所有产品共用 web/dist，必须串行
        └─ make web PRODUCT=tenon-base
             ├─ FRONT_MODULES := go run ./cmd/tenon-base -print-modules
             └─ VITE_MODULES="$FRONT_MODULES" VITE_PRODUCT=tenon-base pnpm build

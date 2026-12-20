@@ -4,11 +4,18 @@
 
 | 模块 | 内容 | 依赖 |
 |---|---|---|
-| `cnauth` | 手机号自助注册、短信验证码登录、找回密码 | `auth` |
+| `cnauth` | 邮箱注册（验证码 + 域名/白名单）、手机号注册/短信验证码登录、找回密码 | `auth` |
 | `recharge` | 会员等级售价、充值下单、微信/支付宝回调、订单管理 | `membership` |
 
-默认发行版不含它们，`make build` 出来的二进制里没有这部分代码。
-需要时按模块组装：
+默认发行版不含它们，`make build` 出来的二进制里没有这部分代码；内置的
+**消息管理发行版 `tenon-msg`** 已经收录 `cnauth` + `membership` + `recharge` + `news`：
+
+```bash
+make dist-msg
+./bin/tenon-msg -config configs/config.msg.yaml
+```
+
+若要单独做一个 CN 产品，复制产品包并补导入即可：
 
 ```bash
 cp -r internal/distribution/tenon internal/distribution/cn   # 再补 cnauth / recharge 两行导入
@@ -32,11 +39,14 @@ cp -r internal/distribution/tenon internal/distribution/cn   # 再补 cnauth / r
 
 ## 配置
 
-用 `configs/config.cn.yaml` 启动（它包含 `cn` / `sms` / `payment` 三段的完整示例）：
+`configs/config.msg.yaml` 是消息管理发行版可直接启动的配置（含邮箱注册示例）；
+`configs/config.cn.yaml` 是自建 CN 产品时的完整示例（`oauth` / `cn` / `sms` / `payment` 段）：
 
 ```bash
-make build-products                        # 编出全部产品
-./bin/tenon-cn -config configs/config.cn.yaml
+make dist-msg
+./bin/tenon-msg -config configs/config.msg.yaml
+# 自建 CN 产品（上述 cp 步骤 + cmd/tenon-cn/main.go）后：
+# make dist-cn && ./bin/tenon-cn -config configs/config.cn.yaml
 ```
 
 敏感凭据建议用环境变量注入，避免写入配置文件：
@@ -44,6 +54,8 @@ make build-products                        # 编出全部产品
 | 环境变量 | 说明 |
 |---|---|
 | `TENON_CN_REGISTER_ENABLED` | 开放自助注册 |
+| `TENON_CN_EMAIL_REGISTER_ENABLED` | 开放邮箱注册 |
+| `TENON_CN_EMAIL_DOMAINS` / `TENON_CN_EMAIL_ALLOWLIST` | 允许注册的邮箱域名 / 完整邮箱白名单（逗号分隔） |
 | `TENON_CN_SMS_LOGIN_ENABLED` | 开放短信验证码登录 |
 | `TENON_SMS_ACCESS_KEY_ID` | 短信厂商 AccessKeyId / SecretId |
 | `TENON_SMS_ACCESS_KEY_SECRET` | 短信厂商 AccessKeySecret / SecretKey |
@@ -58,13 +70,27 @@ make build-products                        # 编出全部产品
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/public/cn-config` | 注册/短信登录开关 |
+| GET | `/api/v1/public/cn-config` | 注册/邮箱注册/短信登录开关 |
+| POST | `/api/v1/auth/email/code` | 发送邮箱注册验证码（`scene`: register） |
 | POST | `/api/v1/auth/sms/code` | 发送短信验证码（`scene`: register / login / reset） |
 | POST | `/api/v1/auth/register` | 注册，成功直接返回登录态 |
 | POST | `/api/v1/auth/login/phone` | 短信验证码登录；手机号未注册且开放注册时自动建号 |
 | POST | `/api/v1/auth/password/reset` | 短信验证码重置密码 |
 
-注册请求：
+邮箱注册请求（当前默认渠道，需 `cn.email_register_enabled=true`；只允许
+`cn.email_domains` 域名或 `cn.email_allowlist` 白名单内的邮箱，重复邮箱直接返回 409）：
+
+```json
+{
+  "username": "alice",
+  "password": "Example@123",
+  "nickname": "Alice",
+  "email": "alice@example.com",
+  "emailCode": "123456"
+}
+```
+
+短信注册请求（后续渠道）：
 
 ```json
 {
@@ -72,12 +98,15 @@ make build-products                        # 编出全部产品
   "password": "Example@123",
   "nickname": "Alice",
   "phone": "13800138000",
-  "code": "123456",
-  "email": "alice@example.com"
+  "code": "123456"
 }
 ```
 
-验证码只以 SHA-256 哈希入库，验证后一次性消费；同一手机号 60 秒内只能发一次，每日上限由 `cn.daily_send_limit` 控制。短信网关支持 `mock`（验证码写日志）、`aliyun`、`tencent`，厂商协议用标准库实现。
+验证码只以 SHA-256 哈希入库，验证后一次性消费；同一邮箱/手机号 60 秒内只能发一次，
+每日上限由 `cn.daily_send_limit` 控制。邮件按 `mail.provider`（smtp / mock）发送；`mock`
+只把验证码写日志，适用于本地联调。
+
+短信验证码同样哈希入库、一次性消费与限频；短信网关支持 `mock`（验证码写日志）、`aliyun`、`tencent`，厂商协议用标准库实现。
 
 ## 第三方登录
 

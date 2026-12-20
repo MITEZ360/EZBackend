@@ -270,7 +270,9 @@ type EnvPublic struct {
 	Env      string `json:"env"`
 	Color    string `json:"color"`
 	SiteName string `json:"siteName"`
-	Version  string `json:"version"`
+	// Icon 是站点图标地址（app.icon）；空串表示使用默认图标。
+	Icon    string `json:"icon"`
+	Version string `json:"version"`
 }
 
 // Public 返回本环境标识（无需登录）。
@@ -281,7 +283,7 @@ func (s *EnvironmentService) Public(ctx context.Context) (*EnvPublic, error) {
 	env := s.ownEnv()
 	var row model.SysEnvironment
 	out := &EnvPublic{Env: env, Name: envDefaultName(env), Color: envDefaultColor(env),
-		SiteName: s.cfg.App.Name, Version: s.cfg.App.Version}
+		SiteName: s.cfg.App.Name, Icon: s.cfg.App.Icon, Version: s.cfg.App.Version}
 	if err := s.db.WithContext(ctx).Where("env = ?", env).First(&row).Error; err == nil {
 		if row.Name != "" {
 			out.Name = row.Name

@@ -90,3 +90,13 @@ func TestValidateSchemaRejectsDrift(t *testing.T) {
 		t.Fatalf("合法声明不应报错: %v", err)
 	}
 }
+
+func TestSystemIconConfigItem(t *testing.T) {
+	it, ok := itemIndex()["app.icon"]
+	if !ok {
+		t.Fatal("运行参数应声明 app.icon 系统图标")
+	}
+	if it.Group != "basic" || it.Type != "string" || !it.Hot || it.Restart {
+		t.Fatalf("系统图标应为 basic 组的热生效 string 项: %+v", it)
+	}
+}

@@ -3,7 +3,10 @@ package news
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/MITEZ360/tenon/internal/middleware"
 	"github.com/MITEZ360/tenon/internal/platform/httpx"
+	"github.com/MITEZ360/tenon/pkg/errs"
+	"github.com/MITEZ360/tenon/pkg/i18n"
 	"github.com/MITEZ360/tenon/pkg/response"
 )
 
@@ -66,7 +69,13 @@ func (h *OpenHandler) Ingest(c *gin.Context) {
 // KE:SWAGGER-END
 func (h *OpenHandler) List(c *gin.Context) {
 	limit := httpx.QueryInt(c, "limit", 20)
-	page, err := h.svc.CursorList(c.Request.Context(), CursorQuery{
+	ctx := c.Request.Context()
+	canPremium, err := h.svc.CanReadPremium(ctx, middleware.Identity(c))
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	q := CursorQuery{
 		Cursor:   c.Query("cursor"),
 		Limit:    limit,
 		Category: c.Query("category"),
@@ -74,7 +83,13 @@ func (h *OpenHandler) List(c *gin.Context) {
 		Keyword:  c.Query("keyword"),
 		From:     parseTime(c.Query("from")),
 		To:       parseTime(c.Query("to")),
-	})
+	}
+	if cutoff := h.svc.PremiumCutoff(canPremium); !cutoff.IsZero() {
+		if q.From == nil || q.From.Before(cutoff) {
+			q.From = &cutoff
+		}
+	}
+	page, err := h.svc.CursorList(ctx, q)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -101,10 +116,22 @@ func (h *OpenHandler) List(c *gin.Context) {
 // @Router /api/open/v1/news/{id} [get]
 // KE:SWAGGER-END
 func (h *OpenHandler) Detail(c *gin.Context) {
-	a, err := h.svc.GetPublished(c.Request.Context(), c.Param("id"))
+	ctx := c.Request.Context()
+	a, err := h.svc.GetPublished(ctx, c.Param("id"))
 	if err != nil {
 		response.Fail(c, err)
 		return
+	}
+	if a.Premium {
+		canRead, err := h.svc.CanReadPremium(ctx, middleware.Identity(c))
+		if err != nil {
+			response.Fail(c, err)
+			return
+		}
+		if !canRead {
+			response.Fail(c, errs.Forbidden(i18n.Tf(ctx, "该资讯为会员内容，开通会员后可阅读")))
+			return
+		}
 	}
 	response.OK(c, a)
 }

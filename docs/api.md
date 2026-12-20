@@ -407,7 +407,7 @@ X-API-Key: ak_s_8fQ2mN...
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
-| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、版本（无需登录） | — |
+| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、图标、版本（无需登录） | — |
 | GET | `/environments` | 环境清单分页（设置页） | `system:env:list` |
 | GET | `/environments/switchable` | 可跳转环境（启用且有地址），页头下拉用；登录即可，无需额外权限 | — |
 | GET | `/environments/local-ips` | 本机候选 IPv4，填本环境地址时给下拉用 | `system:env:update` |
@@ -560,10 +560,10 @@ X-API-Key: ak_s_8fQ2mN...
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/public/config` | 站点名称、版权、备案号、是否开启验证码等 |
+| GET | `/public/config` | 站点名称、站点图标（`icon`）、版权、备案号、是否开启验证码等 |
 | GET | `/public/configs` | 所有 `public=true` 的参数；`ui.theme.default` 为系统默认外观（管理员配置，登录页也读它） |
 | GET | `/public/dicts/:code` | 指定字典的字典项 |
-| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、版本（不含其他环境，避免暴露内网地址） |
+| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、图标（`icon`）、版本（不含其他环境，避免暴露内网地址） |
 | GET | `/public/modules` | 本次启动实际启用的模块集合（含常驻与依赖补齐）与发行版标识，前端挂载前据此裁剪页面与软调用 |
 | GET | `/public/notices` | 最新公告 |
 
@@ -617,7 +617,7 @@ X-API-Key: ak_s_8fQ2mN...
 
 ### 4.20 资讯中心（后台管理）
 
-> 资讯中心由 `news` 模块提供。默认发行版与 `make dist-content`（内容资讯版）都含它；
+> 资讯中心由 `news` 模块提供。默认发行版与 `make dist-msg`（消息管理版）都含它；
 > Base 与治理面不含，那些构建下相关接口统一 404、侧边栏也不会出现资讯中心。
 
 | 方法 | 路径 | 说明 | 权限点 |
@@ -654,14 +654,18 @@ X-API-Key: ak_s_8fQ2mN...
 两者的 `icon` 存可公开访问的图片 URL（本地上传为 `/uploads/...`，对象存储为外链），
 `color` 作为图标缺失时的兜底主色，客户端不需要各自维护图标映射表。
 
-### 4.21 资讯开放接口（`/api/open/v1`，API 密钥）
+### 4.21 资讯开放接口（`/api/open/v1`）
 
-| 方法 | 路径 | scope | 说明 |
-| --- | --- | --- | --- |
-| POST | `/news/batch` | `news:ingest` | 批量推送，单次最多 200 条 |
-| GET | `/news` | `news:read` | 游标分页，`limit` 最大 100 |
-| GET | `/news/:id` | `news:read` | 详情，异步累加阅读量；已下架返回 `404` |
-| GET | `/news/meta` | `news:read` | 全量下发来源与分类（含图标、颜色、排序）、保留天数 |
+| 方法 | 路径 | 默认鉴权 | scope（收紧为 api_key 时） | 说明 |
+| --- | --- | --- | --- | --- |
+| POST | `/news/batch` | `api_key` | `news:ingest` | 批量推送，单次最多 200 条；条目可带 `premium: true` |
+| GET | `/news` | `public` | `news:read` | 游标分页，`limit` 最大 100；开启 `news.premium` 后非会员受 `news.free_window_days` 限制 |
+| GET | `/news/:id` | `public` | `news:read` | 详情，异步累加阅读量；已下架返回 `404`；`premium` 条目需登录且拥有 `news.premium` 会员权益 |
+| GET | `/news/meta` | `public` | `news:read` | 全量下发来源与分类（含图标、颜色、排序）、保留天数、`premium` 开关与非会员历史窗口 |
+
+> 写入口强制 API 密钥；读接口默认公开（`routekit.Public`），可在后台「路由管理」收紧为
+> `api_key`，此时读接口需要 `news:read` scope。开启 `news.premium` 后，`premium` 条目
+> 对未登录/非会员返回 `403`，列表仍可看到标题与摘要；机器身份（API 密钥）始终放行。
 
 推送：
 

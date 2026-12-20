@@ -27,6 +27,7 @@ describe('applyDocumentTitle', () => {
       env: 'dev',
       color: '',
       siteName: '我的业务平台',
+      icon: '',
       version: '1.0.0',
     }
     applyDocumentTitle('工作台')

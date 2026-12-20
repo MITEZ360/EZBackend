@@ -49,7 +49,7 @@
 | 默认发行版模块 | 28 |
 | Base 发行版模块 | 20 |
 | 治理面发行版模块 | 23 |
-| 内容发行版模块 | 22 |
+| 消息发行版模块 | 25 |
 | REST 接口 | 236 |
 | 控制台页面 | 39 |
 <!-- stats:end -->
@@ -121,7 +121,7 @@ make swag-install && make docs                              # 重新生成 OpenA
 | 用户 | 增删改查、状态启停、重置密码、分配角色、手机号脱敏、Excel 导入 / 导出（含失败明细）、批量删除 |
 | 会员 | 多等级配置（名称/权重/标识色/默认时长）、等级权益键值对、开通/续费/取消、永久或指定到期日、到期自动降级、用户侧权益展示、按会员状态筛选、权益中间件 |
 | 对外接入 | API 密钥（服务端 / 客户端两类）、scope 与 RBAC 同构、IP 网段白名单、独立速率与日配额、一键轮换、签发时仅回显一次明文 |
-| 资讯（内容中台） | 爬虫批量推送、来源与分类白名单校验、外部 ID 与内容指纹双去重、7 天滚动清理、游标分页、按分类/来源/时间/关键词检索、开放读接口、分类与来源图标随元数据下发。命中产品：`tenon`、`content` |
+| 资讯（内容中台） | 爬虫批量推送、来源与分类白名单校验、外部 ID 与内容指纹双去重、7 天滚动清理、游标分页、按分类/来源/时间/关键词检索、开放读接口、分类与来源图标随元数据下发。命中产品：`tenon`、`msg` |
 | 自助注册与短信登录（可选模块） | 手机号注册、短信验证码登录、找回密码，复用统一会话与登录日志；阿里云/腾讯云短信网关与本地 mock。**任何预置产品都不含**，需要时在产品包里加一行导入 |
 | 会员充值（可选模块） | 会员等级售价、充值下单、微信支付 V2 Native 扫码与支付宝电脑网站支付、回调验签幂等、订单查询与关闭、管理端支付配置（密钥加密入库）。**任何预置产品都不含**，需要时在产品包里加一行导入 |
 | 角色 | 数据范围、菜单授权、内置角色保护 |
@@ -204,8 +204,8 @@ make check-dist            # 校验每个产品的模块依赖闭包
 make build-products        # 编译全部产品
 make dist-base             # Base 发行版：只要后台管理基础功能，产物 bin/tenon-base
 make dist-gov              # 治理面发行版：Base + 注册发现/动态路由/配置中心/集群协同，产物 bin/tenon-gov
-make dist-content          # 内容资讯发行版：Base + 资讯推送/查询 + 开放密钥，产物 bin/tenon-content
-make dist                  # 四个产品全部构建（每个各自裁剪前端后回到全量）
+make dist-msg              # 消息管理发行版：内容中台（资讯推送/查询 + 开放密钥）+ 邮箱注册 + 会员/充值，产物 bin/tenon-msg
+make dist                  # 全部产品构建（每个各自裁剪前端后回到全量）
 make help       # 查看全部目标
 ```
 
@@ -282,37 +282,42 @@ gov:
 
 治理面本身是控制面，`gov.enabled` 保持 `false`——它不需要订阅自己。
 
-### 内容资讯发行版
+### 消息管理发行版
 
-`make dist-content` 产出 `bin/tenon-content`，是一台"上游只管推、下游只管查"的内容中台。
-后台管理能力与 Base 相同，业务侧只有资讯中心与开放密钥。
+`make dist-msg` 产出 `bin/tenon-msg`，是独立运行的消息管理系统，也是唯一的「内容 + 用户运营」发行版：
+外部爬虫通过开放接口推送消息，端侧应用通过开放读接口拉取，用户支持邮箱注册、会员等级与充值，
+并带后台管理基础能力。只做内容中台时用同一个二进制，把 `cn.register_enabled` 等注册开关关掉即可。
 
 | 范围 | 模块 |
 | --- | --- |
 | 后台基础 | 与 Base 相同（含 `routemanage`） |
-| 内容资讯 | `news`（数据源、分类、文章、推送、检索、上下架、滚动清理） |
-| 开放密钥 | `apikey`（给调用方发 `news:ingest` / `news:read`） |
-
-按**模块清单**裁剪，不按发行版名判断能力：会员、充值、自助注册、工作流、集群协同、
-服务治理一个都不进二进制，对应接口直接 404。
+| 消息内容 | `news`（数据源、分类、文章/消息、推送、检索、上下架、清理）、`apikey` |
+| 用户运营 | `cnauth`（邮箱注册，短信留待后续）、`membership`（会员等级/权益）、`recharge`（充值订单/支付） |
 
 ```bash
-./bin/tenon-content -config configs/config.content.yaml   # 端口 9030，库 data/content.db
-./bin/tenon-content -version                              # Tenon Content 1.0.0 (dev ...)
+./bin/tenon-msg -config configs/config.msg.yaml   # 端口 9040，库 data/msg.db
 ```
 
-两条对外通道，都走 API 密钥（`X-API-Key`）：
+配置默认打开 `cn.register_enabled` 与 `cn.email_register_enabled`，用 `cn.email_domains`
+/ `cn.email_allowlist` 限定可注册的邮箱，`mail.provider: mock` 仅用于本地联调（验证码写日志）。
+高级内容默认关闭，可在运行参数开启 `news.premium`，带 `premium` 标记的消息详情仅对拥有
+`news.premium` 会员权益的用户开放（`news.free_window_days` 可限制非会员可见的历史窗口）。
+
+#### 内容推送与拉取
+
+内容能力全部在 `news` + `apikey` 模块里，`tenon-msg` 写入口走 API 密钥（`X-API-Key`），
+读接口默认公开（`routekit.Public`），需要收紧时在后台「路由管理」改为 `api_key`
+（此时读接口同样校验 `news:read` scope）：
 
 ```bash
 # 推送：幂等，可订正。同一个 externalId 的内容指纹变了就覆盖，没变算重复。
-curl -X POST http://127.0.0.1:9030/api/open/v1/news/batch \
+curl -X POST http://127.0.0.1:9040/api/open/v1/news/batch \
   -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
   -d '{"source":"wire","items":[{"externalId":"a-1","title":"标题","content":"## 小标题\n\n正文","format":"markdown","category":"tech"}]}'
 # → {"received":1,"accepted":1,"updated":0,"duplicate":0,...}
 
-# 查询：游标分页，只返回已上架，强制保留窗口。
-curl "http://127.0.0.1:9030/api/open/v1/news?limit=20&category=tech&keyword=芯片" \
-  -H "X-API-Key: $KEY"
+# 查询：游标分页，只返回已上架，强制保留窗口。默认公开，无需密钥；收紧为 api_key 后需带密钥。
+curl "http://127.0.0.1:9040/api/open/v1/news?limit=20&category=tech&keyword=芯片"
 ```
 
 正文格式由 `format` 标注，消费端据此渲染：

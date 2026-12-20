@@ -13,6 +13,7 @@ import (
 	"errors"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/cache"
+	"github.com/MITEZ360/tenon/internal/platform/config"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"sort"
@@ -38,6 +39,8 @@ type Service struct {
 	cache     cache.Cache
 	log       *zap.Logger
 	retention time.Duration
+	cfg       *config.Config
+	benefits  BenefitChecker
 }
 
 // NewService 创建资讯服务。retentionDays <= 0 时按 7 天处理。
@@ -74,6 +77,8 @@ type IngestItem struct {
 	Tags        []string   `json:"tags" label:"标签"`
 	CoverURL    string     `json:"coverUrl" binding:"max=512" label:"封面"`
 	PublishedAt *time.Time `json:"publishedAt" label:"发布时间"`
+	// Premium 标记高级内容：news.premium 开启时仅会员可读正文。
+	Premium bool `json:"premium" label:"高级内容"`
 }
 
 // IngestRequest 批量推送入参。
@@ -153,6 +158,7 @@ type UpdateInput struct {
 	// 转换由人来做，后端不猜——自动转换是有损的，猜错比不改更糟。
 	ContentFormat *string    `json:"contentFormat"`
 	Category      *string    `json:"category"`
+	Premium       *bool      `json:"premium"`
 	Tags          []string   `json:"tags"`
 	CoverURL      *string    `json:"coverUrl"`
 	URL           *string    `json:"url"`
@@ -186,6 +192,10 @@ type Meta struct {
 	// 客户端据此判断自己能不能渲染；不认识的格式应当降级成纯文本显示，
 	// 而不是渲染空白——内容变了而客户端没升级，是常态。
 	Formats []string `json:"formats"`
+	// Premium 是否开启高级内容会员控制；客户端据此对 premium 条目展示锁标识。
+	Premium bool `json:"premium"`
+	// FreeWindowDays 非会员可见的历史天数上限；0 表示不限制。
+	FreeWindowDays int `json:"freeWindowDays,omitempty"`
 }
 
 // MetaSource 来源的对外视图。
@@ -242,8 +252,12 @@ type CategoryInput struct {
 // 上游把格式从 plain 改成 markdown 时必须算一次变更，否则消费端永远
 // 拿不到新格式。代价是升级后老数据首次重推会被算作一次 updated——
 // 一次性、且只会重写同一条，可以接受。
-func contentHash(title, format, content string) string {
-	sum := sha256.Sum256([]byte(title + "\n" + format + "\n" + content))
+func contentHash(title, format, content string, premium bool) string {
+	flag := "free"
+	if premium {
+		flag = "premium"
+	}
+	sum := sha256.Sum256([]byte(title + "\n" + format + "\n" + content + "\n" + flag))
 	return hex.EncodeToString(sum[:])
 }
 

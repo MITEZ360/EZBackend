@@ -44,8 +44,11 @@ func AuthGate(d GateDeps) gin.HandlerFunc {
 		switch pol.Kind {
 		case routekit.KindAnon, routekit.KindPublic:
 			// 匿名接口也顺手解析身份：登录用户访问公开内容时，页面要能显示
-			// "已登录"状态。任何失败都不拦截。
-			_, _ = parseUser(c, d.Auth)
+			// "已登录"状态，依赖登录态做可选增强的接口（如资讯会员内容判定）
+			// 也能拿到身份。任何失败都不拦截。
+			if id, _ := parseUser(c, d.Auth); id != nil {
+				setIdentity(c, id)
+			}
 			c.Next()
 
 		case routekit.KindSelf:

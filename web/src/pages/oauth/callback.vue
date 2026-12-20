@@ -5,9 +5,11 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { tokenStore } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { useEnvironmentStore } from '@/stores/environment'
 
 const router = useRouter()
 const auth = useAuthStore()
+const env = useEnvironmentStore()
 const { t } = useI18n()
 const message = ref(t('正在完成第三方登录…'))
 const failed = ref(false)
@@ -49,7 +51,10 @@ onMounted(async () => {
 <template>
   <div class="callback">
     <div class="card">
-      <div class="logo">T</div>
+      <div class="logo">
+        <img v-if="env.siteIcon" :src="env.siteIcon" alt="" />
+        <template v-else>T</template>
+      </div>
       <div v-if="!failed" class="spinner" />
       <div v-else class="failed">!</div>
       <h2>{{ failed ? $t('登录未完成') : $t('正在登录') }}</h2>
@@ -85,11 +90,19 @@ onMounted(async () => {
   width: 44px;
   height: 44px;
   margin: 0 auto 22px;
+  overflow: hidden;
   border-radius: 12px;
   background: var(--brand-600);
   color: #fff;
   font-size: 22px;
   font-weight: 700;
+
+  img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+  }
 }
 
 .spinner {

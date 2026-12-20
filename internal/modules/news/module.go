@@ -14,7 +14,7 @@ func init() {
 		Pkg:       "github.com/MITEZ360/tenon/internal/modules/news",
 		Name:      "news",
 		Label:     "资讯聚合",
-		Desc:      "演示业务：资讯源、分类、文章抓取与清理",
+		Desc:      "资讯源、分类、文章推送与检索、上下架、滚动清理；支持会员高级内容控制",
 		DependsOn: []string{"apikey", "job"},
 		Models:    []any{&model.NewsSource{}, &model.NewsCategory{}, &model.NewsArticle{}},
 		Menus: []modulekit.Menu{
@@ -44,11 +44,17 @@ func init() {
 				Remark: "每小时清理超过 news.retention_days 的资讯；任务参数可单独覆盖天数"},
 		},
 		ConfigGroups: []modulekit.ConfigGroup{
-			{Name: "news", Label: "资讯", Desc: "资讯保留窗口", Order: 80},
+			{Name: "news", Label: "资讯", Desc: "资讯保留窗口与会员高级内容控制", Order: 80},
 		},
 		Configs: []modulekit.ConfigItem{
 			{Key: "news.retention_days", Group: "news", Name: "资讯保留天数", Type: "int",
 				Desc: "超期资讯由清理任务物理删除，0 表示使用任务参数", Default: "7", Restart: true, Min: modulekit.Num(0)},
+			{Key: "news.premium", Group: "news", Name: "高级内容会员控制", Type: "bool",
+				Desc:    "开启后带 premium 标记的资讯详情需登录且拥有 news.premium 会员权益；列表仍可浏览摘要",
+				Default: "false", Hot: true},
+			{Key: "news.free_window_days", Group: "news", Name: "非会员历史窗口（天）", Type: "int",
+				Desc:    "开启高级内容控制后，非会员只能读取最近 N 天的资讯；0 表示不限制（与保留期一致），会员始终可见完整保留期",
+				Default: "0", Hot: true, Min: modulekit.Num(0)},
 		},
 		Setup: setup,
 		Sync:  Sync,
@@ -61,6 +67,15 @@ func init() {
 // 开放接口走 API 密钥认证，这里只声明路径，认证中间件由框架统一挂载。
 func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Cache, c.Log, c.Config.News.RetentionDays)
+	svc.SetConfig(c.Config)
+	// 会员模块是可选的：有就用，没有时高级内容控制退回"仅配置开关"的
+	// 保守判定（非会员不可读高级内容）。装配顺序不定，等全部模块就绪后注入。
+	c.After(func(c *modulekit.Context) error {
+		if bc, ok := c.Lookup(modulekit.TokenMembership).(BenefitChecker); ok {
+			svc.SetBenefitChecker(bc)
+		}
+		return nil
+	})
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {

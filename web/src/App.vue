@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { ElConfigProvider } from 'element-plus'
 import { currentLocale, elementLocale } from '@/i18n'
 import { applyDocumentTitle } from '@/router'
+import { applyFavicon } from '@/utils/branding'
 import { useEnvironmentStore } from '@/stores/environment'
 import { useThemeStore } from '@/stores/theme'
 
@@ -31,6 +32,13 @@ watch(currentLocale, (value) => {
 watch(() => env.siteName, () => {
   applyDocumentTitle(route.meta.title as string | undefined)
 })
+
+// 站点图标同样晚于首屏到达：配置后在标签页立即切换，清空后回落内置图标。
+watch(
+  () => env.siteIcon,
+  (icon) => applyFavicon(icon),
+  { immediate: true },
+)
 </script>
 
 <template>

@@ -20,7 +20,7 @@ const isDev = import.meta.env.DEV
 const auth = useAuthStore()
 // 登录页也要能看出登录的是哪套环境：误登生产是所有多环境平台的头号事故。
 const env = useEnvironmentStore()
-/** 品牌名与首字图标跟随配置中心的 app.name，未取到或为空时回退默认品牌 */
+/** 品牌名、图标与首字回退跟随配置中心的 app.name / app.icon，未取到或为空时回退默认品牌 */
 const brandName = computed(() => env.siteName || 'Tenon')
 const brandInitial = computed(() => brandName.value.slice(0, 1).toUpperCase())
 
@@ -254,7 +254,10 @@ onMounted(() => {
     <section class="brand-side">
       <div class="brand-inner">
         <div class="brand-top">
-          <div class="logo">{{ brandInitial }}</div>
+          <div class="logo">
+            <img v-if="env.siteIcon" :src="env.siteIcon" alt="" />
+            <template v-else>{{ brandInitial }}</template>
+          </div>
           <span class="logo-text">{{ brandName }}</span>
         </div>
 
@@ -506,6 +509,8 @@ onMounted(() => {
 .logo {
   width: 32px;
   height: 32px;
+  flex-shrink: 0;
+  overflow: hidden;
   border-radius: 10px;
   display: grid;
   place-items: center;
@@ -513,6 +518,13 @@ onMounted(() => {
   font-weight: 700;
   background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
   box-shadow: 0 4px 14px color-mix(in srgb, var(--brand-600) 45%, transparent);
+
+  img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+  }
 }
 
 .logo-text {

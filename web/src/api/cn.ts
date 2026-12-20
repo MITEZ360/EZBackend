@@ -4,6 +4,7 @@ import type { TokenPair, UserInfo } from './types'
 /** CN 分支公开开关 */
 export interface CNPublicConfig {
   registerEnabled: boolean
+  emailRegisterEnabled?: boolean
   smsLoginEnabled: boolean
 }
 
@@ -11,9 +12,15 @@ export interface RegisterPayload {
   username: string
   password: string
   nickname?: string
-  phone: string
-  code: string
+  phone?: string
+  code?: string
   email?: string
+  emailCode?: string
+}
+
+export interface EmailCodePayload {
+  email: string
+  scene: 'register'
 }
 
 export interface PhoneLoginPayload {
@@ -83,6 +90,8 @@ export interface PaymentConfigView {
 
 export const cnApi = {
   publicConfig: () => api.get<CNPublicConfig>('/public/cn-config'),
+  sendEmailCode: (payload: EmailCodePayload) =>
+    api.post<void>('/auth/email/code', payload, { silent: true }),
   sendCode: (payload: SMSCodePayload) => api.post<void>('/auth/sms/code', payload, { silent: true }),
   register: (payload: RegisterPayload) => api.post<LoginResult>('/auth/register', payload, { silent: true }),
   loginByPhone: (payload: PhoneLoginPayload) => api.post<LoginResult>('/auth/login/phone', payload, { silent: true }),

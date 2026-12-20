@@ -22,6 +22,7 @@ var levelSeeds = []struct {
 			{Key: "report.export", Label: "导出报表", Value: "true"},
 			{Key: "project.max", Label: "项目数量", Value: "5"},
 			{Key: "storage.gb", Label: "存储空间", Value: "5 GB"},
+			{Key: "news.premium", Label: "高级资讯", Value: "true"},
 		}},
 	{ID: "lv_gold", Code: "gold", Name: "黄金会员", Description: "面向成长型团队，含优先支持",
 		Color: "#C08A2E", Rank: 20, DefaultDays: 365, Benefits: []model.Benefit{
@@ -29,6 +30,7 @@ var levelSeeds = []struct {
 			{Key: "project.max", Label: "项目数量", Value: "50"},
 			{Key: "storage.gb", Label: "存储空间", Value: "50 GB"},
 			{Key: "support.priority", Label: "优先支持", Value: "true"},
+			{Key: "news.premium", Label: "高级资讯", Value: "true"},
 		}},
 	{ID: "lv_platinum", Code: "platinum", Name: "铂金会员", Description: "不限项目数量，开放更高接口配额",
 		Color: "#6D5BD0", Rank: 30, DefaultDays: 365, Benefits: []model.Benefit{
@@ -37,6 +39,7 @@ var levelSeeds = []struct {
 			{Key: "storage.gb", Label: "存储空间", Value: "500 GB"},
 			{Key: "support.priority", Label: "优先支持", Value: "true"},
 			{Key: "api.qps", Label: "接口配额", Value: "200 QPS"},
+			{Key: "news.premium", Label: "高级资讯", Value: "true"},
 		}},
 }
 

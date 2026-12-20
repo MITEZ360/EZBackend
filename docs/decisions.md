@@ -367,3 +367,28 @@
 - **背景**：配置中心此前只有命名空间一个隔离维度，命名空间上的 `env` 字段仅是页面展示标签，读写、发布、快照与客户端过滤都不读它；同一套治理面无法给 DEV / TEST / PRO 配置不同的值，只能部署多套治理面。Nacos 用命名空间做环境隔离（整套配置按环境复制、支持克隆），Apollo 则在同一命名空间上按环境覆盖键值并回落默认。对 Tenon 既要按环境区分，又不能让升级前已建的命名空间、配置项和 `runtime` 运行参数覆盖失效。
 - **决定**：① 环境做成**配置项上的覆盖层**（`gov_config_item.env`，空串 = 所有环境共享的基础层，唯一索引从 `(namespace,key)` 放宽为 `(namespace,env,key)`）；命名空间保持全局唯一，删除原展示用 `env` 列。环境标识与环境设置页同口径（小写字母开头，字母/数字/下划线/短横线，上限 32 字符），入参统一转小写。② 快照分区键统一由 `pkg/gov.ConfigPartKey` 生成：基础层 `config:<namespace>`，环境层 `config:<namespace>@<env>`（`@` 不在命名空间/环境允许字符内，解析无歧义）；发布域与发布历史沿用同一键，按「命名空间 × 环境」各自独立，回滚只写回该环境的配置项。未发布走实时兜底、已发布以发布内容为准的规则不变，已发布环境即使配置项删空仍下发发布内容。③ `pkg/configclient` 增加 `Config.Env`：客户端只取基础层与自身环境的分区，在内存里按 key 叠加（环境优先），其它环境分区忽略；未配置 `Env` 只读基础层，旧接入与旧数据零改动可用。`configclient` 与 `configcenter` 模块都以本进程 `app.env` 作为 `Env`，运行参数覆盖因此天然按环境生效（`runtime` 基础值 + 环境列覆盖）。④ 列表界面加环境页签（默认 / 治理面自身 `app.env` / dev、test、prod / 已用过的环境 / 自定义），非默认页签展示「本环境覆盖 + 未覆盖而继承默认」的合并视图，继承行只提供「覆盖」入口，清空或删除该环境的项即回落基础层；发布、历史、回滚都作用于当前页签的环境。继承行上的加密键在环境层保存掩码时沿用基础层密文，不落字面量掩码。
 - **后果**：一个治理面即可管理多套环境的业务配置与运行参数覆盖，旧命名空间/配置项自动落基础层行为不变；代价是 UI 多了一层环境选择与继承语义，发布动作从「命名空间」细化为「命名空间 × 环境」，忘记发布某一环境时该环境停留在旧发布版本。版本化迁移 v22 负责补列与换索引；SQLite 上删列走原生 `ALTER TABLE DROP COLUMN`（GORM 驱动的 `DropColumn` 靠重建表实现且不恢复索引，会连带弄丢表上其它索引）。
+
+## #59　2026-12-16　消息管理发行版，邮箱注册先行走白名单
+
+- **背景**：需要一个独立运行的消息管理系统：外部爬虫推送、端侧 API 拉取、用户注册、会员充值与基础后台。内容发行版已有 open 推送与读接口，但缺口是注册与会员；内容发行版的若干描述也仍停留在"读接口都要 news:read 密钥"的旧行为（#35 之后开放读接口默认 `public`），`config.cn.yaml`/`docs/cn.md` 还在引用不存在的 `dist-cn` 产物。注册侧当前只有手机 + 短信验证码，且 `SMSLoginEnabled=false` 时注册校验会被跳过；需求要求先用邮箱，并限制只能使用配置过的邮箱，注册时检查邮箱是否已占用。
+- **决定**：① 新增 `internal/distribution/msg` + `cmd/tenon-msg`（产物 `bin/tenon-msg`，Name `Msg`，配置 `configs/config.msg.yaml` 端口 9040）：Base 后台模块 + `news` `apikey` + `cnauth` `membership` `recharge`，共 25 个模块；不含工作流/集群/服务治理。② `cnauth` 的注册输入支持邮箱（`email` + `emailCode`）与短信（`phone` + `code`）两条渠道；邮箱渠道要求 `cn.email_register_enabled=true`、邮箱命中 `cn.email_allowlist` 完整地址或 `cn.email_domains` 域名（支持 `*.example.com` 子域），发送与注册均检查 `LOWER(email)` 查重，验证码哈希入 `cn_email_code`（表随模块模型自动补建）；短信渠道注册时固定校验验证码，不再受 `sms_login_enabled` 开关影响。③ 邮件发送方式增加 `mail.provider`（`smtp` / `mock`），与 `sms.provider=mock` 同约定；启动期校验开启邮箱注册时必须有邮件服务与允许名单。④ 前端注册页按 `public/cn-config` 返回的 `emailRegisterEnabled` 切换邮箱/短信表单；`docs/cn.md`、`configs/config.cn.yaml`、`docs/config.md`、`docs/api.md`、README 同步修正开放读默认公开与 `tenon-msg` 说明，`check_docs.py` 把消息发行版模块数纳入事实校验。
+- **后果**：消息系统可用单个二进制独立跑通注册、充值、推送与拉取；短信能力保留但尚未作为默认注册渠道，后续接入无需改数据模型。邮箱白名单是硬前置，未配置允许名单时启动即失败，避免"开放注册但谁都能注册"。
+
+## #60　2026-12-16　资讯高级内容按会员权益控制
+
+- **背景**：`news` 目前只有公开/密钥两层；会员体系存在（`membership`）但没有与内容读取衔接。端侧商业模式需要"列表与基础内容免费、高级内容需会员权益"，且不希望对未启用 `membership` 的发行版（如 content）产生硬依赖。
+- **决定**：① `news_article` 增加 `premium` 标记（爬虫推送可带 `premium`，后台编辑可切换；内容指纹包含该标记，标记变更也算一次 `updated`）；迁移 v23 补列，存量默认 false。② 模块参数增加 `news.premium`（bool，默认 false，热生效）与 `news.free_window_days`（int，默认 0）；开启后带 `premium` 的资讯详情在开放读接口按 `news.premium` 会员权益判定：匿名/非会员返回 403，会员放行，机器身份（API 密钥）视为受信集成方放行；`free_window_days>0` 时非会员列表额外收紧到最近 N 天，会员可见完整保留期。③ `news` 通过可选 `c.Lookup(TokenMembership)` 注入最小接口 `HasBenefit`，不声明对 `membership` 的硬依赖；未装配会员模块时按"非会员"保守处理；`membership` 内置三种等级的种子权益补充 `news.premium`。④ 开放 `meta` 增加 `premium` / `freeWindowDays` 供端侧展示锁标识。
+- **后果**：content 发行版保持无会员依赖；tenon / tenon-msg 可在运行参数里打开开关后按会员权益区分高级内容。会员模块缺失时开启开关会把高级内容锁死，运维需知晓该开关依赖 `membership` 模块。
+
+## #61　2026-12-16　合并内容发行版到消息管理发行版
+
+- **背景**：`content`（22 模块：Base + `news` + `apikey`）是 `msg`（25 模块）的子集；两套发行版并存意味着两份产品定义、配置、文档与构建入口要同步维护，且按「模块清单裁剪」的约定下，`msg` 关掉注册开关同样能当纯内容中台用。
+- **决定**：删除 `internal/distribution/content`、`cmd/tenon-content`、`configs/config.content.yaml` 与对应产物 `bin/tenon-content`；「内容 + 用户运营」统一由 `tenon-msg` 承载，纯内容场景通过关闭 `cn.register_enabled` / `cn.email_register_enabled` 等注册开关实现。同步移除 `scripts/check_docs.py`、README 事实基线的「内容发行版模块」行，以及 `Makefile`、README、`docs/config.md`、`docs/api.md`、`docs/development.md`、`internal/distribution/msg` 注释中的 content 产品引用。
+- **后果**：仓库只剩 `tenon`、`base`、`gov`、`msg` 四个发行版；需要极简内容二进制时可再按需建新产品包，不再维护重复的 content 产品。
+
+## #62　2026-12-17　站点图标可配置（app.icon），去掉侧栏 Admin Console 副标题
+
+- **背景**：控制台左上角品牌名下面固定显示英文 `Admin Console`，对中文业务系统与自定义站点名都是多余噪音；同时品牌区只有「名称首字 + 渐变色块」和内置静态 `favicon.svg`，缺少替换系统图标的能力（桌面端/浏览器标签页/登录页无法体现自己的品牌）。
+- **决定**：① 去掉侧栏 `brand-sub`（`Admin Console`）及其样式；② 新增运行参数 `app.icon`（`basic` 组、string、热生效，默认空）：管理端「运行参数 → 基础」用专用控件 `SystemIconField` 上传图片（复用文件模块，转出 `/uploads/...` 地址，限 512KB、默认允许的位图格式）或直接填写 URL；③ 公开接口 `/api/v1/public/environment` 与 `/api/v1/public/config` 增加 `icon` 字段，前端环境 store 暴露 `siteIcon`；侧栏、登录页、OAuth 回调页在 `siteIcon` 非空时渲染图片，否则回退名称首字；`App.vue` 通过 `applyFavicon` 动态替换 `<link rel="icon">`，自定义图标移除 `type=image/svg+xml` 交由浏览器嗅探，清空后回落 `/favicon.svg`；④ 配置保存后刷新公开环境信息，图标/站点名无需整页重载即可生效。
+- **后果**：所有发行版共享同一套站点图标配置（可在 `tenon` / `tenon-base` / `tenon-msg` 等任一后台修改）；未配图标时保持原品牌兜底，不影响存量部署。图标上传受文件模块的扩展名白名单约束（不接受 SVG，避免同源存储型 XSS），需要 SVG 图标时由外部 URL 提供。
+

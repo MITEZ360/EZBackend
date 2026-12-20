@@ -110,6 +110,7 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 	sliceKeys := map[string]bool{
 		"micro.modules": true, "micro.registry.endpoints": true,
 		"storage.allow_ext": true, "cors.allow_origins": true,
+		"cn.email_domains": true, "cn.email_allowlist": true,
 	}
 	// 后半段是没有默认值、配置里也可能缺省的键（敏感项与容器注入项），
 	// AllKeys 看不到，所以并进来一起处理。
@@ -120,7 +121,7 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 		"storage.type", "storage.local_dir", "storage.base_url",
 		"storage.s3.endpoint", "storage.s3.region", "storage.s3.bucket",
 		"storage.s3.access_key", "storage.s3.secret_key", "storage.s3.public_url", "storage.s3.use_ssl",
-		"mail.host", "mail.username", "mail.password", "mail.from",
+		"mail.provider", "mail.host", "mail.username", "mail.password", "mail.from",
 		"runtime.stateless", "runtime.instance_id", "runtime.instances",
 		"db.auto_migrate", "db.seed", "security.captcha_enabled", "rate_limit.enabled",
 		"migration.mode", "migration.table_name",
@@ -128,7 +129,8 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 		"oauth.enabled", "oauth.callback_base", "oauth.frontend_path", "oauth.state_ttl",
 		"docs.enabled", "docs.path",
 		"cluster.enabled", "cluster.name", "cluster.advertise_addr",
-		"cn.register_enabled", "cn.sms_login_enabled", "cn.code_ttl", "cn.code_length", "cn.daily_send_limit",
+		"cn.register_enabled", "cn.email_register_enabled", "cn.email_domains", "cn.email_allowlist",
+		"cn.sms_login_enabled", "cn.code_ttl", "cn.code_length", "cn.daily_send_limit",
 		"sms.enabled", "sms.provider", "sms.access_key_id", "sms.access_key_secret", "sms.sign_name",
 		"sms.template_code", "sms.region", "sms.endpoint",
 		"payment.enabled",

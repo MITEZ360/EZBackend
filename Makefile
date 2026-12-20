@@ -26,7 +26,7 @@ PNPM       ?= pnpm
 #   tenon          默认版：后台管理 + 运维 + 消息/会员/资讯/服务治理
 #   base           基础版：只有后台管理与运维，无业务模块、无服务治理
 #   gov            治理面：基础版 + 注册发现 / 动态路由 / 治理面配置中心
-#   content        内容中台：基础版 + 资讯中心 + 开放密钥
+#   msg            消息管理：基础版 + 资讯/开放密钥（内容中台）+ 邮箱注册 + 会员/充值
 #
 # 新增产品：建一个 distribution 包 + 一个 cmd main，然后 make dist-<产品名> 即可，
 # 本文件不用改——下面的清单由 cmd/ 下的入口自动发现。
@@ -237,10 +237,10 @@ build-products: ## 编译全部产品（不做前端裁剪，供 CI 快速确认
 .PHONY: dist
 dist: $(addprefix dist-,$(PRODUCTS)) ## 构建全部产品（各自裁剪前端，产物 bin/<产品>）
 
-# 通用产品构建规则：make dist-base / dist-gov / dist-content / dist-tenon。
+# 通用产品构建规则：make dist-base / dist-gov / dist-msg / dist-tenon。
 # 产品由 distribution 包与 cmd 入口定义，这里只做"前端按该产品裁剪 → 打包 → 恢复全量"。
 #
-# web/dist 是四个产品共用的构建目录，而 go build 会把当时目录里的内容嵌进二进制。
+# web/dist 是所有产品共用的构建目录，而 go build 会把当时目录里的内容嵌进二进制。
 # 因此这一整段必须串行：拿锁 → 裁前端 → 编译 → 恢复全量，中间不能让另一个产品插进来。
 # 锁在 scripts/build_product.py 里用 fcntl.flock 实现：进程退出自动释放，不留脏锁。
 dist-%: ## 构建指定产品：make dist-base

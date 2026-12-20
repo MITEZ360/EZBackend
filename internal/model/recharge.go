@@ -65,3 +65,19 @@ type SMSCode struct {
 
 // TableName 指定表名。
 func (SMSCode) TableName() string { return "cn_sms_code" }
+
+// EmailCode 邮箱验证码记录。与 SMSCode 同构：只存哈希，不存明文；
+// 验证成功后置 UsedAt，防止同一验证码被重复使用。
+type EmailCode struct {
+	Base
+	Email     string     `gorm:"size:128;index;not null" json:"-"`
+	CodeHash  string     `gorm:"size:128;not null" json:"-"`
+	Scene     string     `gorm:"size:16;index;not null" json:"-"`
+	ExpiresAt time.Time  `gorm:"index;not null" json:"-"`
+	UsedAt    *time.Time `json:"-"`
+	FailCount int        `gorm:"default:0" json:"-"`
+	IP        string     `gorm:"size:64" json:"-"`
+}
+
+// TableName 指定表名。
+func (EmailCode) TableName() string { return "cn_email_code" }

@@ -11,8 +11,8 @@ import (
 // 自助注册（cnauth）、会员充值（recharge）是真正的可选业务，只在
 // make dist MODULES="... " 生成的 profile.go 里出现；默认构建里连代码都没有。
 //
-// 资讯（news）不在此列：它是默认版的一部分，只做内容的场景用
-// make dist-content 裁掉会员、充值、工作流、集群，而不是裁掉资讯本身。
+// 资讯（news）不在此列：它是默认版的一部分，只做内容 + 用户运营的场景
+// 用 make dist-msg（消息管理发行版），而不是裁掉资讯本身。
 func TestDefaultDistributionExcludesOptional(t *testing.T) {
 	for _, name := range []string{"cnauth", "recharge"} {
 		if _, ok := modulekit.Find(name); ok {

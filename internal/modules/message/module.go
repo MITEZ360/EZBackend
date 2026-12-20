@@ -14,7 +14,7 @@ func init() {
 		Pkg:       "github.com/MITEZ360/tenon/internal/modules/message",
 		Name:      "message",
 		Label:     "站内消息",
-		Desc:      "演示业务：消息发送与收件箱",
+		Desc:      "站内消息发送、收件箱与撤回",
 		DependsOn: []string{"notice"},
 		Models:    []any{&model.Message{}, &model.MessageRecipient{}},
 		Menus: []modulekit.Menu{

@@ -111,7 +111,7 @@ auth  user  role  menu  dept  dict  config  notice  audit  job  file  dashboard 
 | --- | --- | --- |
 | tenon-auth | `[auth, menu]` | 登录、令牌、导航树 |
 | tenon-user | `[user, role, dept, membership]` | 组织、账号与会员等级 |
-| tenon-content | `[news]` | 资讯聚合，写入量大，建议独立部署并单独限流 |
+| tenon-news | `[news]` | 资讯聚合，写入量大，建议独立部署并单独限流 |
 | tenon-ops | `[audit, job, file, monitor]` | 运维能力，可单独限流 |
 | tenon-core | 全部 | 兜底，未拆分部分 |
 

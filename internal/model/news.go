@@ -84,18 +84,21 @@ type NewsArticle struct {
 	Content    string `gorm:"type:text" json:"content,omitempty"`
 	// ContentFormat 正文格式。默认 plain：上线时已有的存量数据都是纯文本，
 	// 老爬虫不传 format 也必须能继续入库，缺省即纯文本而不是报错。
-	ContentFormat string    `gorm:"size:16;not null;default:plain" json:"contentFormat"`
-	URL           string    `gorm:"size:512" json:"url,omitempty"`
-	Author        string    `gorm:"size:64" json:"author,omitempty"`
-	Category      string    `gorm:"size:32;not null;index:idx_news_category,priority:1" json:"category"`
-	Tags          []string  `gorm:"serializer:json;type:text" json:"tags"`
-	CoverURL      string    `gorm:"size:512" json:"coverUrl,omitempty"`
-	ContentHash   string    `gorm:"size:64;index:idx_news_hash" json:"-"`
-	WordCount     int       `gorm:"default:0" json:"wordCount"`
-	ViewCount     int64     `gorm:"default:0" json:"viewCount"`
-	PublishedAt   time.Time `gorm:"index:idx_news_published,priority:1;index:idx_news_category,priority:2" json:"publishedAt"`
-	IngestedAt    time.Time `gorm:"index:idx_news_ingested" json:"ingestedAt"`
-	Status        int8      `gorm:"index;default:1" json:"status"`
+	ContentFormat string `gorm:"size:16;not null;default:plain" json:"contentFormat"`
+	URL           string `gorm:"size:512" json:"url,omitempty"`
+	Author        string `gorm:"size:64" json:"author,omitempty"`
+	Category      string `gorm:"size:32;not null;index:idx_news_category,priority:1" json:"category"`
+	// Premium 标记高级内容：news.premium 开启时，详情仅对拥有 news.premium
+	// 会员权益的登录用户开放；列表仍展示标题与摘要。
+	Premium     bool      `gorm:"default:false" json:"premium"`
+	Tags        []string  `gorm:"serializer:json;type:text" json:"tags"`
+	CoverURL    string    `gorm:"size:512" json:"coverUrl,omitempty"`
+	ContentHash string    `gorm:"size:64;index:idx_news_hash" json:"-"`
+	WordCount   int       `gorm:"default:0" json:"wordCount"`
+	ViewCount   int64     `gorm:"default:0" json:"viewCount"`
+	PublishedAt time.Time `gorm:"index:idx_news_published,priority:1;index:idx_news_category,priority:2" json:"publishedAt"`
+	IngestedAt  time.Time `gorm:"index:idx_news_ingested" json:"ingestedAt"`
+	Status      int8      `gorm:"index;default:1" json:"status"`
 }
 
 // TableName 指定表名。

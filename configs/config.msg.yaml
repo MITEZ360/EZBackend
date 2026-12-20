@@ -1,0 +1,39 @@
+# ============================================================================
+# Tenon 消息管理发行版 - 配置
+#
+# 对应构建：make dist-msg（产物 bin/tenon-msg）。独立运行的单体：
+#   - 外部爬虫用开放密钥调用 POST /api/open/v1/news/batch 推送消息；
+#   - 端侧用开放读接口 GET /api/open/v1/news 拉取（默认公开可读，
+#     可在后台「路由管理」收紧为 api_key）；
+#   - 用户通过邮箱注册，可在后台配置会员等级与充值；
+#   - 高级内容默认关闭，可在运行参数里开启 news.premium。
+# 不含工作流、集群协同、服务治理三件套；单机 SQLite 即可跑。
+# ============================================================================
+app:
+  name: Tenon 消息管理
+  env: dev                  # dev / test / prod
+
+server:
+  port: 9040
+
+log:
+  filename: tenon-msg.log   # 多个产品同目录运行时靠文件名区分，不要都写 tenon.log
+
+db:
+  dsn: data/msg.db
+
+# 自助注册默认关闭，这里显式打开邮箱注册；短信注册/登录留待后续接入。
+cn:
+  register_enabled: true
+  email_register_enabled: true
+  # 示例域名：部署前改成实际允许注册的邮箱域名（支持 *.example.com 子域通配），
+  # 也可用 email_allowlist 只允许特定完整邮箱地址。
+  email_domains:
+    - example.com
+
+# 邮件发送方式：mock 只把验证码写进日志，用于本地联调；生产改成 smtp 并配置 host 等。
+mail:
+  provider: mock
+
+# jwt.secret 与其余参数走默认值：生产必须显式配置 jwt.secret（≥32 位，推荐
+# TENON_JWT_SECRET 注入），否则拒绝启动。

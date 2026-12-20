@@ -62,6 +62,9 @@ var coreItems = []Item{
 	{Key: "app.name", Group: "basic", Name: "服务名称", Type: "string",
 		Desc:    "用于日志字段、两步验证发行者，以及管理端页面标题与登录页品牌名；修改后已绑定的验证器需要重新绑定",
 		Default: "", Restart: true},
+	{Key: "app.icon", Group: "basic", Name: "系统图标", Type: "string",
+		Desc:    "控制台侧栏、登录页与浏览器标签页（favicon）使用的图标地址，支持直接上传图片或填写 URL；留空使用名称首字与默认图标",
+		Default: "", Hot: true},
 	{Key: "i18n.default_locale", Group: "basic", Name: "默认语言", Type: "string",
 		Desc:    "客户端未声明语言时的兜底；改动在重启后对全局中间件生效",
 		Default: "zh-CN", Options: []string{"zh-CN", "en-US"}, Restart: true},
@@ -128,6 +131,9 @@ var coreItems = []Item{
 		Desc: "例如 168h；仅影响新签发的令牌", Default: "168h", Hot: true},
 
 	// ---- 邮件 ----
+	{Key: "mail.provider", Group: "mail", Name: "邮件发送方式", Type: "string",
+		Desc: "smtp 通过 SMTP 发信（需填主机）；mock 只把邮件内容写进日志，用于本地联调", Default: "smtp",
+		Restart: true, Options: []string{"smtp", "mock"}},
 	{Key: "mail.host", Group: "mail", Name: "SMTP 主机", Type: "string",
 		Desc: "留空则完全关闭邮件发送；修改后需要重启", Default: "", Restart: true},
 	{Key: "mail.port", Group: "mail", Name: "SMTP 端口", Type: "int",

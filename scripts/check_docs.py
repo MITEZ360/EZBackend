@@ -30,7 +30,7 @@ KEYS = {
     "默认发行版模块": "p_tenon",
     "Base 发行版模块": "p_base",
     "治理面发行版模块": "p_gov",
-    "内容发行版模块": "p_content",
+    "消息发行版模块": "p_msg",
     "REST 接口": "api",
     "控制台页面": "pages",
 }
@@ -60,7 +60,7 @@ def actual_stats() -> dict[str, int]:
         "p_tenon": len(run_modules("./cmd/tenon")),
         "p_base": len(run_modules("./cmd/tenon-base")),
         "p_gov": len(run_modules("./cmd/tenon-gov")),
-        "p_content": len(run_modules("./cmd/tenon-content")),
+        "p_msg": len(run_modules("./cmd/tenon-msg")),
         "api": len(snapshot),
         "pages": pages,
     }

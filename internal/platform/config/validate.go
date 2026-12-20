@@ -94,8 +94,13 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	if c.Mail.Enabled != nil && *c.Mail.Enabled && strings.TrimSpace(c.Mail.Host) == "" {
-		return fmt.Errorf("mail.enabled 为 true 但 mail.host 为空")
+	switch strings.ToLower(strings.TrimSpace(c.Mail.Provider)) {
+	case "", "smtp", "mock":
+	default:
+		return fmt.Errorf("mail.provider 非法: %s（可选 smtp / mock）", c.Mail.Provider)
+	}
+	if c.Mail.Enabled != nil && *c.Mail.Enabled && !c.Mail.Use() {
+		return fmt.Errorf("mail.enabled 为 true 但 mail.host 为空（或改用 mail.provider=mock）")
 	}
 	// 可选模块（cnauth / recharge）参数：未装配模块时这些值不参与启动，
 	// 但校验一视同仁，避免配置写错却到运行时才暴露。
@@ -113,6 +118,14 @@ func (c *Config) Validate() error {
 	}
 	if c.CN.SMSLoginEnabled && !c.SMS.Use() {
 		return fmt.Errorf("cn.sms_login_enabled 为 true 但未配置短信网关（sms.provider）")
+	}
+	if c.CN.EmailRegisterEnabled {
+		if !c.Mail.Use() {
+			return fmt.Errorf("cn.email_register_enabled 为 true 但邮件服务未配置（mail.host 或 mail.provider=mock）")
+		}
+		if len(c.CN.EmailDomains) == 0 && len(c.CN.EmailAllowlist) == 0 {
+			return fmt.Errorf("cn.email_register_enabled 为 true 但未配置允许注册的邮箱域名（cn.email_domains）或白名单（cn.email_allowlist）")
+		}
 	}
 	switch strings.ToLower(strings.TrimSpace(c.SMS.Provider)) {
 	case "", "mock", "aliyun", "tencent":

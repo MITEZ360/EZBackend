@@ -309,7 +309,7 @@ func setup(c *modulekit.Context) error {
 | --- | --- | --- |
 | `internal/distribution/tenon/tenon.go` | 默认发行版（`bin/tenon`） | 全量能力：后台 + 资讯 + 会员 + 开放接口 |
 | `internal/distribution/base/base.go` | Base 发行版（`bin/tenon-base`） | 只含后台管理基础能力 |
-| `internal/distribution/content/content.go` | 内容资讯发行版（`bin/tenon-content`） | 后台 + 资讯 |
+| `internal/distribution/msg/msg.go` | 消息管理发行版（`bin/tenon-msg`） | 后台 + 资讯 + 开放密钥 + 邮箱注册 + 会员/充值 |
 | `internal/distribution/gov/gov.go` | 治理面发行版（`bin/tenon-gov`） | 服务治理三件套 + 后台 |
 | `internal/distribution/catalog/catalog.go` | 全部可装配模块（仅工具读取） | 演示业务/行业模块：资讯中心这类默认不装的 |
 
@@ -334,7 +334,7 @@ var Optional = []string{"news"}
 
 ```bash
 make modules      # 看模块与依赖，+ 为默认产品不含
-make check-dist   # 校验四个产品的依赖闭包
+make check-dist   # 校验全部产品的依赖闭包
 ```
 
 产品包就是清单：`internal/distribution/<产品>/*.go` 里只有空白导入加
@@ -452,7 +452,7 @@ make web-dev
    前端挂载前请求 `/api/v1/public/modules`，`hasModule()` 以返回集合为准；
    路由守卫按"路由名 → 模块名"直接落 404，软调用按同一集合跳过。
 
-四个产品共用 `web/dist`，构建流程由 `scripts/build_product.py` 用文件锁串行化：
+所有产品共用 `web/dist`，构建流程由 `scripts/build_product.py` 用文件锁串行化：
 `make -j dist` 时也不会出现 A 产品嵌入 B 产品页面的情况。
 
 ### 已实现页面
@@ -1023,7 +1023,7 @@ git push origin main --tags
 | 接口快照对比失去作用 | 接口改为分页后，快照请求只拿到第一页 20 条 | 快照请求显式带 `page_size=500` |
 | 攻击者故意输错别人的用户名就能锁死该账号 | 锁定按账号判定，任何来源都能触发，且每补一次失败就重置 TTL | 锁定键改为 `(账号, 来源)`；账号全域计数只用于提升挑战难度 |
 | Base 版页面去调 `/membership/me`，后端返回 404 | 二进制嵌的是全量前端：`VITE_MODULES` 为空，`hasModule()` 把空清单解释成"全量"，守卫全部放行 | `make web` 全量构建显式注入默认产品（`cmd/tenon`）的模块清单；`dist/modules.json` 随产物嵌入，启动时与编译期模块集合比对，不一致拒绝启动 |
-| `make -j dist` 产出的二进制页面与发行版不符 | 四个产品共用 `web/dist`，"裁前端 → 编译 → 恢复"没有互斥，A 产品可能嵌入 B 产品的页面 | 用 `scripts/build_product.py` 的 fcntl 文件锁把整段串行化；锁随进程退出自动释放，不留脏锁 |
+| `make -j dist` 产出的二进制页面与发行版不符 | 所有产品共用 `web/dist`，"裁前端 → 编译 → 恢复"没有互斥，A 产品可能嵌入 B 产品的页面 | 用 `scripts/build_product.py` 的 fcntl 文件锁把整段串行化；锁随进程退出自动释放，不留脏锁 |
 | 接入采集端时每套部署都要写时间格式 | zap 的 ISO8601TimeEncoder 把偏移写成 `+0800`，不是 RFC3339；Loki/Filebeat/Collector 的默认时间解析都不认 | `EncodeTime` 改 `RFC3339NanoTimeEncoder`；用 `time.Parse(RFC3339Nano)` 断言，ISO8601 的紧凑偏移会被它拒绝 |
 | 改了 `format: console`，容器里的日志解析全挂 | 彩色编码器只看配置不看输出目标，stdout 是管道时照样写 ANSI 转义 | 彩色条件改为「`format=console` 且 stdout 是终端」；文件出口永远 JSON |
 | 配了采样，Error 日志却少了很多 | `zapcore.NewSamplerWithOptions` 按「级别 + body」计数，对 Error 一样生效，异常风暴时按 1/100 丢 | 采样拆成两条路径：阈值及以上直通，Warn 及以下才进 sampler |

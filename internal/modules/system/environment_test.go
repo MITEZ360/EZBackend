@@ -228,6 +228,7 @@ func TestSwitchableSkipsDisabledAndOrdersCurrentFirst(t *testing.T) {
 
 func TestPublicFallsBackToDefaults(t *testing.T) {
 	svc, _ := newEnvService(t, "staging")
+	svc.cfg.App.Icon = "/uploads/brand/icon.png"
 	got, err := svc.Public(context.Background())
 	if err != nil {
 		t.Fatalf("Public: %v", err)
@@ -236,7 +237,7 @@ func TestPublicFallsBackToDefaults(t *testing.T) {
 	if got.Name != "预发布环境" || got.Color != "#f79009" {
 		t.Fatalf("未知标识的默认值不符: %+v", got)
 	}
-	if got.SiteName != "测试控制台" || got.Version != "1.2.3" {
+	if got.SiteName != "测试控制台" || got.Icon != "/uploads/brand/icon.png" || got.Version != "1.2.3" {
 		t.Fatalf("站点信息未透传: %+v", got)
 	}
 }

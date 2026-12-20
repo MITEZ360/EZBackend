@@ -7,15 +7,17 @@ const mocks = vi.hoisted(() => ({
   stats: vi.fn(),
   categories: vi.fn(),
   sources: vi.fn(),
+  detail: vi.fn(),
+  update: vi.fn(),
 }))
 
 vi.mock('@/api/news', () => ({
   newsApi: {
     list: mocks.list,
     stats: mocks.stats,
-    detail: vi.fn(),
+    detail: mocks.detail,
     create: vi.fn(),
-    update: vi.fn(),
+    update: mocks.update,
     setStatus: vi.fn(),
     remove: vi.fn(),
     cleanup: vi.fn(),
@@ -32,6 +34,8 @@ describe('资讯管理页', () => {
     mocks.stats.mockReset()
     mocks.categories.mockReset()
     mocks.sources.mockReset()
+    mocks.detail.mockReset()
+    mocks.update.mockReset()
     const now = new Date().toISOString()
     mocks.list.mockResolvedValue({
       list: [{ id: 'a1', title: '产品发布', category: 'tech', sourceId: 's1', sourceCode: 's1', sourceName: '科技资讯', contentFormat: 'markdown', status: 1, createdAt: now, publishedAt: now, viewCount: 3, wordCount: 120, tags: [] }],
@@ -79,6 +83,25 @@ describe('资讯管理页', () => {
     expect(p.sourceId).toBeUndefined()
     expect(p.from).toBeUndefined()
     expect(p.to).toBeUndefined()
+    w.unmount()
+  })
+
+  it('编辑资讯可切换高级内容标记并提交 premium', async () => {
+    const now = new Date().toISOString()
+    mocks.detail.mockResolvedValue({
+      id: 'a1', title: '产品发布', content: '正文', contentFormat: 'plain',
+      category: 'tech', premium: false, tags: [], publishedAt: now,
+    })
+    mocks.update.mockResolvedValue({})
+    const w = await mountPage(NewsPage)
+    await w.vm.openEdit({ id: 'a1' } as never)
+    w.vm.editForm.premium = true
+    await w.vm.saveEdit()
+    await flushPromises()
+    expect(mocks.update).toHaveBeenCalledWith(
+      'a1',
+      expect.objectContaining({ premium: true }),
+    )
     w.unmount()
   })
 })

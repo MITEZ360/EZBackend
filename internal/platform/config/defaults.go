@@ -12,6 +12,7 @@ import (
 
 func setDefaults(v *viper.Viper) {
 	v.SetDefault("app.name", "Tenon 企业服务端框架")
+	v.SetDefault("app.icon", "")
 	v.SetDefault("app.env", "dev")
 	// 默认跟随构建注入的版本（-X pkg/version.Version），避免「构建 1.1.0 但服务目录
 	// 里实例自报 1.0.0」的不一致——灰度分流正是按这个字段匹配版本的。
@@ -86,6 +87,7 @@ func setDefaults(v *viper.Viper) {
 	// 静默降级成 http。
 	v.SetDefault("storage.s3.use_ssl", true)
 
+	v.SetDefault("mail.provider", "smtp")
 	v.SetDefault("mail.port", 587)
 	v.SetDefault("mail.tls", true)
 	v.SetDefault("mail.from", "noreply@localhost")
@@ -127,6 +129,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("runtime.instances", 1)
 
 	v.SetDefault("news.retention_days", 7)
+	v.SetDefault("news.premium", false)
+	v.SetDefault("news.free_window_days", 0)
 
 	v.SetDefault("migration.mode", "versioned")
 	v.SetDefault("migration.table_name", "tenon_schema_migrations")
@@ -181,6 +185,7 @@ func setDefaults(v *viper.Viper) {
 
 	// 可选模块默认值：注册/短信登录/支付全部关闭，升级不会意外开放入口。
 	v.SetDefault("cn.register_enabled", false)
+	v.SetDefault("cn.email_register_enabled", false)
 	v.SetDefault("cn.sms_login_enabled", false)
 	v.SetDefault("cn.code_ttl", "5m")
 	v.SetDefault("cn.code_length", 6)

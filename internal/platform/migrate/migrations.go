@@ -591,5 +591,29 @@ func (r *Runner) definitions() []definition {
 				return nil
 			},
 		},
+
+		{
+			Version: 23,
+			Name:    "news_premium",
+			// 资讯高级内容标记：news.premium 开启后，带 premium 的资讯详情
+			// 只对拥有 news.premium 会员权益的用户开放。存量数据默认 false，
+			// 升级后行为不变。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.NewsArticle{}) || m.HasColumn(&model.NewsArticle{}, "Premium") {
+					return nil
+				}
+				return m.AddColumn(&model.NewsArticle{}, "Premium")
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.NewsArticle{}) || !m.HasColumn(&model.NewsArticle{}, "Premium") {
+					return nil
+				}
+				// 与 v22 同一原因：SQLite 驱动的 DropColumn 靠重建表实现且不恢复索引，
+				// 直接用原生 DROP COLUMN（SQLite / MySQL / PostgreSQL 均支持）。
+				return db.WithContext(ctx).Exec("ALTER TABLE news_article DROP COLUMN premium").Error
+			},
+		},
 	}
 }

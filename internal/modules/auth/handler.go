@@ -516,6 +516,7 @@ func (h *Handler) RevokeSession(c *gin.Context) {
 func (h *Handler) PublicConfig(c *gin.Context) {
 	response.OK(c, gin.H{
 		"siteName":       h.svc.cfg.App.Name,
+		"icon":           h.svc.cfg.App.Icon,
 		"version":        h.svc.cfg.App.Version,
 		"env":            h.svc.cfg.App.Env,
 		"captchaEnabled": h.svc.cfg.Security.CaptchaEnabled,

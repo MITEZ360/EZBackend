@@ -243,6 +243,35 @@ const base = {
     'Fill in when routing projects by domain; supports *.example.com wildcard subdomains, empty matches any host',
   '主机格式：news.example.com 或 *.example.com': 'Host format: news.example.com or *.example.com',
   '配置中心下发': 'Config center',
+  // Registration and premium news
+  '用户注册': 'Sign up',
+  '已有账号？': 'Already have an account?',
+  '返回登录': 'Back to sign in',
+  '注册': 'Sign up',
+  '注册成功': 'Signed up',
+  '注册未开放': 'Registration is not open',
+  '邮箱': 'Email',
+  '请输入邮箱': 'Enter your email',
+  '请输入正确的邮箱': 'Enter a valid email address',
+  '请输入邮箱验证码': 'Enter the email verification code',
+  '邮箱验证码': 'Email code',
+  '请输入手机号': 'Enter your phone number',
+  '短信验证码': 'SMS code',
+  '请输入短信验证码': 'Enter the SMS code',
+  '请输入正确的手机号': 'Enter a valid phone number',
+  '获取验证码': 'Get code',
+  '秒后重试': 's to retry',
+  '验证码已发送': 'Code sent',
+  '高级内容': 'Premium',
+  '开启后详情仅对拥有会员权益 news.premium 的用户开放（需在运行参数开启高级内容会员控制）':
+    'When enabled, only users with the news.premium benefit can read the detail (requires the premium content switch in runtime settings)',
+}
+
+// 站点品牌（系统图标）
+const brand = {
+    '系统图标': 'System icon',
+    '控制台侧栏、登录页与浏览器标签页（favicon）使用的图标地址，支持直接上传图片或填写 URL；留空使用名称首字与默认图标':
+      'Icon used in the sidebar, login page and browser tab (favicon). Upload an image or paste a URL; leave empty to use the first character of the name and the default favicon.',
 }
 
 // 分片译文覆盖基础条目；Object.assign 避免对象字面量中重复键的 TS2783 告警。
@@ -256,6 +285,7 @@ const messages: Record<string, string> = Object.assign(
   shell,
   systemRest,
   systemCore,
+  brand,
 )
 
 export default messages

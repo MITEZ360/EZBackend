@@ -81,6 +81,11 @@ type Modules struct {
 type News struct {
 	// RetentionDays 资讯保留天数，超期由定时任务物理删除。
 	RetentionDays int `mapstructure:"retention_days"`
+	// Premium 开启高级内容会员控制：带 premium 标记的资讯详情要求登录且
+	// 拥有 news.premium 会员权益。
+	Premium bool `mapstructure:"premium"`
+	// FreeWindowDays 非会员可见的历史天数上限；0 表示不限制（与保留期一致）。
+	FreeWindowDays int `mapstructure:"free_window_days"`
 }
 
 // Migration 数据库结构变更策略。
@@ -247,7 +252,10 @@ func (d Docs) EffectivePath() string {
 // 环境切换清单、地址、配色这些会变的运营数据一律进数据库（system 模块的
 // 环境设置页），配置里不再声明——配置越短，迁移和排错越不会出错。
 type App struct {
-	Name        string `mapstructure:"name"`
+	Name string `mapstructure:"name"`
+	// Icon 是站点图标地址：控制台侧栏、登录页与浏览器标签页（favicon）共用。
+	// 为空时显示名称首字与默认 favicon；可填上传后的 /uploads/... 地址或外部 URL。
+	Icon        string `mapstructure:"icon"`
 	Env         string `mapstructure:"env"` // dev / test / prod
 	Version     string `mapstructure:"version"`
 	Description string `mapstructure:"description"`
@@ -453,7 +461,9 @@ type S3 struct {
 //
 // Enabled 同样是三态：nil 表示 host 非空即启用，显式 false 关闭。
 type Mail struct {
-	Enabled  *bool  `mapstructure:"enabled"`
+	Enabled *bool `mapstructure:"enabled"`
+	// Provider 邮件发送方式：smtp（默认，需配置 host）或 mock（只写日志，用于本地联调）。
+	Provider string `mapstructure:"provider"`
 	Host     string `mapstructure:"host"`
 	Port     int    `mapstructure:"port"`
 	Username string `mapstructure:"username"`
@@ -462,15 +472,21 @@ type Mail struct {
 	TLS      bool   `mapstructure:"tls"`
 }
 
-// UseSMTP 判断是否启用邮件：必须有 host，显式关闭时一律不启用。
-func (m Mail) UseSMTP() bool {
-	if strings.TrimSpace(m.Host) == "" {
+// Use 判断是否启用邮件：显式关闭时一律不启用；mock 方式无需 host；
+// smtp 方式必须有 host。
+func (m Mail) Use() bool {
+	if m.Enabled != nil && !*m.Enabled {
 		return false
 	}
-	if m.Enabled != nil {
-		return *m.Enabled
+	if strings.EqualFold(strings.TrimSpace(m.Provider), "mock") {
+		return true
 	}
-	return true
+	return strings.TrimSpace(m.Host) != ""
+}
+
+// UseSMTP 判断是否启用 SMTP 邮件：必须有 host，显式关闭时一律不启用。
+func (m Mail) UseSMTP() bool {
+	return m.Use() && !strings.EqualFold(strings.TrimSpace(m.Provider), "mock")
 }
 
 // Runtime 运行期行为参数。

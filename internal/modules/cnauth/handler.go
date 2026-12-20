@@ -81,6 +81,36 @@ func (h *Handler) SendCode(c *gin.Context) {
 	response.OK(c, gin.H{"sent": true})
 }
 
+// SendEmailCode 发送邮箱验证码。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary SendEmailCode
+// @Tags 认证
+// @Accept json
+// @Produce json
+// @Param body body map[string]interface{} false "请求参数"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Router /api/v1/auth/email/code [post]
+// KE:SWAGGER-END
+func (h *Handler) SendEmailCode(c *gin.Context) {
+	var in EmailCodeInput
+	if !httpx.BindJSON(c, &in) {
+		return
+	}
+	if err := h.svc.SendEmailCode(c.Request.Context(), &in, utils.ClientIP(c, h.trustProxy)); err != nil {
+		response.Fail(c, err)
+		return
+	}
+	middleware.AuditInfo(c, "auth", "email.send")
+	response.OK(c, gin.H{"sent": true})
+}
+
 // Register 用户自助注册，成功后直接签发登录态。
 // KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
 // @Summary Register

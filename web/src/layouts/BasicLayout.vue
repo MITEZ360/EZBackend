@@ -137,10 +137,12 @@ watch(
   <div class="shell">
     <aside class="side" :class="{ mini }">
       <div class="brand">
-        <div class="logo">{{ brandInitial }}</div>
+        <div class="logo">
+          <img v-if="env.siteIcon" :src="env.siteIcon" alt="" />
+          <template v-else>{{ brandInitial }}</template>
+        </div>
         <div v-show="!mini" class="brand-text">
           <span class="brand-name">{{ brandName }}</span>
-          <span class="brand-sub">Admin Console</span>
         </div>
       </div>
 
@@ -327,11 +329,19 @@ watch(
   border-radius: 9px;
   display: grid;
   place-items: center;
+  overflow: hidden;
   font-size: 15px;
   font-weight: 700;
   color: #fff;
   background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
   box-shadow: 0 2px 8px color-mix(in srgb, var(--brand-600) 32%, transparent);
+
+  img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+  }
 }
 
 .brand-text {
@@ -339,20 +349,16 @@ watch(
   flex-direction: column;
   line-height: 1.25;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .brand-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 14.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
   color: var(--side-fg);
-}
-
-.brand-sub {
-  font-size: 10px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--side-fg-dim);
 }
 
 .side-nav {

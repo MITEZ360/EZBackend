@@ -1,11 +1,15 @@
-// Package content 是内容资讯发行版的模块清单，产物是 bin/tenon-content。
+// Package msg 是消息管理发行版的模块清单，产物是 bin/tenon-msg。
 //
-// 定位是"上游只管推、下游只管查"的内容中台：写入口是开放接口的批量推送
-// （幂等、去重、可订正），读出口是游标分页的查询（只返回已上架内容）。
+// 定位：独立运行的消息与内容中台——外部爬虫通过开放接口推送消息，端侧
+// 应用通过开放读接口拉取；带用户自助注册（邮箱）、会员等级与充值、以及
+// 后台管理基础能力。单二进制 + SQLite 即可跑，不依赖治理面/网关/Redis。
 //
-// apikey 必须装——推送与查询都靠它发 scope，没有密钥这套接口不会挂载。
-// routemanage 装上，运维仍需要看静态路由清单。不含服务治理三件套。
-package content
+// 这是仓库里唯一的「内容 + 用户运营」发行版（原 content 发行版已并入）：
+// Base 后台能力 + news/apikey + cnauth（注册）+ membership（会员等级）+
+// recharge（充值），并在 news 开放读接口上支持会员高级内容控制。
+// 只做内容中台时关闭 cn.register_enabled 等注册开关即可。
+// 不含工作流、集群协同、服务治理三件套。
+package msg
 
 import (
 	// 常驻模块。
@@ -31,16 +35,19 @@ import (
 	_ "github.com/MITEZ360/tenon/internal/modules/monitor"
 	_ "github.com/MITEZ360/tenon/internal/modules/routemanage"
 
-	// 消息。
+	// 消息与用户运营：站内信、自助注册、会员等级与充值。
+	_ "github.com/MITEZ360/tenon/internal/modules/cnauth"
+	_ "github.com/MITEZ360/tenon/internal/modules/membership"
 	_ "github.com/MITEZ360/tenon/internal/modules/message"
+	_ "github.com/MITEZ360/tenon/internal/modules/recharge"
 
-	// 内容中台本体：开放接口鉴权 + 资讯中心。
+	// 内容中台本体：开放接口鉴权 + 资讯/消息模型。
 	_ "github.com/MITEZ360/tenon/internal/modules/apikey"
 	_ "github.com/MITEZ360/tenon/internal/modules/news"
 )
 
 // Name 是本产品的展示名。
-const Name = "Content"
+const Name = "Msg"
 
 // Product 是本产品的构建标识，构建脚本与前端产物清单使用同一个值。
-const Product = "tenon-content"
+const Product = "tenon-msg"

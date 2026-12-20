@@ -345,3 +345,35 @@ func TestOnChangeCancel(t *testing.T) {
 		t.Fatalf("注销后回调数应回到 %d，实际 %d", before, after)
 	}
 }
+
+// TestEmailRegisterValidation 邮箱注册开启时必须配齐邮件服务与允许名单，
+// 避免"开放注册但谁都能注册"或验证码发不出去。
+func TestEmailRegisterValidation(t *testing.T) {
+	base := func() *Config {
+		c := &Config{App: App{Env: "dev"}, Server: Server{Port: 9000}}
+		c.CN.RegisterEnabled = true
+		c.CN.EmailRegisterEnabled = true
+		return c
+	}
+	c := base()
+	c.Mail.Provider = "mock"
+	if err := c.Validate(); err == nil {
+		t.Fatal("缺少允许名单时校验应失败")
+	}
+	c.CN.EmailDomains = []string{"example.com"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("mock + 域名配置应通过: %v", err)
+	}
+	c.Mail.Provider = "smtp"
+	if err := c.Validate(); err == nil {
+		t.Fatal("smtp 缺少 host 时校验应失败")
+	}
+	c.Mail.Host = "smtp.example.com"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("smtp + host 应通过: %v", err)
+	}
+	c.Mail.Provider = "invalid"
+	if err := c.Validate(); err == nil {
+		t.Fatal("未知 mail.provider 应被拒绝")
+	}
+}

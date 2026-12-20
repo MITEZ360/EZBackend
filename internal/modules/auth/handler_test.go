@@ -300,6 +300,7 @@ func TestSessionsHandlers(t *testing.T) {
 func TestPublicConfigHandler(t *testing.T) {
 	h, hr := newAPI(t)
 	hr.cfg.App.Version = "v9.9.9"
+	hr.cfg.App.Icon = "https://cdn.example.com/icon.png"
 	hr.cfg.Security.CaptchaEnabled = true
 	hr.cfg.CN.RegisterEnabled = true
 
@@ -307,7 +308,8 @@ func TestPublicConfigHandler(t *testing.T) {
 	apitest.Expect(t, w, env, http.StatusOK)
 	var out map[string]any
 	apitest.Decode(t, env, &out)
-	if out["version"] != "v9.9.9" || out["captchaEnabled"] != true || out["registerEnabled"] != true {
+	if out["version"] != "v9.9.9" || out["icon"] != "https://cdn.example.com/icon.png" ||
+		out["captchaEnabled"] != true || out["registerEnabled"] != true {
 		t.Fatalf("公开配置不符: %+v", out)
 	}
 }

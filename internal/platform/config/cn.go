@@ -9,6 +9,14 @@ import (
 type CN struct {
 	// RegisterEnabled 开放用户自助注册。默认关闭，需显式开启。
 	RegisterEnabled bool `mapstructure:"register_enabled"`
+	// EmailRegisterEnabled 开放邮箱注册（发送邮箱验证码）。开启时必须配置
+	// 允许注册的邮箱或域名，并配置邮件服务（mail.host 或 mail.provider=mock）。
+	EmailRegisterEnabled bool `mapstructure:"email_register_enabled"`
+	// EmailDomains 允许注册的邮箱域名（逗号分隔或 YAML 列表），如 example.com；
+	// 支持 *.example.com 匹配子域。
+	EmailDomains []string `mapstructure:"email_domains"`
+	// EmailAllowlist 允许注册的完整邮箱地址，优先级高于域名。
+	EmailAllowlist []string `mapstructure:"email_allowlist"`
 	// SMSLoginEnabled 开放短信验证码登录/注册。
 	SMSLoginEnabled bool `mapstructure:"sms_login_enabled"`
 	// DefaultRoles 自助注册用户默认角色编码。

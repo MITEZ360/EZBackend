@@ -42,6 +42,8 @@ export interface NewsUpdatePayload {
   /** 正文格式，与正文一起提交；后端按它决定字数与消费端渲染 */
   contentFormat?: 'plain' | 'markdown' | 'html'
   category?: string
+  /** 高级内容标记；开启 news.premium 后详情仅会员可读 */
+  premium?: boolean
   tags?: string[]
   coverUrl?: string
   url?: string

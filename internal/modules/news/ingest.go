@@ -151,7 +151,7 @@ func (s *Service) persist(ctx context.Context, sourceID string, recs []*model.Ne
 			// 上游把链接、作者清空时能真正清掉。
 			t := tx.Model(&model.NewsArticle{}).Where("id = ?", r.ID).
 				Select("title", "summary", "content", "content_format", "url", "author",
-					"category", "tags", "cover_url", "content_hash", "word_count", "published_at").
+					"category", "premium", "tags", "cover_url", "content_hash", "word_count", "published_at").
 				Updates(r)
 			if t.Error != nil {
 				return t.Error
@@ -228,7 +228,7 @@ func normalizeItem(src *model.NewsSource, it IngestItem, now time.Time) (*model.
 	if summary == "" && plain != "" {
 		summary = firstRunes(plain, 120)
 	}
-	hash := contentHash(title, format, content)
+	hash := contentHash(title, format, content, it.Premium)
 
 	ext := strings.TrimSpace(it.ExternalID)
 	if ext == "" {
@@ -270,6 +270,7 @@ func normalizeItem(src *model.NewsSource, it IngestItem, now time.Time) (*model.
 		URL:           strings.TrimSpace(it.URL),
 		Author:        strings.TrimSpace(it.Author),
 		Category:      category,
+		Premium:       it.Premium,
 		Tags:          cleanTags(it.Tags),
 		CoverURL:      strings.TrimSpace(it.CoverURL),
 		ContentHash:   hash,

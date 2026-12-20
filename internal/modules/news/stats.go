@@ -41,10 +41,12 @@ func (s *Service) groupCount(ctx context.Context, col string, out *[]CountItem) 
 // BuildMeta 组装开放端元数据。只下发启用项，顺序由后台排序字段决定。
 func (s *Service) BuildMeta(ctx context.Context) (*Meta, error) {
 	out := &Meta{
-		Sources:       []MetaSource{},
-		Categories:    []MetaCategory{},
-		RetentionDays: int(s.retention.Hours() / 24),
-		Formats:       model.ContentFormats,
+		Sources:        []MetaSource{},
+		Categories:     []MetaCategory{},
+		RetentionDays:  int(s.retention.Hours() / 24),
+		Formats:        model.ContentFormats,
+		Premium:        s.PremiumEnabled(),
+		FreeWindowDays: s.FreeWindowDays(),
 	}
 	var srcs []*model.NewsSource
 	if err := s.db.WithContext(ctx).Where("status = ?", model.StatusEnabled).
