@@ -272,6 +272,11 @@ type Server struct {
 	IdleTimeout     time.Duration `mapstructure:"idle_timeout"`
 	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
 	MaxBodySize     int64         `mapstructure:"max_body_size"`
+	// WebDir 是外部前端构建目录（如用户端 dist）。默认 "web" 表示只托管
+	// 二进制内嵌的管理控制台；配置为其它目录且该目录存在 index.html 时，
+	// 根路径 / 托管外部用户端，内置管理端自动挪到 /admin/（需用
+	// VITE_BASE_PATH=/admin/ 构建前端产物）。
+	WebDir string `mapstructure:"web_dir"`
 	// TrustProxy 是旧开关：true 等于信任任意来源的 X-Forwarded-For。
 	// 它只能二选一（信或不信），部署在网关后时两种选择都错：
 	//   false → 所有请求 IP 都是网关地址，全站变成一个限流桶；
@@ -398,13 +403,16 @@ type JWT struct {
 
 // Security 安全参数。
 type Security struct {
-	CaptchaEnabled   bool          `mapstructure:"captcha_enabled"`
-	MaxLoginFail     int           `mapstructure:"max_login_fail"`
-	LockDuration     time.Duration `mapstructure:"lock_duration"`
-	PasswordMinLen   int           `mapstructure:"password_min_len"`
-	PasswordStrength int           `mapstructure:"password_strength"` // 1 弱(仅长度) 2 中(字母+数字) 3 强(大小写+数字+符号)
-	DataEncryptKey   string        `mapstructure:"data_encrypt_key"`
-	SessionSingle    bool          `mapstructure:"session_single"` // 同一账号是否只允许一处登录
+	CaptchaEnabled bool `mapstructure:"captcha_enabled"`
+	// SelfRegisterEnabled 开放通用账号自助注册（POST /api/v1/auth/signup）。
+	// 不依赖短信/邮箱验证码；开启后仍受总体验证码与限流开关约束。
+	SelfRegisterEnabled bool          `mapstructure:"self_register_enabled"`
+	MaxLoginFail        int           `mapstructure:"max_login_fail"`
+	LockDuration        time.Duration `mapstructure:"lock_duration"`
+	PasswordMinLen      int           `mapstructure:"password_min_len"`
+	PasswordStrength    int           `mapstructure:"password_strength"` // 1 弱(仅长度) 2 中(字母+数字) 3 强(大小写+数字+符号)
+	DataEncryptKey      string        `mapstructure:"data_encrypt_key"`
+	SessionSingle       bool          `mapstructure:"session_single"` // 同一账号是否只允许一处登录
 	// FailCaptchaAfter / FailLockAfter 是失败阶梯的阈值：
 	// 达到前者起要求人机校验（不锁定），达到后者才锁定。
 	// 拆成两级是为了不再「失败几次就锁死账号」——那样攻击者

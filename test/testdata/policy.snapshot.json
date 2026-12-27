@@ -159,6 +159,13 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/auth/signup",
+    "module": "auth",
+    "kind": "anon",
+    "fixed": true
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth/totp/disable",
     "module": "auth",
     "kind": "self",

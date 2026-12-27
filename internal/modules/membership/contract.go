@@ -16,6 +16,10 @@ import (
 // 不该看到 HTTP 绑定标签与内部字段。订单类模块因此不必 import 本包。
 type Grantor struct{ *Service }
 
+// 编译期确认 *Service 满足 modulekit.MembershipReader 公共契约：
+// 业务模块通过 TokenMembership 取到的实例可直接断言为该接口。
+var _ modulekit.MembershipReader = (*Service)(nil)
+
 // GrantTx 在外部事务上发放会员；tx 为 nil 时由本模块自建事务。
 func (g Grantor) GrantTx(ctx context.Context, tx *gorm.DB, userID string, in modulekit.GrantInput) (*model.MembershipSnapshot, error) {
 	return g.Service.GrantTx(ctx, tx, userID, &GrantInput{

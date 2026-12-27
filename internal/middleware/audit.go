@@ -53,6 +53,11 @@ func Audit(a Auditor, pub Publisher) gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		// 路由/中间件明确声明跳过：连请求体都不预读，直接放行。
+		if c.GetBool("audit_skip") {
+			c.Next()
+			return
+		}
 
 		var reqBody []byte
 		// 文件上传的 multipart 体不能被预读：Gin 的 FormFile 依赖完整未消费的 Body，
@@ -73,6 +78,10 @@ func Audit(a Auditor, pub Publisher) gin.HandlerFunc {
 		start := time.Now()
 		c.Next()
 		c.Writer = capture.ResponseWriter
+		// handler 内调用 SkipAudit 也可跳过落库与事件发布（请求体已恢复给 handler）。
+		if c.GetBool("audit_skip") {
+			return
+		}
 
 		entry := &model.OperationLog{
 			ID:        idgen.Next(),
@@ -113,6 +122,15 @@ func Audit(a Auditor, pub Publisher) gin.HandlerFunc {
 func AuditInfo(c *gin.Context, module, action string) {
 	c.Set("audit_module", module)
 	c.Set("audit_action", action)
+}
+
+// SkipAudit 让当前请求跳过操作审计（不落库、不发 audit.operation 事件）。
+//
+// 适合 AI 对话、长文本写接口这类请求体大且不适合留档的写操作：
+// 可以在进入 Audit 之前的中间件里调用（连请求体都不预读），也可以在
+// handler 内调用（响应与审计捕获会被丢弃，请求体仍已还原给 handler）。
+func SkipAudit(c *gin.Context) {
+	c.Set("audit_skip", true)
 }
 
 type bodyCapture struct {

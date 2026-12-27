@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -178,5 +179,46 @@ func TestGuessModuleAndMethodName(t *testing.T) {
 	if methodName(http.MethodPost) != "create" || methodName(http.MethodPut) != "update" ||
 		methodName(http.MethodDelete) != "delete" {
 		t.Fatal("写方法应映射为 create/update/delete")
+	}
+}
+
+// TestAuditSkipAudit 路由或 handler 声明跳过时不落库也不发事件，
+// 但请求体仍完整交给 handler（审计的预读不能吃掉业务输入）。
+func TestAuditSkipAudit(t *testing.T) {
+	sink := &auditSink{}
+	pub := &eventSink{}
+	e := auditEngine(sink, pub)
+
+	// 前置中间件里声明：连请求体都不预读。
+	skipped := make(chan bool, 1)
+	e.POST("/api/v1/skip-before", func(c *gin.Context) {
+		SkipAudit(c)
+		c.Next()
+	}, func(c *gin.Context) {
+		body, _ := io.ReadAll(c.Request.Body)
+		skipped <- len(body) > 0
+		c.Status(http.StatusOK)
+	})
+	// handler 内声明：请求体已还原，不得影响业务读取。
+	e.POST("/api/v1/skip-inside", func(c *gin.Context) {
+		SkipAudit(c)
+		body, _ := io.ReadAll(c.Request.Body)
+		skipped <- len(body) > 0
+		c.Status(http.StatusOK)
+	})
+
+	for _, path := range []string{"/api/v1/skip-before", "/api/v1/skip-inside"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"text":"long conversation"}`))
+		req.Header.Set("Content-Type", "application/json")
+		do(e, req)
+		if !<-skipped {
+			t.Fatalf("%s 的 handler 应读到完整请求体", path)
+		}
+	}
+	if len(sink.entries) != 0 {
+		t.Fatalf("SkipAudit 后不应落审计，实际 %d 条", len(sink.entries))
+	}
+	if len(pub.topics) != 0 {
+		t.Fatalf("SkipAudit 后不应发布审计事件，实际 %v", pub.topics)
 	}
 }

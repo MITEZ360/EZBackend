@@ -5,7 +5,11 @@ import AutoImport from 'unplugin-auto-import/vite'
 import { moduleFilter } from './plugins/module-filter'
 
 // 开发期把 /api 代理到本地 Go 服务，生产期由 Go 直接托管 dist 产物。
+// VITE_BASE_PATH=/admin/ 时构建挂在该子路径下的管理端（与外部用户端同域双挂）。
+const basePath = process.env.VITE_BASE_PATH || '/'
+
 export default defineConfig({
+  base: basePath,
   plugins: [
     // 必须排在 vue 之前：先把未启用模块的入口换成空模块，再交给后续编译。
     moduleFilter(),

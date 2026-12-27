@@ -136,3 +136,10 @@ type GrantInput struct {
 type Grantor interface {
 	GrantTx(ctx context.Context, tx *gorm.DB, userID string, in GrantInput) (*model.MembershipSnapshot, error)
 }
+
+// MembershipReader 由会员模块实现，供业务模块查询用户会员快照与单项权益。
+// 只暴露两个只读方法；发会员走 Grantor，管理端写操作由 HTTP 接口负责。
+type MembershipReader interface {
+	OfUser(ctx context.Context, userID string) (*model.MembershipSnapshot, error)
+	HasBenefit(ctx context.Context, userID, key string) (bool, error)
+}

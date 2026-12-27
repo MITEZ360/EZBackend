@@ -75,6 +75,9 @@ var coreItems = []Item{
 	// ---- 安全 ----
 	{Key: "security.captcha_enabled", Group: "security", Name: "登录图形验证码", Type: "bool",
 		Desc: "开启后登录必须提交验证码，可显著降低撞库成功率", Default: "false", Hot: true},
+	{Key: "security.self_register_enabled", Group: "security", Name: "开放通用自助注册", Type: "bool",
+		Desc:    "开启后 /api/v1/auth/signup 接受账号密码注册，新账号自动关联普通用户角色 r_user；不依赖短信/邮箱验证码",
+		Default: "false", Hot: true},
 	{Key: "security.max_login_fail", Group: "security", Name: "最大登录失败次数", Type: "int",
 		Desc: "达到阈值后锁定账号，0 表示不锁定", Default: "5", Hot: true, Min: num(0), Max: num(100)},
 	{Key: "security.lock_duration", Group: "security", Name: "账号锁定时长", Type: "duration",

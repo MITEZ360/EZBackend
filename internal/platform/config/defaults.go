@@ -28,6 +28,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.idle_timeout", "120s")
 	v.SetDefault("server.shutdown_timeout", "15s")
 	v.SetDefault("server.max_body_size", 32<<20)
+	v.SetDefault("server.web_dir", "web")
 	v.SetDefault("server.trust_proxy", false)
 
 	v.SetDefault("log.level", "info")
@@ -69,6 +70,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("jwt.refresh_ttl", "168h")
 
 	v.SetDefault("security.captcha_enabled", false)
+	v.SetDefault("security.self_register_enabled", false)
 	v.SetDefault("security.max_login_fail", 5)
 	v.SetDefault("security.fail_captcha_after", 3)
 	v.SetDefault("security.fail_lock_after", 8)

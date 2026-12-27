@@ -1001,6 +1001,7 @@ git push origin main --tags
 | 资讯游标翻页重复、乱序 | 本地时间与 UTC 混用，SQLite 字符串比较时间 | 全链路统一 `UTC()`，游标用 `(published_at, id)` 复合键 |
 | 会员筛选 `member + none != total` | `none` 未排除"等级已停用但未过期"的用户 | 重写三态筛选条件，把停用等级算入非会员 |
 | 会员等级更新时 `benefits` 清不空 | GORM `Updates(map)` 忽略空切片 | 显式传序列化后的 JSON 字符串 `[]` |
+| 用 `Update("benefits", lv.Benefits)` 更新 `serializer:json` 切片字段报 `unsupported type model.Benefit, a struct` | GORM 只在 struct `Updates` / `Select` 路径触发 `Serializer`；`Update` 单列绕过了序列化器 | 统一 `db.Model(&lv).Select("Benefits").Updates(&lv)`（包含空切片场景），或显式传序列化后的 JSON 字符串 |
 | 图标上传后客户端 404 | 本地存储目录没有公开静态路由 | router 在本地模式挂载 `e.Static(baseURL, localDir)` |
 | `go mod tidy` 把 go.mod 升到 1.23、编译失败 | 新依赖（goose/swag/gin-swagger/x 系列）要求更高 Go 版本 | 锁定兼容版本 + `GOTOOLCHAIN=local`，`replace modernc.org/sqlite v1.23.1` 绕过间接升级 |
 | OAuth 回调路由与静态段冲突 | `/auth/oauth/:name/callback` 与 `/oauth/providers`  Param 层级冲突风险 | 改为 `/api/v1/oauth/callback/:name`，静态段与参数路由分层 |
@@ -1090,6 +1091,27 @@ git push origin main --tags
 这里只作为提醒：**只测零件不测装配，等于没测装配**。
 
 ---
+
+
+### 11.1 GORM `serializer:json` 切片字段更新规范
+
+带 `gorm:"serializer:json;type:text"` 的切片/结构体字段（如 `model.MembershipLevel.Benefits`、
+`model.NewsArticle.Tags`、`model.FlowDefinition.Nodes`）必须走 **struct + Select/Updates** 路径更新：
+
+```go
+// 正确：GORM 对 struct 字段走 Serializer，零值/空切片也能正确写回
+if err := db.Model(&lv).Select("Benefits").Updates(&lv).Error; err != nil {
+    return err
+}
+
+// 错误：Update 单列绕过 Serializer，把 []Benefit 直接交给驱动，
+// 运行时报 sql: converting argument $1 type: unsupported type model.Benefit, a struct
+// db.Model(&lv).Update("benefits", lv.Benefits)
+```
+
+需要只更新若干列时，用 `Select("列名", ...)` 列出字段；不要用 `map[string]any` 传切片。
+`Updates(map)` 还会忽略零值/空切片，需要清空时显式传 JSON 字符串 `[]`。
+
 
 ## 12. 轻量物理机微服务模式：能力缺口与优化路线
 

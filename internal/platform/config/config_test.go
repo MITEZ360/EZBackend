@@ -7,6 +7,14 @@ import (
 	"time"
 )
 
+// TestMain 隔离宿主环境注入的 PORT：默认用例断言端口配置本身，
+// PORT 兜底由 TestPortEnvFallback 显式设置验证，避免在云平台上跑测试时漂移。
+func TestMain(m *testing.M) {
+	_ = os.Unsetenv("PORT")
+	_ = os.Unsetenv("TENON_SERVER_PORT")
+	os.Exit(m.Run())
+}
+
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "config.yaml")
@@ -84,6 +92,54 @@ func TestEnvOverride(t *testing.T) {
 	}
 	if cfg.App.Env != "test" {
 		t.Fatalf("环境变量未生效: %s", cfg.App.Env)
+	}
+}
+
+// unsetEnv 让测试内某个环境变量确定未设置，结束后恢复原值。
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	old, had := os.LookupEnv(key)
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatalf("取消环境变量 %s 失败: %v", key, err)
+	}
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv(key, old)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+}
+
+// TestPortEnvFallback 未设置 TENON_SERVER_PORT 时兼容 Cloud Run 等平台注入的 PORT；
+// 显式 TENON_SERVER_PORT 优先；PORT 覆盖配置文件里的端口（平台分配口可能不同）。
+func TestPortEnvFallback(t *testing.T) {
+	unsetEnv(t, "TENON_SERVER_PORT")
+	t.Setenv("PORT", "18080")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if cfg.Server.Port != 18080 {
+		t.Fatalf("PORT 应作为 server.port 兜底，实际 %d", cfg.Server.Port)
+	}
+
+	p := writeConfig(t, "server:\n  port: 18081\n")
+	cfg, err = Load(p)
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if cfg.Server.Port != 18080 {
+		t.Fatalf("PORT 应覆盖配置文件端口，实际 %d", cfg.Server.Port)
+	}
+
+	t.Setenv("TENON_SERVER_PORT", "19000")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if cfg.Server.Port != 19000 {
+		t.Fatalf("显式 TENON_SERVER_PORT 应优先于 PORT，实际 %d", cfg.Server.Port)
 	}
 }
 

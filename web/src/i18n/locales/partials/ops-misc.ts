@@ -514,4 +514,7 @@ export default {
   '常驻内存': "Resident memory",
   'CPU 累计': "CPU time",
   '打开文件': "Open files",
+  '开放通用自助注册': 'Enable self sign-up',
+  '开启后 /api/v1/auth/signup 接受账号密码注册，新账号自动关联普通用户角色 r_user；不依赖短信/邮箱验证码':
+    'Enable POST /api/v1/auth/signup for username/password registration; new accounts get the default r_user role and do not require SMS or email verification.',
 }

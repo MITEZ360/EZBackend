@@ -219,6 +219,7 @@ X-API-Key: ak_s_8fQ2mN...
 | --- | --- | --- | --- |
 | GET | `/auth/captcha` | 获取图形验证码 | 公开 |
 | POST | `/auth/login` | 登录 | 公开 |
+| POST | `/auth/signup` | 通用账号自助注册（需 `security.self_register_enabled=true`）；`username`/`password`/`nickname`/`email`，开启图形验证码时附 `captchaId`+`captchaCode`；创建用户并关联 `r_user`，成功返回 `token` 与 `user` | 公开 |
 | POST | `/auth/refresh` | 刷新令牌 | 公开 |
 | POST | `/auth/logout` | 登出（撤销当前会话） | 登录 |
 | GET | `/auth/profile` | 个人资料 + 菜单树 + 权限点 | 登录 |
@@ -560,7 +561,7 @@ X-API-Key: ak_s_8fQ2mN...
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/public/config` | 站点名称、站点图标（`icon`）、版权、备案号、是否开启验证码等 |
+| GET | `/public/config` | 站点名称、站点图标（`icon`）、版权、备案号、验证码开关、通用自助注册开关（`selfRegisterEnabled`）等 |
 | GET | `/public/configs` | 所有 `public=true` 的参数；`ui.theme.default` 为系统默认外观（管理员配置，登录页也读它） |
 | GET | `/public/dicts/:code` | 指定字典的字典项 |
 | GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、图标（`icon`）、版本（不含其他环境，避免暴露内网地址） |

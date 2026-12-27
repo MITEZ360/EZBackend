@@ -1,5 +1,6 @@
 // Package config 基于 Viper 提供分层配置：默认值 -> 配置文件 -> 环境变量 -> 动态覆盖。
-// 环境变量约定：TENON_SERVER_PORT 对应 server.port（点号替换为下划线）。
+// 环境变量约定：TENON_SERVER_PORT 对应 server.port（点号替换为下划线）；
+// 未设置 TENON_SERVER_PORT 时兼容云原生标准 PORT 环境变量。
 package config
 
 import (
@@ -150,6 +151,14 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 			continue
 		}
 		v.Set(key, os.Getenv(env))
+	}
+	// 云原生平台（Cloud Run 等）标准注入 PORT；未显式设置 TENON_SERVER_PORT 时
+	// 用它作为 server.port 的兜底，优先级高于配置文件（容器内配置的端口通常
+	// 与平台分配的 PORT 不同，否则探活失败）。显式 TENON_SERVER_PORT 始终优先。
+	if _, ok := os.LookupEnv("TENON_SERVER_PORT"); !ok {
+		if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
+			v.Set("server.port", port)
+		}
 	}
 	cfg := &Config{}
 	for k, val := range overrides {

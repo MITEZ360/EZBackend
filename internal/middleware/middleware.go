@@ -329,6 +329,7 @@ func deviceFingerprint(c *gin.Context) string {
 // 也算进 10rps，正常使用会莫名被限；而认证入口本身只有这七个。
 var authEntryPaths = map[string]struct{}{
 	"/api/v1/auth/login":          {},
+	"/api/v1/auth/signup":         {},
 	"/api/v1/auth/captcha":        {},
 	"/api/v1/auth/refresh":        {},
 	"/api/v1/auth/totp/verify":    {},

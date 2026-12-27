@@ -9,6 +9,9 @@
 环境变量映射规则：配置键的 `.` 替换为 `_`，加 `TENON_` 前缀。
 例如 `server.port` → `TENON_SERVER_PORT`，`db.conn_max_lifetime` → `TENON_DB_CONN_MAX_LIFETIME`。
 
+> 云原生平台（Cloud Run 等）注入的标准 `PORT` 环境变量会作为 `server.port` 的兜底：
+> 优先级为 `TENON_SERVER_PORT` > `PORT` > 配置文件 > 默认值 `9000`。
+
 ---
 
 ## 0. 依赖自动装配
@@ -113,6 +116,7 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 | `idle_timeout` | `120s` | 空闲连接保持 |
 | `shutdown_timeout` | `15s` | 优雅停机等待时长 |
 | `max_body_size` | `33554432`（32MB） | 请求体上限，超过返回 413 |
+| `web_dir` | `web` | 默认只用二进制内嵌管理控制台。配置为其它目录且该目录存在 `index.html` 时，`/` 托管该目录的用户端产物，内置管理端自动挪到 `/admin/`（`/admin` 301 到 `/admin/`）；此时管理端前端需用 `VITE_BASE_PATH=/admin/ pnpm build` 构建，否则 `/admin/` 页面会去根路径加载 `/assets/*`。未找到 `index.html` 时记录警告并回退默认行为 |
 | `trusted_proxies` | 空 | 可信代理的 CIDR 列表（如 `["10.42.0.0/16"]`）。**网关之后必须配**，否则取到的是网关 IP |
 | `trust_proxy` | `false` | 旧开关：`true` 等于信任任意来源的 `X-Forwarded-For`，可被伪造绕过限流。仅为兼容保留 |
 | `tls_cert` / `tls_key` | 空 | 同时配置则启用 HTTPS |
@@ -214,7 +218,8 @@ dsn: host=127.0.0.1 user=tenon password=Tenon@123456 dbname=tenon port=5432 sslm
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `captcha_enabled` | `false` | 强制每次登录都要图形验证码（一般不必开，用下面的失败阶梯即可） |
+| `captcha_enabled` | `false` | 强制每次登录都要图形验证码（一般不必开，用下面的失败阶梯即可）；开启时 `/auth/signup` 同样要提交验证码 |
+| `self_register_enabled` | `false` | 开放通用账号自助注册 `POST /api/v1/auth/signup`：校验用户名格式/口令强度/唯一性，创建用户并关联默认角色 `r_user`，直接签发登录态；不依赖 cnauth 的短信/邮箱验证码 |
 | `max_login_fail` | `5` | 旧阈值，`fail_lock_after` 未配置时作为锁定阈值 |
 | `fail_captcha_after` | `3` | 失败到该次数起**要求验证码**（不锁定） |
 | `fail_lock_after` | `8` | 失败到该次数起**锁定账号** |

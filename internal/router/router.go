@@ -12,7 +12,11 @@ package router
 import (
 	"context"
 	"io/fs"
+	"mime"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -167,7 +171,12 @@ func New(d Deps) *gin.Engine {
 	}
 
 	// ---- 静态资源与单页应用 ----
-	mountSPA(e)
+	// server.web_dir 指向外部前端目录时：/ 托管外部用户端，内置控制台挂到 /admin/。
+	if wd := strings.TrimSpace(d.Cfg.Server.WebDir); wd != "" && wd != "web" && externalWebDir(wd) == "" {
+		d.Log.Warn("server.web_dir 未找到 index.html，仍按内置控制台根路径托管",
+			zap.String("web_dir", wd))
+	}
+	mountSPA(e, d.Cfg.Server)
 
 	// ---- 自动接口文档（开发环境默认开启，生产默认禁用）----
 	if d.Cfg.Docs.UseDocs(d.Cfg.IsProd()) {
@@ -370,9 +379,21 @@ func (d Deps) serveGatewayAsset(c *gin.Context) bool {
 }
 
 // notFound 统一 404：接口返回 JSON，其余回退单页应用。
+//
+// 配置了外部用户端（server.web_dir）时：/admin 先跳转 /admin/，其余非接口
+// 路径先尝试外部目录静态文件，未命中再回退外部 index.html（SPA 路由）。
 func (d Deps) notFound(c *gin.Context) {
-	if strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.HasPrefix(c.Request.URL.Path, "/uploads/") {
+	p := c.Request.URL.Path
+	if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") {
 		response.Fail(c, errs.NotFound("接口不存在"))
+		return
+	}
+	if dir := externalWebDir(d.Cfg.Server.WebDir); dir != "" {
+		if p == "/admin" {
+			c.Redirect(http.StatusMovedPermanently, "/admin/")
+			return
+		}
+		d.serveExternalWeb(c, dir)
 		return
 	}
 	serveIndex(c)
@@ -399,8 +420,15 @@ func mountDocs(e *gin.Engine, cfg config.Docs) {
 	})
 }
 
-// mountSPA 托管 Vite 产物：带 hash 的静态资源长缓存，其余交给单页应用兜底。
-func mountSPA(e *gin.Engine) {
+// mountSPA 托管前端两只来源之一：
+//   - 默认：内置管理控制台挂在根路径，/assets 与 favicon 走内嵌资源；
+//   - server.web_dir 指向外部目录：根路径留给外部用户端（由 notFound 兜底），
+//     内置管理控制台挂到 /admin/，并支持子路径构建产物（VITE_BASE_PATH=/admin/）。
+func mountSPA(e *gin.Engine, server config.Server) {
+	if externalWebDir(server.WebDir) != "" {
+		mountAdminSPA(e, "/admin")
+		return
+	}
 	sub, err := fs.Sub(web.FS, "dist")
 	if err != nil {
 		return
@@ -416,6 +444,124 @@ func mountSPA(e *gin.Engine) {
 	e.GET("/favicon.ico", func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
+}
+
+// externalWebDir 返回可用的外部前端目录；默认值 "web" 与目录不存在
+// index.html 都视为未启用外部目录，避免半成品目录把控制台顶掉。
+func externalWebDir(webDir string) string {
+	dir := strings.TrimSpace(webDir)
+	if dir == "" || dir == "web" {
+		return ""
+	}
+	info, err := os.Stat(filepath.Join(dir, "index.html"))
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// mountAdminSPA 在外部用户端模式下把内嵌控制台挂到 base（/admin）。
+// base 本身不单独注册路由，由 notFound 将 /admin 301 到 /admin/，避免
+// Gin 静态段与通配段冲突；/admin/assets/* 走内容 hash 长缓存。
+func mountAdminSPA(e *gin.Engine, base string) {
+	sub, err := fs.Sub(web.FS, "dist")
+	if err != nil {
+		return
+	}
+	e.GET(base+"/*filepath", func(c *gin.Context) {
+		rel := strings.TrimPrefix(c.Param("filepath"), "/")
+		if rel == "" {
+			serveIndex(c)
+			return
+		}
+		if rel == "favicon.ico" {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		if strings.HasPrefix(rel, "assets/") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+			if !serveEmbeddedFile(c, sub, rel) {
+				c.Status(http.StatusNotFound)
+			}
+			return
+		}
+		if serveEmbeddedFile(c, sub, rel) {
+			return
+		}
+		serveIndex(c)
+	})
+}
+
+// serveEmbeddedFile 读取内嵌产物中的单个文件并写入响应；目录/非法路径返回 false。
+func serveEmbeddedFile(c *gin.Context, sub fs.FS, rel string) bool {
+	name := strings.TrimPrefix(path.Clean("/"+rel), "/")
+	if name == "" || name == "." || !fs.ValidPath(name) {
+		return false
+	}
+	f, err := sub.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return false
+	}
+	data, err := fs.ReadFile(sub, name)
+	if err != nil {
+		return false
+	}
+	ct := mime.TypeByExtension(path.Ext(name))
+	if ct == "" {
+		ct = http.DetectContentType(data)
+	}
+	c.Data(http.StatusOK, ct, data)
+	return true
+}
+
+// serveExternalWeb 从外部用户端目录提供静态文件与 SPA 回退。
+// 只有存在的普通文件才直接返回，其余路径回退 index.html；/assets 下缺失
+// 资源返回 404 而不是 HTML，避免浏览器把 HTML 当 JS/CSS 解析。
+func (d Deps) serveExternalWeb(c *gin.Context, dir string) {
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+		response.Fail(c, errs.NotFound("资源不存在"))
+		return
+	}
+	clean := path.Clean("/" + strings.TrimPrefix(c.Request.URL.Path, "/"))
+	rel := strings.TrimPrefix(clean, "/")
+	if rel != "" {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if r, err := filepath.Rel(dir, full); err == nil &&
+			r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			if info, err := os.Stat(full); err == nil && !info.IsDir() {
+				if data, err := os.ReadFile(full); err == nil {
+					if strings.HasPrefix(clean, "/assets/") {
+						c.Header("Cache-Control", "public, max-age=31536000, immutable")
+					}
+					ct := mime.TypeByExtension(filepath.Ext(full))
+					if ct == "" {
+						ct = http.DetectContentType(data)
+					}
+					c.Data(http.StatusOK, ct, data)
+					return
+				}
+			}
+		}
+	}
+	if clean == "/favicon.ico" {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	if strings.HasPrefix(clean, "/assets/") {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		response.Fail(c, errs.NotFound("前端资源未打包"))
+		return
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", data)
 }
 
 func serveIndex(c *gin.Context) {

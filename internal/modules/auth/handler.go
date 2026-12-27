@@ -118,6 +118,38 @@ func (h *Handler) Login(c *gin.Context) {
 	response.OK(c, gin.H{"token": pair, "user": user})
 }
 
+// Signup 通用账号自助注册，成功后直接签发登录态。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary Signup
+// @Tags 认证
+// @Accept json
+// @Produce json
+// @Param body body map[string]interface{} false "请求参数"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Router /api/v1/auth/signup [post]
+// KE:SWAGGER-END
+func (h *Handler) Signup(c *gin.Context) {
+	var in SignupInput
+	if !httpx.BindJSON(c, &in) {
+		return
+	}
+	pair, user, err := h.svc.Signup(c.Request.Context(), &in, metaFrom(c, h.trustProxy))
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	c.SetCookie(h.refreshCookie, pair.RefreshToken, int(h.svc.jwt.RefreshTTL().Seconds()), "/", "", c.Request.TLS != nil, true)
+	middleware.AuditInfo(c, "auth", "signup")
+	response.OK(c, gin.H{"token": pair, "user": user})
+}
+
 // RefreshInput 刷新令牌入参。
 type RefreshInput struct {
 	RefreshToken string `json:"refreshToken"`
@@ -515,11 +547,12 @@ func (h *Handler) RevokeSession(c *gin.Context) {
 // KE:SWAGGER-END
 func (h *Handler) PublicConfig(c *gin.Context) {
 	response.OK(c, gin.H{
-		"siteName":       h.svc.cfg.App.Name,
-		"icon":           h.svc.cfg.App.Icon,
-		"version":        h.svc.cfg.App.Version,
-		"env":            h.svc.cfg.App.Env,
-		"captchaEnabled": h.svc.cfg.Security.CaptchaEnabled,
+		"siteName":            h.svc.cfg.App.Name,
+		"icon":                h.svc.cfg.App.Icon,
+		"version":             h.svc.cfg.App.Version,
+		"env":                 h.svc.cfg.App.Env,
+		"captchaEnabled":      h.svc.cfg.Security.CaptchaEnabled,
+		"selfRegisterEnabled": h.svc.cfg.Security.SelfRegisterEnabled,
 		// 装配了 cnauth 模块并开放自助注册时，同步反映到标准公开配置。
 		"registerEnabled": h.svc.cfg.CN.RegisterEnabled,
 	})

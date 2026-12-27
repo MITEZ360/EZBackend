@@ -89,7 +89,7 @@ export interface PaymentConfigView {
 }
 
 export const cnApi = {
-  publicConfig: () => api.get<CNPublicConfig>('/public/cn-config'),
+  publicConfig: () => api.get<CNPublicConfig>('/public/cn-config', undefined, { silent: true }),
   sendEmailCode: (payload: EmailCodePayload) =>
     api.post<void>('/auth/email/code', payload, { silent: true }),
   sendCode: (payload: SMSCodePayload) => api.post<void>('/auth/sms/code', payload, { silent: true }),
@@ -98,7 +98,7 @@ export const cnApi = {
   resetPassword: (payload: PhoneLoginPayload & { newPassword: string }) =>
     api.post<void>('/auth/password/reset', payload, { silent: true }),
 
-  channels: () => api.get<{ channels: string[] }>('/recharge/channels'),
+  channels: () => api.get<{ channels: string[] }>('/recharge/channels', undefined, { silent: true }),
   createOrder: (payload: { levelId: string; payType: 'wechat' | 'alipay' }) =>
     api.post<RechargeOrder>('/recharge/orders', payload),
   queryOrder: (orderNo: string) => api.get<RechargeOrder>(`/recharge/orders/${encodeURIComponent(orderNo)}`),

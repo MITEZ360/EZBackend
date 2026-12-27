@@ -42,6 +42,7 @@ func setup(c *modulekit.Context) error {
 		// 失败后由前端主动调用：返回是否需要验证码，以及一次性的 PoW 挑战
 		g.GET("/auth/verification", routekit.Anon("登录失败后查询需要的人机校验"), h.Verification)
 		g.POST("/auth/login", routekit.Anon("登录入口"), h.Login)
+		g.POST("/auth/signup", routekit.Anon("通用账号自助注册入口"), h.Signup)
 		g.POST("/auth/refresh", routekit.Anon("访问令牌过期后用刷新令牌换取新令牌"), h.Refresh)
 		g.GET("/public/config", routekit.Anon("登录页需要站点名称、Logo 等品牌配置"), h.PublicConfig)
 

@@ -1,5 +1,6 @@
-/** 默认站点图标：与 index.html 的 favicon 引用一致 */
-export const DEFAULT_FAVICON = '/favicon.svg'
+/** 默认站点图标：跟随构建 base（VITE_BASE_PATH=/admin/ 时位于 /admin/favicon.svg） */
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')
+export const DEFAULT_FAVICON = `${BASE}favicon.svg`
 
 /**
  * 把站点图标（app.icon）应用到浏览器标签页。

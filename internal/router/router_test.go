@@ -3,8 +3,10 @@ package router
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/database"
 	"github.com/MITEZ360/tenon/internal/platform/lifecycle"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/web"
 )
 
 func testCfg() *config.Config {
@@ -277,5 +280,92 @@ func TestInvalidTrustedProxiesFallsBack(t *testing.T) {
 	// 配置无效时退回“不信任任何代理”，请求仍可正常响应
 	if w := do(e, http.MethodGet, "/healthz", nil); w.Code != http.StatusOK {
 		t.Fatalf("代理配置无效不应影响服务启动: %d", w.Code)
+	}
+}
+
+// TestExternalWebDirDualMount server.web_dir 指向外部用户端目录时：
+// 根路径托管用户端（静态文件 + SPA 回退），内置管理端挪到 /admin/，
+// /admin 重定向 /admin/，/admin/assets/* 带长缓存；未配置时保持原行为。
+func TestExternalWebDirDualMount(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>external-user-app</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "user.js"), []byte("console.log('user')"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := testCfg()
+	cfg.Server.WebDir = dir
+	c, err := cache.New(config.Redis{}, nil)
+	if err != nil {
+		t.Fatalf("创建测试缓存失败: %v", err)
+	}
+	defer c.Close()
+	e := New(Deps{
+		Cfg: cfg, Log: zap.NewNop(), Cache: c,
+		Modules: modulekit.NewContext(modulekit.Context{Config: cfg, Cache: c, Log: zap.NewNop()}),
+	})
+
+	// 根路径 / 与前端路由回退到外部 index.html
+	for _, p := range []string{"/", "/dashboard"} {
+		w := do(e, http.MethodGet, p, nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "external-user-app") {
+			t.Fatalf("%s 应返回外部用户端 index.html: code=%d body=%s", p, w.Code, w.Body.String())
+		}
+	}
+	// 外部静态资源
+	w := do(e, http.MethodGet, "/assets/user.js", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "console.log('user')") {
+		t.Fatalf("外部静态资源未命中: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Fatalf("外部 assets 应长缓存，实际 %q", cc)
+	}
+	// 外部缺失 assets 返回 404，不能回落 HTML
+	w = do(e, http.MethodGet, "/assets/missing.js", nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("缺失 assets 应 404，实际 %d body=%s", w.Code, w.Body.String())
+	}
+	// /admin 跳转到 /admin/
+	w = do(e, http.MethodGet, "/admin", nil)
+	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/admin/" {
+		t.Fatalf("/admin 应 301 到 /admin/: code=%d loc=%s", w.Code, w.Header().Get("Location"))
+	}
+	// /admin/ 返回内嵌管理端 SPA 入口
+	w = do(e, http.MethodGet, "/admin/", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "text/html") ||
+		!strings.Contains(w.Body.String(), "<div id=\"app\">") {
+		t.Fatalf("/admin/ 应返回内嵌控制台入口: code=%d ct=%s", w.Code, w.Header().Get("Content-Type"))
+	}
+	// SPA 子路由（如 /admin/dashboard）同样回落内嵌 index.html
+	w = do(e, http.MethodGet, "/admin/dashboard", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<div id=\"app\">") {
+		t.Fatalf("/admin/dashboard 应回落控制台入口: code=%d", w.Code)
+	}
+	// /admin/assets/* 带长缓存
+	sub, _ := fs.Sub(web.FS, "dist")
+	if assets, _ := fs.Glob(sub, "assets/*"); len(assets) > 0 {
+		w = do(e, http.MethodGet, "/admin/"+assets[0], nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("/admin/%s 应可访问: code=%d", assets[0], w.Code)
+		}
+		if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+			t.Fatalf("/admin/assets 应长缓存，实际 %q", cc)
+		}
+	}
+	// 未配置外部目录（默认 "web"）时 / 仍返回内嵌控制台入口
+	cfg2 := testCfg()
+	cfg2.Server.WebDir = "web"
+	e2 := New(Deps{
+		Cfg: cfg2, Log: zap.NewNop(), Cache: c,
+		Modules: modulekit.NewContext(modulekit.Context{Config: cfg2, Cache: c, Log: zap.NewNop()}),
+	})
+	if w := do(e2, http.MethodGet, "/", nil); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), "<div id=\"app\">") {
+		t.Fatalf("默认模式 / 应返回内嵌控制台入口: code=%d", w.Code)
 	}
 }
