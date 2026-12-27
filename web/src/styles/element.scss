@@ -290,7 +290,9 @@
      列宽随之可收窄——全局生效，各页不需要再写一遍。 */
   .cell {
     > .el-button.is-link,
-    > .el-button.is-text {
+    > .el-button.is-text,
+    > .el-dropdown .el-button.is-link,
+    > .el-dropdown .el-button.is-text {
       padding-left: 0;
       padding-right: 0;
     }
@@ -298,16 +300,21 @@
     > .el-button.is-link + .el-button.is-link,
     > .el-button.is-link + .el-button.is-text,
     > .el-button.is-text + .el-button.is-link,
-    > .el-button.is-text + .el-button.is-text {
+    > .el-button.is-text + .el-button.is-text,
+    > .el-button.is-link + .el-dropdown,
+    > .el-button.is-text + .el-dropdown,
+    > .el-dropdown + .el-button.is-link,
+    > .el-dropdown + .el-button.is-text,
+    > .el-dropdown + .el-dropdown {
       margin-left: 8px;
     }
   }
 }
 
 /* 操作列容器：一层 flex 统一间距。
-   挂 tooltip 的按钮外面必须包一层 span（Element Plus 只认单元素触发器），
-   此时 `.el-button + .el-button` 断链，同一列会出现两套间距；用容器 gap
-   兜住，行与行才对得齐。 */
+   挂 tooltip / dropdown / popconfirm 的按钮外面多了一层包裹元素，
+   此时 `.el-button + .el-button` 断链，同一列会出现两套间距或紧挨在一起；
+   用容器 gap 兜住，行与行才对得齐。 */
 .row-actions {
   display: flex;
   align-items: center;
@@ -318,6 +325,15 @@
     margin-left: 0;
     padding: 2px 0;
   }
+
+  .el-dropdown {
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+.el-table .is-right .row-actions {
+  justify-content: flex-end;
 }
 
 .el-table--border .el-table__cell {

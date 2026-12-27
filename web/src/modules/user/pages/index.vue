@@ -675,52 +675,54 @@ onMounted(async () => {
 
         <el-table-column label="" width="110" align="right" fixed="right">
           <template #default="{ row }">
-            <el-button
-              v-perm="'system:user:update'"
-              link
-              type="primary"
-              @click="openEdit(row)"
-            >
-              {{ $t('编辑') }}
-            </el-button>
-            <el-dropdown trigger="click" @command="(c: string) => onCommand(c, row)">
-              <el-button link type="primary" :icon="MoreFilled" />
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item
-                    v-if="hasMembership"
-                    command="member"
-                    :disabled="!auth.can('system:user:grant-membership')"
-                  >
-                    {{ $t('设置会员') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item command="reset" divided :disabled="!auth.can('system:user:reset')">
-                    {{ $t('重置密码') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item
-                    command="totp"
-                    :disabled="
-                      !auth.can('system:user:reset-totp') || !row.totpEnabled || row.isSuper
-                    "
-                  >
-                    {{ $t('重置两步验证') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item
-                    command="status"
-                    :disabled="!auth.can('system:user:update') || row.isSuper"
-                  >
-                    {{ row.status === 1 ? $t('停用账号') : $t('启用账号') }}
-                  </el-dropdown-item>
-                  <el-dropdown-item
-                    command="delete"
-                    divided
-                    :disabled="!auth.can('system:user:delete') || row.isSuper"
-                  >
-                    {{ $t('删除用户') }}
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
+            <div class="row-actions">
+              <el-button
+                v-perm="'system:user:update'"
+                link
+                type="primary"
+                @click="openEdit(row)"
+              >
+                {{ $t('编辑') }}
+              </el-button>
+              <el-dropdown trigger="click" @command="(c: string) => onCommand(c, row)">
+                <el-button link type="primary" :icon="MoreFilled" />
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item
+                      v-if="hasMembership"
+                      command="member"
+                      :disabled="!auth.can('system:user:grant-membership')"
+                    >
+                      {{ $t('设置会员') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="reset" divided :disabled="!auth.can('system:user:reset')">
+                      {{ $t('重置密码') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item
+                      command="totp"
+                      :disabled="
+                        !auth.can('system:user:reset-totp') || !row.totpEnabled || row.isSuper
+                      "
+                    >
+                      {{ $t('重置两步验证') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item
+                      command="status"
+                      :disabled="!auth.can('system:user:update') || row.isSuper"
+                    >
+                      {{ row.status === 1 ? $t('停用账号') : $t('启用账号') }}
+                    </el-dropdown-item>
+                    <el-dropdown-item
+                      command="delete"
+                      divided
+                      :disabled="!auth.can('system:user:delete') || row.isSuper"
+                    >
+                      {{ $t('删除用户') }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
           </template>
         </el-table-column>
       </el-table>
