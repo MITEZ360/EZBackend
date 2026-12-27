@@ -17,6 +17,7 @@ type Config struct {
 	Log       Log       `mapstructure:"log"`
 	DB        DB        `mapstructure:"db"`
 	Redis     Redis     `mapstructure:"redis"`
+	Cache     Cache     `mapstructure:"cache"`
 	JWT       JWT       `mapstructure:"jwt"`
 	Security  Security  `mapstructure:"security"`
 	Storage   Storage   `mapstructure:"storage"`
@@ -400,6 +401,57 @@ func (r Redis) EffectiveAddr() string {
 	return "127.0.0.1:6379"
 }
 
+// Cache 缓存后端选择参数。
+//
+// Type 支持 auto / local / redis / cloudflare_kv：auto 时优先看 redis.addr，
+// 其次看 cache.kv 是否完整配置，都没有则使用进程内 LRU。
+// 同时配置了 Redis 与 Cloudflare KV 时必须在 type 中明确选择，避免静默选错后端。
+type Cache struct {
+	Type string       `mapstructure:"type"`
+	KV   CloudflareKV `mapstructure:"kv"`
+}
+
+// CloudflareKV 是 Cloudflare Workers KV 的 REST 配置。
+type CloudflareKV struct {
+	AccountID   string        `mapstructure:"account_id"`
+	NamespaceID string        `mapstructure:"namespace_id"`
+	APIToken    string        `mapstructure:"api_token"`
+	APIBase     string        `mapstructure:"api_base"`
+	Prefix      string        `mapstructure:"prefix"`
+	Timeout     time.Duration `mapstructure:"timeout"`
+	Optional    bool          `mapstructure:"optional"`
+}
+
+// ResolveKind 归一化缓存类型；空值与 auto 均返回 auto。
+func (c Cache) ResolveKind() string {
+	switch strings.ToLower(strings.TrimSpace(c.Type)) {
+	case "", "auto":
+		return "auto"
+	case "local":
+		return "local"
+	case "redis":
+		return "redis"
+	case "cloudflare_kv", "kv", "cloudflare", "cloudflare-kv", "workers_kv":
+		return "cloudflare_kv"
+	default:
+		return strings.ToLower(strings.TrimSpace(c.Type))
+	}
+}
+
+// Configured 判断 Cloudflare KV 的必填项是否齐全。
+func (k CloudflareKV) Configured() bool {
+	return strings.TrimSpace(k.AccountID) != "" &&
+		strings.TrimSpace(k.NamespaceID) != "" &&
+		strings.TrimSpace(k.APIToken) != ""
+}
+
+// Any 判断是否配置了任意 Cloudflare KV 相关字段，用于识别不完整配置。
+func (k CloudflareKV) Any() bool {
+	return strings.TrimSpace(k.AccountID) != "" ||
+		strings.TrimSpace(k.NamespaceID) != "" ||
+		strings.TrimSpace(k.APIToken) != ""
+}
+
 // JWT 令牌参数。
 type JWT struct {
 	Secret     string        `mapstructure:"secret"`
@@ -435,7 +487,7 @@ type Security struct {
 
 // Storage 文件存储参数。
 //
-// Type 支持 auto / local / s3：auto 时根据 s3.bucket 是否配置自动选择，
+// Type 支持 auto / local / s3 / r2：auto 时根据 s3 / r2 配置自动选择，
 // 未配置对象存储就落到本地磁盘，零依赖也能跑。
 type Storage struct {
 	Type     string   `mapstructure:"type"`
@@ -444,6 +496,7 @@ type Storage struct {
 	MaxSize  int64    `mapstructure:"max_size"`
 	AllowExt []string `mapstructure:"allow_ext"`
 	S3       S3       `mapstructure:"s3"`
+	R2       R2       `mapstructure:"r2"`
 }
 
 // Kind 解析最终生效的存储类型。
@@ -453,9 +506,14 @@ func (s Storage) Kind() string {
 		if strings.TrimSpace(s.S3.Bucket) != "" && strings.TrimSpace(s.S3.Endpoint) != "" {
 			return "s3"
 		}
+		if strings.TrimSpace(s.R2.Bucket) != "" && strings.TrimSpace(s.R2.AccountID) != "" {
+			return "r2"
+		}
 		return "local"
 	case "s3", "oss", "minio", "cos":
 		return "s3"
+	case "r2", "cloudflare-r2", "cloudflare_r2":
+		return "r2"
 	default:
 		return strings.ToLower(strings.TrimSpace(s.Type))
 	}
@@ -470,6 +528,18 @@ type S3 struct {
 	SecretKey string `mapstructure:"secret_key"`
 	UseSSL    bool   `mapstructure:"use_ssl"`
 	PublicURL string `mapstructure:"public_url"`
+}
+
+// R2 是 Cloudflare R2 对象存储参数（S3 兼容 API）。
+// Endpoint 可选，留空按 account_id 推导为 https://<account_id>.r2.cloudflarestorage.com；
+// PublicURL 是浏览器可访问的公开地址（自定义域名或 r2.dev），留空时按 endpoint/bucket 拼接。
+type R2 struct {
+	AccountID string `mapstructure:"account_id"`
+	Bucket    string `mapstructure:"bucket"`
+	AccessKey string `mapstructure:"access_key"`
+	SecretKey string `mapstructure:"secret_key"`
+	PublicURL string `mapstructure:"public_url"`
+	Endpoint  string `mapstructure:"endpoint"`
 }
 
 // Mail 邮件通知参数。
@@ -543,10 +613,22 @@ func (c *Config) ConsistencyFingerprint() string {
 
 // CacheKindHint 返回将使用的缓存实现，用于启动日志与无状态自检。
 func (c *Config) CacheKindHint() string {
-	if c.Redis.UseRedis() {
+	switch c.Cache.ResolveKind() {
+	case "local":
+		return "local"
+	case "redis":
 		return "redis"
+	case "cloudflare_kv":
+		return "cloudflare_kv"
+	default:
+		if c.Redis.UseRedis() {
+			return "redis"
+		}
+		if c.Cache.KV.Configured() {
+			return "cloudflare_kv"
+		}
+		return "local"
 	}
-	return "local"
 }
 
 // StatelessMode 归一化无状态校验策略。

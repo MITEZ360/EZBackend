@@ -319,7 +319,7 @@ func (b *boot) migrateLocked() error {
 
 // initInfra 初始化与业务无关的基础设施：缓存、限流、存储、邮件、事件总线、认证组件。
 func (b *boot) initInfra() error {
-	ch, err := cache.New(b.cfg.Redis, b.lg)
+	ch, err := cache.NewForConfig(b.cfg, b.lg)
 	if err != nil {
 		return err
 	}

@@ -60,7 +60,7 @@ func num(v float64) *float64 { return &v }
 var coreItems = []Item{
 	// ---- 基础 ----
 	{Key: "app.name", Group: "basic", Name: "服务名称", Type: "string",
-		Desc:    "用于日志字段、两步验证发行者，以及管理端页面标题与登录页品牌名；修改后已绑定的验证器需要重新绑定",
+		Desc:    "用于日志 service.name、网关调用方标识、两步验证发行者与监控展示；管理端页面标题与品牌名请在参数配置的 site.name 修改；改后已绑定的验证器需要重新绑定",
 		Default: "", Restart: true},
 	{Key: "app.icon", Group: "basic", Name: "系统图标", Type: "string",
 		Desc:    "控制台侧栏、登录页与浏览器标签页（favicon）使用的图标地址，支持直接上传图片或填写 URL；留空使用名称首字与默认图标",
@@ -125,8 +125,8 @@ var coreItems = []Item{
 	{Key: "storage.allow_ext", Group: "storage", Name: "允许的扩展名", Type: "list",
 		Desc: "逗号分隔且不带点；留空表示不限制扩展名", Default: "", Hot: true},
 	{Key: "storage.type", Group: "storage", Name: "存储类型", Type: "string",
-		Desc: "auto 按 S3 配置自动选择；切换后需要重启", Default: "auto",
-		Options: []string{"auto", "local", "s3"}, Restart: true},
+		Desc: "auto 按 S3 / Cloudflare R2 配置自动选择；切换后需要重启", Default: "auto",
+		Options: []string{"auto", "local", "s3", "r2"}, Restart: true},
 	{Key: "storage.local_dir", Group: "storage", Name: "本地存储目录", Type: "string",
 		Desc: "type=local 时的落盘路径，重启后生效", Default: "data/uploads", Restart: true},
 	{Key: "storage.base_url", Group: "storage", Name: "访问前缀", Type: "string",

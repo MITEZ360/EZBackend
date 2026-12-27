@@ -1,7 +1,7 @@
 // Package storage 统一对象存储抽象。
 //
 // 设计目标与缓存保持一致：零配置时落到本地磁盘即可运行，配置了对象存储
-// （MinIO / 阿里云 OSS / AWS S3 / 腾讯云 COS）就自动切换，业务代码不感知差异。
+// （MinIO / 阿里云 OSS / AWS S3 / 腾讯云 COS / Cloudflare R2）就自动切换，业务代码不感知差异。
 // 多实例部署时使用对象存储，上传的文件才对所有实例可见。
 package storage
 
@@ -23,7 +23,7 @@ import (
 
 // Storage 是对象存储的最小接口，只覆盖上传、读取、删除与健康检查。
 type Storage interface {
-	// Kind 返回实现类型：local / s3。
+	// Kind 返回实现类型：local / s3 / r2。
 	Kind() string
 	// Put 写入对象并返回可访问 URL。key 由调用方生成，形如 2026/11/03/xxx.png。
 	Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) (string, error)
@@ -44,7 +44,7 @@ type Manager struct {
 	log     *zap.Logger
 }
 
-// New 依据配置创建存储管理器。type=auto 时看 s3.bucket 是否配置。
+// New 依据配置创建存储管理器。type=auto 时依次看 s3.bucket 与 r2 配置。
 func New(cfg config.Storage, log *zap.Logger) (*Manager, error) {
 	if log == nil {
 		log = zap.NewNop()
@@ -66,6 +66,17 @@ func New(cfg config.Storage, log *zap.Logger) (*Manager, error) {
 		}
 		m.current = s3s
 		m.byKind["s3"] = s3s
+		// 保留本地实现用于读取迁移前的历史文件；失败不影响主存储。
+		if ls, err := newLocal(cfg); err == nil {
+			m.byKind["local"] = ls
+		}
+	case "r2":
+		r2s, err := newR2(cfg, log)
+		if err != nil {
+			return nil, err
+		}
+		m.current = r2s
+		m.byKind["r2"] = r2s
 		// 保留本地实现用于读取迁移前的历史文件；失败不影响主存储。
 		if ls, err := newLocal(cfg); err == nil {
 			m.byKind["local"] = ls

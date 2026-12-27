@@ -58,13 +58,13 @@ func (a *App) checkStateless() error {
 	var issues []string
 	if a.Cache != nil && a.Cache.Kind() == "local" {
 		issues = append(issues,
-			"缓存为进程内实现：验证码、登录失败计数、权限缓存、任务锁均不跨实例，请配置 redis.addr")
+			"缓存为进程内实现：验证码、登录失败计数、权限缓存、任务锁均不跨实例，请配置 redis.addr 或 cache.kv（Cloudflare KV 不支持分布式锁/限流）")
 	}
 	if a.Limiter != nil && a.Limiter.Kind() == "local" {
 		issues = append(issues, "限流为进程内令牌桶：每个实例各放行一份配额，实际总量是配置值的 N 倍")
 	}
 	if a.Storage != nil && a.Storage.Kind() == "local" {
-		issues = append(issues, "文件存储在本地磁盘：其它实例无法读取上传的文件，请配置 storage.s3")
+		issues = append(issues, "文件存储在本地磁盘：其它实例无法读取上传的文件，请配置 storage.s3 或 storage.r2")
 	}
 	if drv := a.Cfg.DB.ResolveDriver(); drv == "sqlite" {
 		issues = append(issues, "数据库为 SQLite：多实例并发写会锁库，请改用 MySQL 或 PostgreSQL")

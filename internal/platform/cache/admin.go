@@ -67,6 +67,8 @@ func BackendInfo(ctx context.Context, c Cache) (Backend, error) {
 			Kind: "local", DBKeys: int64(v.lru.Len()), Capacity: v.size,
 			Hits: v.hits.Load(), Misses: v.misses.Load(),
 		}, nil
+	case *kvCache:
+		return Backend{Kind: "cloudflare_kv", Prefix: v.prefix}, nil
 	}
 	return Backend{Kind: c.Kind()}, nil
 }
@@ -85,6 +87,8 @@ func Scan(ctx context.Context, c Cache, keyword, namespace string, limit int) ([
 		return v.scanKeys(ctx, pattern, limit)
 	case *localCache:
 		return v.scanKeys(pattern, limit)
+	case *kvCache:
+		return v.scanKeys(ctx, pattern, limit)
 	}
 	return []KeyInfo{}, false, nil
 }
@@ -120,6 +124,17 @@ func DeleteKeys(ctx context.Context, c Cache, keys []string) (int64, error) {
 			}
 		}
 		return n, nil
+	case *kvCache:
+		full := make([]string, 0, len(keys))
+		for _, k := range keys {
+			if k = strings.TrimSpace(k); k != "" {
+				full = append(full, v.key(k))
+			}
+		}
+		if len(full) == 0 {
+			return 0, nil
+		}
+		return v.deleteFull(ctx, full)
 	}
 	return 0, nil
 }

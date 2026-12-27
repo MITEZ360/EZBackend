@@ -101,13 +101,16 @@ const memoryHint = computed(() => {
 const kindLabel = computed(() => {
   const o = overview.value
   if (!o) return '—'
-  return o.kind === 'redis' ? 'Redis' : t('进程内 LRU')
+  if (o.kind === 'redis') return 'Redis'
+  if (o.kind === 'cloudflare_kv') return 'Cloudflare KV'
+  return t('进程内 LRU')
 })
 
 const kindHint = computed(() => {
   const o = overview.value
   if (!o) return ''
   if (o.kind === 'redis') return o.version ? `Redis ${o.version}` : t('远端缓存')
+  if (o.kind === 'cloudflare_kv') return t('最终一致 · 不支持分布式锁')
   return t('容量 {n} 个键', { n: o.capacity })
 })
 

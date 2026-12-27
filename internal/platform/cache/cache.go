@@ -34,49 +34,105 @@ type Cache interface {
 	Close() error
 }
 
-// New 依据配置创建缓存实例。
+// New 依据 Redis 配置创建缓存实例（兼容既有调用方，不含 Cloudflare KV 选择）。
 //
 // 启用规则：显式 enabled 优先，未配置时 addr 非空即启用。
 // 连接失败默认直接返回错误（配置了却连不上，静默降级会让多实例状态分裂）；
 // 只有 optional: true 时才退回进程内缓存。
 func New(cfg config.Redis, log *zap.Logger) (Cache, error) {
+	return NewWith(cfg, config.Cache{}, log)
+}
+
+// NewForConfig 依据完整配置选择缓存后端：cache.type=auto 时按 Redis / Cloudflare KV
+// 配置自动判定，都没有则使用进程内 LRU。
+func NewForConfig(c *config.Config, log *zap.Logger) (Cache, error) {
+	if c == nil {
+		return New(config.Redis{}, log)
+	}
+	return NewWith(c.Redis, c.Cache, log)
+}
+
+// NewWith 是 NewForConfig 的显式参数版本，便于测试与装配。
+func NewWith(redisCfg config.Redis, cacheCfg config.Cache, log *zap.Logger) (Cache, error) {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	size := cfg.LocalSize
+	size := redisCfg.LocalSize
 	if size <= 0 {
 		size = 100000
 	}
-	if !cfg.UseRedis() {
-		log.Info("缓存使用进程内 LRU（未配置 Redis）", zap.Int("capacity", size))
+	kind := cacheCfg.ResolveKind()
+	switch kind {
+	case "local":
+		log.Info("缓存使用进程内 LRU（显式配置）", zap.Int("capacity", size))
 		return newLocal(size), nil
-	}
-	{
-		addr := cfg.EffectiveAddr()
-		rdb := redis.NewClient(&redis.Options{
-			Addr:         addr,
-			Username:     cfg.Username,
-			Password:     cfg.Password,
-			DB:           cfg.DB,
-			PoolSize:     atLeast(cfg.PoolSize, 16),
-			DialTimeout:  orDefaultDuration(cfg.DialTimeout, 3*time.Second),
-			ReadTimeout:  orDefaultDuration(cfg.ReadTimeout, 3*time.Second),
-			WriteTimeout: orDefaultDuration(cfg.ReadTimeout, 3*time.Second),
-		})
-		ctx, cancel := context.WithTimeout(context.Background(), orDefaultDuration(cfg.DialTimeout, 3*time.Second))
-		defer cancel()
-		if err := rdb.Ping(ctx).Err(); err != nil {
-			_ = rdb.Close()
-			if cfg.Optional {
-				log.Warn("Redis 连接失败，按 optional 配置降级为进程内缓存",
-					zap.String("addr", addr), zap.Error(err))
-				return newLocal(size), nil
-			}
-			return nil, fmt.Errorf("连接 Redis 失败（%s）: %w", addr, err)
+	case "redis":
+		return newRedis(redisCfg, log)
+	case "cloudflare_kv":
+		return openCloudflareKV(cacheCfg.KV, size, log)
+	case "auto":
+		if redisCfg.UseRedis() && cacheCfg.KV.Configured() {
+			return nil, fmt.Errorf("同时配置了 redis 与 cache.kv，请设置 cache.type（redis / cloudflare_kv）明确选择")
 		}
-		log.Info("缓存已启用 Redis", zap.String("addr", addr), zap.Int("db", cfg.DB), zap.String("prefix", cfg.Prefix))
-		return &redisCache{rdb: rdb, prefix: cfg.Prefix}, nil
+		if cacheCfg.KV.Configured() {
+			return openCloudflareKV(cacheCfg.KV, size, log)
+		}
+		if cacheCfg.KV.Any() {
+			return nil, fmt.Errorf("cache.kv 配置不完整：需要同时填写 account_id、namespace_id 与 api_token")
+		}
+		if !redisCfg.UseRedis() {
+			log.Info("缓存使用进程内 LRU（未配置 Redis / Cloudflare KV）", zap.Int("capacity", size))
+			return newLocal(size), nil
+		}
+		return newRedis(redisCfg, log)
+	default:
+		return nil, fmt.Errorf("不支持的缓存类型: %s（可选 auto / local / redis / cloudflare_kv）", cacheCfg.Type)
 	}
+}
+
+// openCloudflareKV 创建 Cloudflare KV 缓存；optional 为 true 且连接/鉴权失败时
+// 降级为进程内缓存，与 Redis optional 语义一致。
+func openCloudflareKV(cfg config.CloudflareKV, localSize int, log *zap.Logger) (Cache, error) {
+	kv, err := newCloudflareKV(cfg, log)
+	if err != nil {
+		if cfg.Optional {
+			log.Warn("Cloudflare KV 初始化失败，按 optional 配置降级为进程内缓存", zap.Error(err))
+			return newLocal(localSize), nil
+		}
+		return nil, err
+	}
+	return kv, nil
+}
+
+func newRedis(cfg config.Redis, log *zap.Logger) (Cache, error) {
+	addr := cfg.EffectiveAddr()
+	rdb := redis.NewClient(&redis.Options{
+		Addr:         addr,
+		Username:     cfg.Username,
+		Password:     cfg.Password,
+		DB:           cfg.DB,
+		PoolSize:     atLeast(cfg.PoolSize, 16),
+		DialTimeout:  orDefaultDuration(cfg.DialTimeout, 3*time.Second),
+		ReadTimeout:  orDefaultDuration(cfg.ReadTimeout, 3*time.Second),
+		WriteTimeout: orDefaultDuration(cfg.ReadTimeout, 3*time.Second),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), orDefaultDuration(cfg.DialTimeout, 3*time.Second))
+	defer cancel()
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		_ = rdb.Close()
+		if cfg.Optional {
+			log.Warn("Redis 连接失败，按 optional 配置降级为进程内缓存",
+				zap.String("addr", addr), zap.Error(err))
+			size := cfg.LocalSize
+			if size <= 0 {
+				size = 100000
+			}
+			return newLocal(size), nil
+		}
+		return nil, fmt.Errorf("连接 Redis 失败（%s）: %w", addr, err)
+	}
+	log.Info("缓存已启用 Redis", zap.String("addr", addr), zap.Int("db", cfg.DB), zap.String("prefix", cfg.Prefix))
+	return &redisCache{rdb: rdb, prefix: cfg.Prefix}, nil
 }
 
 func atLeast(v, min int) int {

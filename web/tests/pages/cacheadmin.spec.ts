@@ -77,6 +77,16 @@ describe('缓存管理页', () => {
     await w.vm.flushNamespace('sess', 2)
     expect(mocks.flush).toHaveBeenCalledWith('sess')
     prompt.mockRestore()
+  })
+
+  it('Cloudflare KV 后端按远端缓存展示且提示一致性限制', async () => {
+    mocks.overview.mockResolvedValue({
+      kind: 'cloudflare_kv', prefix: 'tenon', version: '', dbKeys: 0, usedMemory: 0, hits: 0, misses: 0,
+      capacity: 0, keys: 1, expiring: 1, persistent: 0, keyBytes: 0, truncated: false, namespaces: [],
+    })
+    const w = await mountPage(CacheAdminPage)
+    expect(w.text()).toContain('Cloudflare KV')
+    expect(w.text()).toContain('Eventually consistent')
     w.unmount()
   })
 })

@@ -65,6 +65,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("redis.read_timeout", "3s")
 	v.SetDefault("redis.local_size", 100000)
 
+	v.SetDefault("cache.type", "auto")
+	v.SetDefault("cache.kv.api_base", "https://api.cloudflare.com/client/v4")
+	v.SetDefault("cache.kv.prefix", "tenon")
+	v.SetDefault("cache.kv.timeout", "5s")
+
 	v.SetDefault("jwt.issuer", "tenon")
 	v.SetDefault("jwt.access_ttl", "2h")
 	v.SetDefault("jwt.refresh_ttl", "168h")
@@ -88,6 +93,8 @@ func setDefaults(v *viper.Viper) {
 	// S3 默认走 https：没有哪个对象存储会让人用明文传文件，漏配这一项不该
 	// 静默降级成 http。
 	v.SetDefault("storage.s3.use_ssl", true)
+	v.SetDefault("storage.r2.public_url", "")
+	v.SetDefault("storage.r2.endpoint", "")
 
 	v.SetDefault("mail.provider", "smtp")
 	v.SetDefault("mail.port", 587)

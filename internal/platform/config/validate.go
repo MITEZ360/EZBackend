@@ -19,9 +19,25 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("不支持的数据库驱动: %s（可选 sqlite / mysql / postgres）", c.DB.Driver)
 	}
 	switch c.Storage.Kind() {
-	case "local", "s3":
+	case "local", "s3", "r2":
 	default:
-		return fmt.Errorf("不支持的存储类型: %s（可选 auto / local / s3）", c.Storage.Type)
+		return fmt.Errorf("不支持的存储类型: %s（可选 auto / local / s3 / r2）", c.Storage.Type)
+	}
+	cacheKind := c.Cache.ResolveKind()
+	switch cacheKind {
+	case "auto":
+		if c.Redis.UseRedis() && c.Cache.KV.Configured() {
+			return fmt.Errorf("同时配置了 redis 与 cache.kv，请设置 cache.type（redis / cloudflare_kv）明确选择")
+		}
+		if c.Cache.KV.Any() && !c.Cache.KV.Configured() {
+			return fmt.Errorf("cache.kv 配置不完整：需要同时填写 account_id、namespace_id 与 api_token")
+		}
+	case "local", "redis", "cloudflare_kv":
+		if cacheKind == "cloudflare_kv" && !c.Cache.KV.Configured() {
+			return fmt.Errorf("cache.type=cloudflare_kv 时必须填写 cache.kv 的 account_id、namespace_id 与 api_token")
+		}
+	default:
+		return fmt.Errorf("不支持的缓存类型: %s（可选 auto / local / redis / cloudflare_kv）", c.Cache.Type)
 	}
 	if mode := strings.ToLower(strings.TrimSpace(c.Runtime.Stateless)); mode != "" &&
 		mode != "auto" && mode != "strict" && mode != "off" {
