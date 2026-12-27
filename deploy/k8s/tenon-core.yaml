@@ -34,6 +34,8 @@ data:
   TENON_LOG_DIR: ""
   TENON_MICRO_MODE: "mono"
   TENON_METRICS_ENABLED: "true"
+  # 可信代理网段：按集群实际 Pod/节点 CIDR 调整；不配会让所有请求共享网关 IP
+  TENON_SERVER_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12"
 ---
 apiVersion: v1
 kind: Secret

@@ -18,6 +18,7 @@ import (
 
 	"github.com/MITEZ360/tenon/internal/govserver"
 	"github.com/MITEZ360/tenon/internal/model"
+	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/utils"
@@ -29,6 +30,7 @@ type Service struct {
 	log      *zap.Logger
 	cfg      *config.Config
 	gov      *govserver.Server
+	cache    cache.Cache
 	stop     chan struct{}
 	stopOnce sync.Once
 
@@ -39,15 +41,19 @@ type Service struct {
 }
 
 // NewService 创建注册中心服务。
-func NewService(db *gorm.DB, log *zap.Logger, cfg *config.Config, gs *govserver.Server) *Service {
+func NewService(db *gorm.DB, log *zap.Logger, cfg *config.Config, gs *govserver.Server, caches ...cache.Cache) *Service {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &Service{
+	s := &Service{
 		db: db, log: log, cfg: cfg, gov: gs,
 		stop:     make(chan struct{}),
 		failures: map[string]int{},
 	}
+	if len(caches) > 0 {
+		s.cache = caches[0]
+	}
+	return s
 }
 
 // ServiceView 是服务目录的展示结构。
@@ -549,6 +555,15 @@ func (s *Service) advertiseHost() string {
 // 探测集中在控制面做，数据面只消费结果：如果每个网关都去探一遍，100 个实例
 // 会放大成 100×M 次请求，得不偿失。
 func (s *Service) checkHealth(ctx context.Context) {
+	// 控制面多副本时只让拿到租约的副本执行主动探测，避免重复探活导致
+	// 上游压力翻倍、failures 计数各算各的而让实例状态来回抖动。
+	if s.cache != nil {
+		release, ok := cache.Lock(ctx, s.cache, "gov:probe:leader", 25*time.Second)
+		if !ok {
+			return
+		}
+		defer release()
+	}
 	var services []model.GovService
 	if err := s.db.WithContext(ctx).Where("status = ? AND check_type <> ?", "enabled", "none").
 		Find(&services).Error; err != nil {

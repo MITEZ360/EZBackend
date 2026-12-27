@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
@@ -17,10 +18,9 @@ import (
 
 // Holder 保存配置实例，支持并发读取与热更新回调。
 //
-// cfg 指针在进程生命周期内保持不变：热更新时直接覆盖结构体字段，
-// 这样所有持有 *Config 的组件（认证、文件、监控等）无需重新装配即可
-// 读到新值。代价是字段写入与业务读取之间没有锁保护，只适用于
-// 标量/短字符串这类可以整体替换的字段（本文件注册的覆盖项满足该条件）。
+// 配置快照不可变：Load/Apply/reload 每次构造全新的 *Config，再通过原子指针
+// 整体替换；读取方调用 Get() 拿到的快照在本轮请求内保持一致，不会出现
+// 原地覆盖结构体或字符串/slice 头撕裂的数据竞争。
 type onChangeEntry struct {
 	id uint64
 	fn func(*Config)
@@ -28,7 +28,7 @@ type onChangeEntry struct {
 
 type Holder struct {
 	mu        sync.RWMutex
-	cfg       *Config
+	cfg       atomic.Pointer[Config]
 	path      string
 	overrides map[string]any
 	onApply   []onChangeEntry
@@ -44,7 +44,8 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	holder.mu.Lock()
-	holder.cfg, holder.path, holder.overrides = cfg, path, nil
+	holder.cfg.Store(cfg)
+	holder.path, holder.overrides = path, nil
 	holder.mu.Unlock()
 	return cfg, nil
 }
@@ -64,12 +65,7 @@ func Apply(overrides map[string]any) (*Config, error) {
 		return nil, err
 	}
 	holder.mu.Lock()
-	if holder.cfg == nil {
-		holder.cfg = cfg
-	} else {
-		*holder.cfg = *cfg
-		cfg = holder.cfg
-	}
+	holder.cfg.Store(cfg)
 	holder.overrides = overrides
 	cbs := make([]func(*Config), 0, len(holder.onApply))
 	for _, e := range holder.onApply {
@@ -111,12 +107,14 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 	sliceKeys := map[string]bool{
 		"micro.modules": true, "micro.registry.endpoints": true,
 		"storage.allow_ext": true, "cors.allow_origins": true,
+		"server.trusted_proxies": true, "gov.snapshot_parts": true,
 		"cn.email_domains": true, "cn.email_allowlist": true,
 	}
 	// 后半段是没有默认值、配置里也可能缺省的键（敏感项与容器注入项），
 	// AllKeys 看不到，所以并进来一起处理。
 	for _, key := range append(v.AllKeys(), []string{
 		"micro.modules", "micro.registry.endpoints", "storage.allow_ext", "cors.allow_origins",
+		"server.trusted_proxies", "gov.snapshot_parts",
 		"db.driver", "db.dsn",
 		"redis.addr", "redis.password", "redis.username",
 		"storage.type", "storage.local_dir", "storage.base_url",
@@ -179,12 +177,9 @@ func build(path string, overrides map[string]any) (*viper.Viper, *Config, error)
 	return v, cfg, nil
 }
 
-// Get 返回当前配置。
-func Get() *Config {
-	holder.mu.RLock()
-	defer holder.mu.RUnlock()
-	return holder.cfg
-}
+// Get 返回当前配置快照。返回值在下次 Load/Apply/reload 之前保持不可变，
+// 调用方不得修改其字段；热更新相关字段应在请求入口读取一次快照复用。
+func Get() *Config { return holder.cfg.Load() }
 
 // OnChange 注册配置热更新回调，返回注销函数。
 //
@@ -287,12 +282,7 @@ func reloadFromFile(path string) {
 		return
 	}
 	holder.mu.Lock()
-	if holder.cfg == nil {
-		holder.cfg = cfg
-	} else {
-		*holder.cfg = *cfg
-		cfg = holder.cfg
-	}
+	holder.cfg.Store(cfg)
 	cbs := make([]func(*Config), 0, len(holder.onApply))
 	for _, e := range holder.onApply {
 		cbs = append(cbs, e.fn)

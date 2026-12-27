@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { configApi, type ConfigPayload } from '@/api/system'
+import { configApi, type ConfigPayload } from '@/api/config'
 import type { ConfigRow } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 

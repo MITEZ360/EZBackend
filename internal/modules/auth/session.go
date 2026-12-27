@@ -11,9 +11,22 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/utils"
+	"gorm.io/gorm"
 )
 
 func (s *Service) issueSession(ctx context.Context, user *model.User, meta ClientMeta) (*TokenPair, error) {
+	pair, sid, err := s.buildSession(ctx, s.db, user, meta)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.cache.Set(ctx, "sess:"+sid, []byte(user.ID), s.jwt.RefreshTTL())
+	return pair, nil
+}
+
+// buildSession 在指定连接/事务上创建会话并签发令牌；缓存写入由调用方在
+// 事务提交后执行。拆出来是为了让登录成功路径把会话、登录统计与登录日志
+// 合并进同一事务，减少 SQLite 写锁争用。
+func (s *Service) buildSession(ctx context.Context, tx *gorm.DB, user *model.User, meta ClientMeta) (*TokenPair, string, error) {
 	sid := idgen.Next()
 	refresh := idgen.Token(32)
 	expires := time.Now().Add(s.jwt.RefreshTTL())
@@ -23,10 +36,9 @@ func (s *Service) issueSession(ctx context.Context, user *model.User, meta Clien
 		Browser: meta.Browser, OS: meta.OS,
 		ExpiresAt: expires, LastSeenAt: time.Now(), CreatedAt: time.Now(),
 	}
-	if err := s.db.WithContext(ctx).Create(sess).Error; err != nil {
-		return nil, err
+	if err := tx.WithContext(ctx).Create(sess).Error; err != nil {
+		return nil, "", err
 	}
-	_ = s.cache.Set(ctx, "sess:"+sid, []byte(user.ID), s.jwt.RefreshTTL())
 
 	_, _, rp, _ := s.loadRolesAndPerms(ctx, user)
 	access, exp, err := s.jwt.Issue(authn.Claims{
@@ -35,12 +47,12 @@ func (s *Service) issueSession(ctx context.Context, user *model.User, meta Clien
 		PasswordReset: user.PasswordReset,
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	return &TokenPair{
 		AccessToken: access, RefreshToken: refresh, TokenType: "Bearer",
 		ExpiresIn: int64(time.Until(exp).Seconds()),
-	}, nil
+	}, sid, nil
 }
 
 // Refresh 使用刷新令牌换取新的访问令牌（同时轮换刷新令牌）。

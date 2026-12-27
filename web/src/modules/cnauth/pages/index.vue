@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { cnApi } from '@/api/cn'
+import { cnApi } from '@/api/cnauth'
 import { tokenStore } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 

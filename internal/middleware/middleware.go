@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -208,6 +209,31 @@ func CORS(cfg config.CORS) gin.HandlerFunc {
 	})
 }
 
+type corsState struct {
+	cfg *config.Config
+	h   gin.HandlerFunc
+}
+
+// CORSFunc 按当前配置快照动态构建/复用 CORS 处理器：运行参数里改了
+// cors.allow_origins 等配置后下一个请求即生效，不再停留在启动时的值。
+func CORSFunc(src func() *config.Config) gin.HandlerFunc {
+	var cur atomic.Pointer[corsState]
+	return func(c *gin.Context) {
+		cfg := src()
+		if cfg == nil {
+			c.Next()
+			return
+		}
+		st := cur.Load()
+		if st == nil || st.cfg != cfg {
+			next := &corsState{cfg: cfg, h: CORS(cfg.CORS)}
+			cur.Store(next)
+			st = next
+		}
+		st.h(c)
+	}
+}
+
 // SecurityHeaders 写入浏览器安全响应头。
 func SecurityHeaders() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -280,12 +306,13 @@ func RateLimitDynamic(d RateLimitDeps) gin.HandlerFunc {
 		return func(c *gin.Context) { c.Next() }
 	}
 	return func(c *gin.Context) {
-		cfg := config.Get().RateLimit
-		if !cfg.Enabled {
+		cfg := config.Get()
+		if cfg == nil || !cfg.RateLimit.Enabled {
 			c.Next()
 			return
 		}
-		if d.ByUser && cfg.ByUser {
+		rl := cfg.RateLimit
+		if d.ByUser && rl.ByUser {
 			if uid := c.GetString("user_id"); uid != "" {
 				if d.Limiter != nil && !allowOrReject(c, d.Limiter, "user", "u:"+uid) {
 					return
@@ -434,19 +461,34 @@ func InternalOnly(token string) gin.HandlerFunc {
 // BodyLimit 限制请求体大小。
 func BodyLimit(max int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if max > 0 {
-			// 先看声明的长度：能直接判定超限就立刻 413，不必等 JSON 解码到
-			// 一半才失败。解码中途超限时标准库只会给出 "unexpected EOF"，
-			// 与"JSON 没写完整"无法区分，最终被报成 400。
-			if c.Request.ContentLength > max {
-				response.Fail(c, errs.PayloadTooLarge("请求体超过大小限制"))
-				c.Abort()
-				return
-			}
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)
-		}
-		c.Next()
+		applyBodyLimit(c, max)
 	}
+}
+
+// BodyLimitFunc 动态读取当前配置的 max_body_size；热修改后下一请求生效。
+func BodyLimitFunc(src func() *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var max int64
+		if cfg := src(); cfg != nil {
+			max = cfg.Server.MaxBodySize
+		}
+		applyBodyLimit(c, max)
+	}
+}
+
+func applyBodyLimit(c *gin.Context, max int64) {
+	if max > 0 {
+		// 先看声明的长度：能直接判定超限就立刻 413，不必等 JSON 解码到
+		// 一半才失败。解码中途超限时标准库只会给出 "unexpected EOF"，
+		// 与"JSON 没写完整"无法区分，最终被报成 400。
+		if c.Request.ContentLength > max {
+			response.Fail(c, errs.PayloadTooLarge("请求体超过大小限制"))
+			c.Abort()
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, max)
+	}
+	c.Next()
 }
 
 // Timeout 通过上下文超时约束下游调用（数据库、RPC 会感知该 deadline），

@@ -58,7 +58,6 @@ type Gateway struct {
 	balancer *discovery.Balancer
 	govBal   *gov.Balancer
 	log      *zap.Logger
-	token    string
 	caller   string
 	table    atomic.Pointer[routeTable]
 }
@@ -68,7 +67,7 @@ type Gateway struct {
 // 允许 micro.routes 为空：纯治理模式（gov.enabled）下路由全部来自控制面快照，
 // 静态规则只是冷启动兜底。是否"两样都没有"属于配置错误，由装配层判断——
 // 网关本身不该知道治理订阅的存在。
-func New(cfg config.Micro, registry discovery.Registry, internalToken, caller string, log *zap.Logger) (*Gateway, error) {
+func New(cfg config.Micro, registry discovery.Registry, _ string, caller string, log *zap.Logger) (*Gateway, error) {
 	if log == nil {
 		log = zap.NewNop()
 	}
@@ -80,7 +79,6 @@ func New(cfg config.Micro, registry discovery.Registry, internalToken, caller st
 		balancer: discovery.NewBalancer(5 * time.Second),
 		govBal:   gov.NewBalancer(5 * time.Second),
 		log:      log,
-		token:    internalToken,
 		caller:   caller,
 	}
 	g.state.Store(st)
@@ -221,6 +219,11 @@ func (g *Gateway) Handler() gin.HandlerFunc {
 // 项目整站（页面、静态资源、API）原样转发给后端，未命中时由调用方回落到
 // 网关自带的控制台资源。
 func (g *Gateway) TryServe(c *gin.Context) bool {
+	// /internal 是进程间信任域，网关只允许自身显式注册的内部路由处理，
+	// 绝不把外部请求转发到上游的 /internal/*。
+	if strings.HasPrefix(c.Request.URL.Path, "/internal/") {
+		return false
+	}
 	st := g.state.Load()
 	// 判据是"快照是否就位"，不是"快照里有没有规则"：空路由表意味着运维把规则全部下线，必须以 404 表达出来，
 	// 而不是悄悄回落到配置文件继续转发。
@@ -347,12 +350,15 @@ func (g *Gateway) newProxyFor(rt *gov.Route, addr string, transport http.RoundTr
 	}
 }
 
+// inject 为上游请求补齐可信的转发信息。
+//
+// X-Internal-Token 绝不能被网关注入：网关直面公网，如果替外部请求盖上内部
+// 令牌，外部调用者就能冒充内部进程调用 /internal/* 或历史上挂在 /api 下的
+// 内部接口（Confused Deputy）。这里强制剥离客户端自带的同名头，防止透传。
 func (g *Gateway) inject(req *http.Request) {
+	req.Header.Del("X-Internal-Token")
 	if _, ok := req.Header["User-Agent"]; !ok {
 		req.Header.Set("User-Agent", "tenon-gateway")
-	}
-	if g.token != "" {
-		req.Header.Set("X-Internal-Token", g.token)
 	}
 	if g.caller != "" {
 		req.Header.Set("X-Caller-Service", g.caller)
@@ -448,22 +454,7 @@ func (g *Gateway) newProxy(rt *Route, target string, transport http.RoundTripper
 				req.URL.Path = p
 				req.URL.RawPath = ""
 			}
-			if _, ok := req.Header["User-Agent"]; !ok {
-				req.Header.Set("User-Agent", "tenon-gateway")
-			}
-			if g.token != "" {
-				req.Header.Set("X-Internal-Token", g.token)
-			}
-			if g.caller != "" {
-				req.Header.Set("X-Caller-Service", g.caller)
-			}
-			if req.Header.Get("X-Forwarded-Proto") == "" {
-				proto := "http"
-				if req.TLS != nil {
-					proto = "https"
-				}
-				req.Header.Set("X-Forwarded-Proto", proto)
-			}
+			g.inject(req)
 		},
 	}
 }

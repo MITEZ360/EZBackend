@@ -97,18 +97,10 @@ func (s *Service) Login(ctx context.Context, in *LoginInput, meta ClientMeta) (*
 	if s.cfg.Security.SessionSingle {
 		_ = s.RevokeUserSessions(ctx, user.ID)
 	}
-	pair, err := s.issueSession(ctx, &user, meta)
+	pair, err := s.completeLogin(ctx, &user, meta)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	now := time.Now()
-	s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
-		"last_login_at": now,
-		"last_login_ip": meta.IP,
-		"login_count":   gorm.Expr("login_count + 1"),
-	})
-	s.writeLoginLog(ctx, &user, meta, 1, "登录成功")
 
 	info, err := s.buildUserInfo(ctx, &user)
 	if err != nil {
@@ -127,22 +119,42 @@ func (s *Service) SignIn(ctx context.Context, user *model.User, meta ClientMeta)
 	if s.cfg.Security.SessionSingle {
 		_ = s.RevokeUserSessions(ctx, user.ID)
 	}
-	pair, err := s.issueSession(ctx, user, meta)
+	pair, err := s.completeLogin(ctx, user, meta)
 	if err != nil {
 		return nil, nil, err
 	}
-	now := time.Now()
-	_ = s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
-		"last_login_at": now,
-		"last_login_ip": meta.IP,
-		"login_count":   gorm.Expr("login_count + 1"),
-	}).Error
-	s.writeLoginLog(ctx, user, meta, 1, "登录成功")
 	info, err := s.buildUserInfo(ctx, user)
 	if err != nil {
 		return nil, nil, err
 	}
 	return pair, info, nil
+}
+
+// completeLogin 把会话创建与用户登录统计合并进同一事务（3 次写降为 2 次），
+// 事务提交后再写会话缓存与登录日志。登录日志沿用"写失败只告警"的语义，
+// 不因为审计表异常而阻塞用户登录。
+func (s *Service) completeLogin(ctx context.Context, user *model.User, meta ClientMeta) (*TokenPair, error) {
+	var pair *TokenPair
+	var sid string
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		pair, sid, err = s.buildSession(ctx, tx, user, meta)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		return tx.Model(&model.User{}).Where("id = ?", user.ID).Updates(map[string]any{
+			"last_login_at": now,
+			"last_login_ip": meta.IP,
+			"login_count":   gorm.Expr("login_count + 1"),
+		}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	_ = s.cache.Set(ctx, "sess:"+sid, []byte(user.ID), s.jwt.RefreshTTL())
+	s.writeLoginLog(ctx, user, meta, 1, "登录成功")
+	return pair, nil
 }
 
 // ---- 登录风控 ----

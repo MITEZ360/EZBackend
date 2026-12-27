@@ -71,11 +71,17 @@ make dist-msg
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/v1/public/cn-config` | 注册/邮箱注册/短信登录开关 |
+| POST | `/api/v1/auth/signup` | 通用账号自助注册（`auth` 模块，非 `cnauth`）：`security.self_register_enabled=true` 时开放，用户名 + 口令（可选邮箱），不依赖验证码 |
 | POST | `/api/v1/auth/email/code` | 发送邮箱注册验证码（`scene`: register） |
 | POST | `/api/v1/auth/sms/code` | 发送短信验证码（`scene`: register / login / reset） |
 | POST | `/api/v1/auth/register` | 注册，成功直接返回登录态 |
 | POST | `/api/v1/auth/login/phone` | 短信验证码登录；手机号未注册且开放注册时自动建号 |
 | POST | `/api/v1/auth/password/reset` | 短信验证码重置密码 |
+
+> `/api/v1/auth/signup` 由 `auth` 模块提供（所有预置发行版都编入），默认关闭；
+> 校验用户名格式、口令策略与用户名/邮箱唯一性，开启 `security.captcha_enabled` 时要求
+> 图形验证码，创建用户并关联 `r_user`，成功后直接签发会话。它不发送验证码，与
+> `cnauth` 的邮箱/短信注册互不依赖，可单独开放。开关可在「运行参数 → 安全」热调整。
 
 邮箱注册请求（当前默认渠道，需 `cn.email_register_enabled=true`；只允许
 `cn.email_domains` 域名或 `cn.email_allowlist` 白名单内的邮箱，重复邮箱直接返回 409）：

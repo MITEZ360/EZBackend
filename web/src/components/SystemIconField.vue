@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import { Delete, Upload } from '@element-plus/icons-vue'
-import { fileApi } from '@/api/ops'
+import { fileApi } from '@/api/file'
 
 /**
  * 系统图标（app.icon）编辑控件。

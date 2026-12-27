@@ -63,6 +63,10 @@ const (
 	TokenRoutePolicy Token = "routepolicy"
 	// TokenSessionAdmin 会话作废能力（auth 模块提供）。
 	TokenSessionAdmin Token = "sessionadmin"
+	// TokenFileStats 文件统计能力（file 模块提供，供工作台可选消费）。
+	TokenFileStats Token = "filestats"
+	// TokenAuditStats 审计/登录统计能力（audit 模块提供，供工作台可选消费）。
+	TokenAuditStats Token = "auditstats"
 )
 
 // String 便于日志与错误信息里直接打印令牌。
@@ -142,4 +146,25 @@ type Grantor interface {
 type MembershipReader interface {
 	OfUser(ctx context.Context, userID string) (*model.MembershipSnapshot, error)
 	HasBenefit(ctx context.Context, userID, key string) (bool, error)
+}
+
+// FileStats 由文件模块实现，供工作台展示文件总数；模块被裁剪时消费方按 0 展示。
+type FileStats interface {
+	CountFiles(ctx context.Context) (int64, error)
+}
+
+// AuditSummary 是工作台需要的审计/登录聚合视图，由 audit 模块按自己的表计算。
+type AuditSummary struct {
+	TodayLogins   int64
+	LoginFailures int64
+	TodayOps      int64
+	// LoginByDay / OpsByDay 以 YYYY-MM-DD 为键，时间范围由消费方指定。
+	LoginByDay map[string]int64
+	OpsByDay   map[string]int64
+	Recent     []*model.LoginLog
+}
+
+// AuditStats 由审计模块实现，供工作台查询统计，避免工作台直查审计表。
+type AuditStats interface {
+	DashboardSummary(ctx context.Context, from, todayStart, todayEnd time.Time) (AuditSummary, error)
 }

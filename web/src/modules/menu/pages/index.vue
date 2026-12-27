@@ -9,7 +9,7 @@ import {
   type TableInstance,
 } from 'element-plus'
 import { ArrowDown, ArrowUp, Plus, Refresh } from '@element-plus/icons-vue'
-import { menuApi, type MenuPayload } from '@/api/system'
+import { menuApi, type MenuPayload } from '@/api/menu'
 import type { MenuNode } from '@/api/types'
 import { menuIcons, resolveIcon } from '@/utils/icons'
 import { useAuthStore } from '@/stores/auth'

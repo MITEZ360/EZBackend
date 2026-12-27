@@ -183,3 +183,10 @@ func (s *Service) Open(ctx context.Context, id string) (io.ReadCloser, *model.Fi
 	}
 	return fh, f, nil
 }
+
+// CountFiles 返回文件总数，供工作台通过 modulekit.FileStats 契约复用。
+func (s *Service) CountFiles(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.WithContext(ctx).Model(&model.File{}).Count(&n).Error
+	return n, err
+}

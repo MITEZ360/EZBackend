@@ -8,13 +8,16 @@
 ┌──────────────────────────────────────────────────────────────┐
 │  管理控制台（Vue 3 + Element Plus，构建后 //go:embed）         │
 ├──────────────────────────────────────────────────────────────┤
-│  中间件  Trace → AccessLog → CORS → 安全头 → 限流 → 指标 → 审计│
+│  中间件  Inflight → Recovery → Trace → AccessLog → CORS →    │
+│          安全头 → BodyLimit → Metrics → AuthGate → 限流 →审计│
 ├──────────────────────────────────────────────────────────────┤
-│  auth  user  role  menu  dept  dict  config  notice           │
-│  audit  job  file  dashboard  monitor                        │
+│  30 个可装配模块：auth  user  role  menu  dept  dict  config │
+│  notice  audit  job  file  dashboard  monitor  membership    │
+│  news  apikey  cnauth  recharge  registry  route  govconfig …│
+│  发行版：tenon（默认28）/ tenon-base / tenon-gov / tenon-msg │
 ├──────────────────────────────────────────────────────────────┤
-│  platform  config · logger · database · cache · authn · authz │
-│            crypto · idgen · httpx                            │
+│  platform  config · logger · database · cache · authn · authz│
+│            crypto · idgen · httpx · routekit · modulekit     │
 └──────────────────────────────────────────────────────────────┘
     Gin · GORM · Viper · Zap · go-redis · cron · excelize / Vue 3 · Vite · Element Plus
 ```
@@ -30,7 +33,7 @@
 | 资源占用 | 单二进制、纯 Go SQLite 驱动（零 CGO）、静态资源内嵌 | 空闲进程约 **26MB** 内存、**18** 个 goroutine |
 | 请求速度 | 权限点/字典/参数短时缓存、批量填充避免 N+1、预编译语句 | 列表接口约 **0.45ms**（SQLite，单核） |
 | 日志记录全 | Zap JSON 结构化日志 + 访问日志 + 慢请求 + 操作审计 + 登录日志 | 可落到 ELK/Loki，按 traceId 串联 |
-| 业务覆盖 | 30 个可装配模块、236 条 REST 接口、39 个控制台页面、6 个内置任务执行器 | 覆盖中小企业通用后台需求 |
+| 业务覆盖 | 30 个可装配模块、233 条 REST 接口、39 个控制台页面、6 个内置任务执行器 | 覆盖中小企业通用后台需求 |
 | 上线保障 | 版本化迁移与回滚、定时备份与校验恢复、Swagger 自动接口文档 | 发布流程可控，不靠手写脚本 |
 | 部署弹性 | `mono` / `gateway` / `service` 三种形态同一份代码 | 从 1 台机器平滑演进到微服务 |
 | 升级切换 | 控制面按版本加权分流 + 进程两阶段终止排空 | 灰度放量、秒级回滚，在途请求不中断 |
@@ -50,7 +53,7 @@
 | Base 发行版模块 | 20 |
 | 治理面发行版模块 | 23 |
 | 消息发行版模块 | 25 |
-| REST 接口 | 237 |
+| REST 接口 | 233 |
 | 控制台页面 | 39 |
 <!-- stats:end -->
 
@@ -84,6 +87,9 @@ go run ./cmd/tenon -config configs/config.yaml
 ./bin/tenon -mode service    # 领域服务：按 modules 裁剪接口
 ```
 
+另有三个内置裁剪发行版（各自独立配置与库）：`tenon-base`（后台基础）、
+`tenon-gov`（独立治理面）、`tenon-msg`（内容 + 用户运营）。用法见下方「常用命令」。
+
 运维与扩展能力开箱可用：
 
 ```bash
@@ -113,7 +119,7 @@ make swag-install && make docs                              # 重新生成 OpenA
 
 | 分类 | 能力 |
 | --- | --- |
-| 认证 | 账号密码登录、图形验证码、JWT 双令牌（access 2h / refresh 7d）、令牌轮换、单点登录开关、登录失败锁定、两步验证（TOTP 扫码绑定、10 个一次性恢复码、管理员重置）、会话管理（踢下线） |
+| 认证 | 账号密码登录、图形验证码、JWT 双令牌（access 2h / refresh 7d）、令牌轮换、单点登录开关、登录失败锁定、两步验证（TOTP 扫码绑定、10 个一次性恢复码、管理员重置）、会话管理（踢下线）；通用账号自助注册（`POST /api/v1/auth/signup`，默认关闭，可热开启，支持图形验证码） |
 | 授权 | RBAC（用户-角色-菜单）、按钮级权限点（`system:user:create`）、通配符超级管理员、权限缓存 + 版本号整体失效 |
 | 接口鉴权 | 路由注册时声明鉴权档位（强制匿名 / 公开 / 登录即可 / 权限点 / 仅密钥），装配末尾做差集校验，`/api/` 下未声明的路由阻断启动；后台可按接口热调档位并恢复默认，匿名白名单、凭据维护、授权管理三类写死 |
 | 数据权限 | 全部 / 本部门 / 本部门及以下 / 仅本人，按角色取最大范围 |
@@ -121,17 +127,18 @@ make swag-install && make docs                              # 重新生成 OpenA
 | 用户 | 增删改查、状态启停、重置密码、分配角色、手机号脱敏、Excel 导入 / 导出（含失败明细）、批量删除 |
 | 会员 | 多等级配置（名称/权重/标识色/默认时长）、等级权益键值对、开通/续费/取消、永久或指定到期日、到期自动降级、用户侧权益展示、按会员状态筛选、权益中间件 |
 | 对外接入 | API 密钥（服务端 / 客户端两类）、scope 与 RBAC 同构、IP 网段白名单、独立速率与日配额、一键轮换、签发时仅回显一次明文 |
-| 资讯（内容中台） | 爬虫批量推送、来源与分类白名单校验、外部 ID 与内容指纹双去重、7 天滚动清理、游标分页、按分类/来源/时间/关键词检索、开放读接口、分类与来源图标随元数据下发。命中产品：`tenon`、`msg` |
-| 自助注册与短信登录（可选模块） | 手机号注册、短信验证码登录、找回密码，复用统一会话与登录日志；阿里云/腾讯云短信网关与本地 mock。**任何预置产品都不含**，需要时在产品包里加一行导入 |
-| 会员充值（可选模块） | 会员等级售价、充值下单、微信支付 V2 Native 扫码与支付宝电脑网站支付、回调验签幂等、订单查询与关闭、管理端支付配置（密钥加密入库）。**任何预置产品都不含**，需要时在产品包里加一行导入 |
+| 资讯（内容中台） | 爬虫批量推送、来源与分类白名单校验、外部 ID 与内容指纹双去重、7 天滚动清理、游标分页、按分类/来源/时间/关键词检索、开放读接口、分类与来源图标随元数据下发、正文格式标记（plain / markdown / html）、高级内容按会员权益 `news.premium` 控制（附带免费历史窗口）。命中产品：`tenon`、`tenon-msg` |
+| 自助注册与短信登录（可选模块 `cnauth`） | 邮箱注册（验证码 + 域名/白名单，`mail.provider` 支持 smtp / mock）、手机号注册、短信验证码登录、找回密码，复用统一会话与登录日志；短信网关支持 mock / aliyun / tencent。默认发行版不含，`tenon-msg` 已收录；通用自助注册（用户名/邮箱 + 口令）在 `auth` 模块，由 `security.self_register_enabled` 控制 |
+| 会员充值（可选模块 `recharge`） | 会员等级售价、充值下单、微信支付 V2 Native 扫码与支付宝电脑网站支付、回调验签幂等、订单查询与关闭、管理端支付配置（密钥加密入库）。默认发行版不含，`tenon-msg` 已收录 |
+| 服务治理（可选模块） | 服务目录与实例心跳、动态路由（Host / 前缀 / Header / Query 条件，支持整站反代与按版本平滑加权分流）、配置中心（命名空间 × 环境发布与回滚，支持运行参数下发）、集群节点批量重启 / 配置重载；独立发行版 `tenon-gov` 可单独运营 |
 | 角色 | 数据范围、菜单授权、内置角色保护 |
 | 菜单 | 目录/菜单/按钮三级、导航树、权限点自动收集、拖拽排序字段 |
 | 字典 | 字典类型 + 字典项、前端 `PublicData` 一次性拉取、10 分钟缓存 |
 | 参数 | 分组键值配置、公开参数（登录页可读）、敏感值加密展示 |
-| 配置中心（可选接入） | 治理面按命名空间管理业务配置并发布；服务通过可选 `configclient` 模块/SDK 接入，按 global/service 作用域过滤并热更新；不接入时服务使用本地配置文件与运行参数独立运行 |
+| 配置中心（可选接入） | 治理面按命名空间管理业务配置并发布（支持按环境覆盖、运行参数下发），服务通过可选 `configclient` 模块/SDK 接入，按 global/service 作用域过滤并热更新；不接入时服务使用本地配置文件与运行参数独立运行 |
 | 公告 | 通知/公告/预警、置顶、发布状态 |
 | 环境标识 | 本环境名称与主题色（顶部色带 + 强调色）、可跳转环境清单（名称/IP/端口/配色）、页头一键切换；清单只存在数据库（`sys_environment`），在「环境设置」页维护；身份由 `app.env` 决定，本环境的端口与协议取自 `server` 配置，跨环境整站跳转 |
-| 外观 | 主题色（选一个基色，七级色阶与 Element Plus 主色阶运行时派生）、侧栏与顶栏四种风格（随界面/深色/主题色/自定义底色，文字与选中态按亮度自动配色）、圆角三档、深色/灰色/色弱；两层配置：管理员可把一套外观设为**系统默认**（登录页也生效），个人可各自覆盖，优先级 个人 > 系统默认 > 环境色 > 出厂色；环境色仍保留在徽标与顶部色带 |
+| 外观 | 主题色（选一个基色，七级色阶与 Element Plus 主色阶运行时派生）、侧栏与顶栏四种风格（随界面/深色/主题色/自定义底色，文字与选中态按亮度自动配色）、圆角三档、深色/灰色/色弱；站点图标（运行参数 `app.icon`，可上传或填 URL，侧栏/登录页/favicon 热生效，空值回退名称首字与内置图标）；两层配置：管理员可把一套外观设为**系统默认**（登录页也生效），个人可各自覆盖，优先级 个人 > 系统默认 > 环境色 > 出厂色；环境色仍保留在徽标与顶部色带 |
 | 消息 | 站内信收件箱、未读数轮询、已读回执、全员/角色/指定用户投递、撤回、公告发布自动同步 |
 | 审计 | 登录日志、操作日志（请求/响应体脱敏截断）、在线用户、批量异步落库、自动清理 |
 | 任务 | cron 表达式、跳过并发执行、启用停用、手动触发、执行日志、防重入、Redis 分布式锁（多实例只跑一份） |
@@ -147,23 +154,24 @@ make swag-install && make docs                              # 重新生成 OpenA
 
 ```
 .
-├── cmd/tenon/                # 入口：-config / -mode / -version
-├── configs/                 # mono / gateway / service 三套配置样例
+├── cmd/                     # 入口：tenon（默认）/ tenon-base / tenon-gov / tenon-msg
+├── configs/                 # 各产品与形态配置样例（含 base / gov / msg / gateway / service / cn）
 ├── internal/
 │   ├── bootstrap/           # 装配：配置 → 日志 → 数据库 → 缓存 → 模块 → 路由 → 生命周期
-│   ├── router/              # 路由注册，按模块拆分（auth/system/ops），支持模块裁剪
-│   ├── middleware/          # trace/日志/恢复/CORS/限流/审计/指标/鉴权鉴权点
-│   ├── micro/               # 网关：前缀路由 + 服务发现 + 按版本分流 + 重试 + 熔断
-│   ├── model/               # GORM 模型（用户/角色/菜单/部门/字典/参数/日志/任务/文件/消息）
-│   ├── modules/             # 30 个可装配模块，统一 service.go + handler.go
-│   └── platform/            # 基础设施：config logger database cache authn authz crypto idgen httpx lifecycle
-├── pkg/                     # 通用库：errs response query utils event client discovery version
+│   ├── distribution/        # 产品清单：tenon / base / gov / msg（空白导入决定编入哪些模块）
+│   ├── router/              # 路由注册，按模块拆分，支持模块裁剪与外部前端托管
+│   ├── middleware/          # trace/日志/恢复/CORS/限流/审计/指标/AuthGate 鉴权
+│   ├── micro/               # 网关：前缀与 Host 路由 + 服务发现 + 按版本分流 + 重试 + 熔断
+│   ├── model/               # GORM 模型（用户/角色/菜单/部门/字典/参数/日志/任务/文件/消息/会员/资讯/治理）
+│   ├── modules/             # 30 个可装配模块，统一 service.go + handler.go（大模块按用例拆同包文件）
+│   └── platform/            # 基础设施：config logger database cache authn authz crypto idgen httpx routekit modulekit…
+├── pkg/                     # 通用库：errs response query utils event client discovery gov version
 ├── web/                     # 管理控制台：Vue 3 + TS + Element Plus + Vite
 │   ├── src/                 #   api / components / layouts / pages / router / stores / styles
 │   ├── dist/                #   构建产物，由 //go:embed all:dist 打入二进制
 │   └── embed.go
 ├── deploy/                  # Dockerfile 由根目录提供；compose 与 K8s 清单在 deploy/
-├── docs/                    # 架构、配置、API、部署、微服务、二次开发
+├── docs/                    # 架构、配置、API、部署、微服务、治理、二次开发
 └── test/                    # 端到端集成测试与基准测试
 ```
 
@@ -175,12 +183,15 @@ make swag-install && make docs                              # 重新生成 OpenA
 Client
   → Inflight（在途计数，停机时据此判断"活干完了没有"）
   → Recovery（panic 兜底）
+  → i18n（语言协商）
   → Trace（生成/复用 X-Trace-Id，写入日志与响应头）
   → AccessLog（方法/路径/状态/耗时/字节/IP/UA，慢请求 Warn）
-  → CORS / SecurityHeaders / BodyLimit / RateLimit / Metrics
-  → Auth（解析 JWT → 校验会话 → 加载权限点缓存）
-  → AuthGate（按路由档位解析身份与权限点：用户走 RBAC，密钥走 scope，超级管理员放行）
-  → Audit（非 GET 请求记录操作日志，敏感字段脱敏）
+  → CORS / SecurityHeaders / BodyLimit / Metrics
+  → 路由组分流：
+      /api/v1 公开组      AuthGate（匿名/公开档位可附带可选登录身份）→ 认证入口限流 → 动态限流
+      /api/v1 登录后组    AuthGate（用户 RBAC / 密钥 scope / 超管放行）→ 强制改密 →
+                          动态限流 → Audit（SkipAudit 可跳过）→ Handler
+      /api/open/v1        AuthGate → 动态限流 → Handler
   → Handler → Service（数据权限过滤 / 事务 / 缓存）
   → response.OK/PageOK（{code,message,data,traceId}）
 ```
@@ -223,7 +234,8 @@ make help       # 查看全部目标
 
 共 20 个模块（默认发行版 28 个模块）。不进 Base 二进制的模块：
 `news`（资讯）、`membership`（会员）、`recharge`（充值）、`cnauth`（自助注册与短信登录）、
-`apikey`（开放密钥）、`cluster`（集群协同）、`flow`（工作流）、`registry`/`route`（服务治理）。
+`apikey`（开放密钥）、`cluster`（集群协同）、`flow`（工作流）、
+`registry`/`route`/`govconfig`（服务治理）。
 
 前端同步裁剪：`make dist-base` 把该产品实际装配的模块名（`-print-modules` 的输出）
 传给前端，未列模块的页面不会生成 chunk，直接访问这些路径落到 404。页面判断"某个
@@ -277,8 +289,15 @@ gov:
 
 服务实例接入后按 `gov.service_name` 归组；`configclient` 模块（已随各发行版编入）自动
 从控制面快照读取本服务的业务配置，业务模块可通过 `modulekit.TokenConfigClient` 读取并订阅
-变更。不配置 `gov.control_url` 或 `modules.enabled` 去掉 `configclient` 时，服务不连接任何
+变更。配置项按「命名空间 × 环境」发布（基础层 + 环境覆盖层），客户端按 `app.env` 叠加；
+共享命名空间 `runtime` 与 `<service>.runtime` 还可下发运行参数覆盖，优先级为
+专属命名空间 > 共享 `runtime` > 本机管理端覆盖 > 配置文件/环境变量 > 默认值。
+不配置 `gov.control_url` 或 `modules.enabled` 去掉 `configclient` 时，服务不连接任何
 配置中心，使用本地配置文件与运行参数独立运行。
+
+动态路由支持 `Host`（含通配子域）、前缀、Header、Query 条件与按版本权重分流；
+单机多项目场景可用一条 `host=项目域名, prefix=/` 规则把整站请求（页面、静态资源、
+`/api/v1`）反代给对应项目，详见 [docs/deploy.md](docs/deploy.md) §2.2。
 
 治理面本身是控制面，`gov.enabled` 保持 `false`——它不需要订阅自己。
 
@@ -424,6 +443,8 @@ SIGTERM
 | [docs/microservices.md](docs/microservices.md) | 三种形态、服务发现、网关、服务间调用 |
 | [docs/governance.md](docs/governance.md) | 服务治理面设计：注册发现、动态路由、配置中心、revision 与快照模型 |
 | [docs/deploy.md](docs/deploy.md) | 二进制/Docker/Compose/K8s 部署、可观测、备份、扩容 |
+| [docs/frontend-modules.md](docs/frontend-modules.md) | 前端模块约定、按产品裁剪、子路径部署与界面规范 |
+| [docs/cn.md](docs/cn.md) | 邮箱注册、短信登录、OAuth 扩展、会员充值与支付 |
 | [docs/development.md](docs/development.md) | 新增业务模块的完整步骤、分支模型、提交规范、测试分层与踩坑记录 |
 | [docs/engineering-practices.md](docs/engineering-practices.md) | 外部项目调研结论、改进路线与验收标准（P0/P1 已落地，P2 待办） |
 | [docs/architecture-roadmap.md](docs/architecture-roadmap.md) | 架构审视与演进优化路线：信任边界、并发模型、分布式一致性与数据解耦改进设计 |
@@ -439,6 +460,7 @@ SIGTERM
 
 - 密码 bcrypt（cost 10）存储，强度策略可配（长度 / 字母+数字 / 四类字符）
 - 登录失败计数 + 账号锁定，图形验证码可开启
+- 通用自助注册默认关闭（`security.self_register_enabled`），开启后校验用户名/口令策略与唯一性并纳入认证入口限流
 - 两步验证：TOTP（兼容 Google / Microsoft / Duo / Bitwarden 等）、恢复码、管理员重置
 - JWT HS256 + 会话表双校验，登出/踢下线立即失效
 - 审计日志对 `password` / `token` / `secret` 等字段自动脱敏

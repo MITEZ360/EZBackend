@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -47,6 +48,7 @@ type modelSpec struct {
 	Label     string      `json:"label"`
 	AlwaysOn  bool        `json:"alwaysOn"`
 	DependsOn []string    `json:"dependsOn"`
+	Models    []string    `json:"models"`
 	Menus     []modelMenu `json:"menus"`
 	Jobs      []modelJob  `json:"jobs"`
 }
@@ -74,6 +76,19 @@ func buildModel(root string) modelDoc {
 		}
 		if ms.DependsOn == nil {
 			ms.DependsOn = []string{}
+		}
+		ms.Models = make([]string, 0, len(s.Models))
+		for _, m := range s.Models {
+			if m == nil {
+				continue
+			}
+			t := reflect.TypeOf(m)
+			for t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			if t.Name() != "" {
+				ms.Models = append(ms.Models, t.Name())
+			}
 		}
 		for _, m := range s.Menus {
 			ms.Menus = append(ms.Menus, modelMenu{

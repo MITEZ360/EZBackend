@@ -10,11 +10,13 @@ const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
 }))
 
-vi.mock('@/api/ops', () => ({
+vi.mock('@/api/configcenter', () => ({
   configApi: { items: mocks.items, save: mocks.save, reload: mocks.reload },
+}))
+vi.mock('@/api/cluster', () => ({
   clusterApi: { dispatch: mocks.dispatch },
 }))
-vi.mock('@/api/system', () => ({
+vi.mock('@/api/environment', () => ({
   environmentApi: { current: mocks.envCurrent, switchable: vi.fn(), list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
 }))
 

@@ -51,6 +51,9 @@ spec:
             # 网关模式下转发规则可通过挂载配置文件提供，保持与 configs/config.gateway.yaml 一致
             - name: TENON_GATEWAY_ROUTES
               value: "/api/v1=tenon-core"
+            # 网关直面 Ingress/LB 时按实际网段配置，边缘限流才能按真实客户端 IP 聚合
+            - name: TENON_SERVER_TRUSTED_PROXIES
+              value: "10.0.0.0/8,172.16.0.0/12"
           resources:
             requests:
               cpu: 50m

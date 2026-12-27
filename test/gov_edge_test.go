@@ -69,12 +69,12 @@ func TestGovernanceParamErrors(t *testing.T) {
 		{"服务名含空格", http.MethodPost, "/api/v1/gov/services", `{"name":"bad name"}`, auth, http.StatusBadRequest},
 		{"服务名含斜杠", http.MethodPost, "/api/v1/gov/services", `{"name":"a/b"}`, auth, http.StatusBadRequest},
 		{"服务名过长", http.MethodPost, "/api/v1/gov/services", `{"name":"` + strings.Repeat("x", 100) + `"}`, auth, http.StatusBadRequest},
-		{"注册缺令牌", http.MethodPost, "/api/v1/gov/instances/register", `{"service":"edge-svc","host":"127.0.0.1","port":8080}`, nil, http.StatusUnauthorized},
-		{"注册端口超界", http.MethodPost, "/api/v1/gov/instances/register", `{"service":"edge-svc","host":"127.0.0.1","port":70000}`, internal, http.StatusBadRequest},
-		{"注册端口为负", http.MethodPost, "/api/v1/gov/instances/register", `{"service":"edge-svc","host":"127.0.0.1","port":-1}`, internal, http.StatusBadRequest},
-		{"注册主机含空格", http.MethodPost, "/api/v1/gov/instances/register", `{"service":"edge-svc","host":"1.2.3.4 5","port":80}`, internal, http.StatusBadRequest},
-		{"注册主机过长", http.MethodPost, "/api/v1/gov/instances/register", `{"service":"edge-svc","host":"` + strings.Repeat("h", 300) + `","port":80}`, internal, http.StatusBadRequest},
-		{"注册服务名非法", http.MethodPost, "/api/v1/gov/instances/register", `{"service":"bad svc","host":"1.2.3.4","port":80}`, internal, http.StatusBadRequest},
+		{"注册缺令牌", http.MethodPost, "/internal/gov/instances/register", `{"service":"edge-svc","host":"127.0.0.1","port":8080}`, nil, http.StatusUnauthorized},
+		{"注册端口超界", http.MethodPost, "/internal/gov/instances/register", `{"service":"edge-svc","host":"127.0.0.1","port":70000}`, internal, http.StatusBadRequest},
+		{"注册端口为负", http.MethodPost, "/internal/gov/instances/register", `{"service":"edge-svc","host":"127.0.0.1","port":-1}`, internal, http.StatusBadRequest},
+		{"注册主机含空格", http.MethodPost, "/internal/gov/instances/register", `{"service":"edge-svc","host":"1.2.3.4 5","port":80}`, internal, http.StatusBadRequest},
+		{"注册主机过长", http.MethodPost, "/internal/gov/instances/register", `{"service":"edge-svc","host":"` + strings.Repeat("h", 300) + `","port":80}`, internal, http.StatusBadRequest},
+		{"注册服务名非法", http.MethodPost, "/internal/gov/instances/register", `{"service":"bad svc","host":"1.2.3.4","port":80}`, internal, http.StatusBadRequest},
 		{"路由目标不存在", http.MethodPost, "/api/v1/gov/routes", `{"prefix":"/api/x","service":"ghost"}`, auth, http.StatusBadRequest},
 		{"路由方法非法", http.MethodPost, "/api/v1/gov/routes", `{"prefix":"/api/x","service":"edge-svc","methods":["TRACE"]}`, auth, http.StatusBadRequest},
 		{"路由前缀含空格", http.MethodPost, "/api/v1/gov/routes", `{"prefix":"/api x","service":"edge-svc"}`, auth, http.StatusBadRequest},
@@ -259,7 +259,7 @@ func TestGovernanceConcurrentHTTP(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			code, body := e.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", map[string]any{
+			code, body := e.jsonCall(http.MethodPost, "/internal/gov/instances/register", map[string]any{
 				"service": "load-svc", "instanceId": "same-inst", "host": "10.1.1.1", "port": 8080,
 			}, internal)
 			if code != http.StatusOK {
@@ -405,7 +405,7 @@ func TestGatewayExtremeUpstream(t *testing.T) {
 		map[string]any{"name": "ext-svc"}, auth); code != http.StatusCreated && code != http.StatusOK {
 		t.Fatalf("建服务失败: %d %v", code, body)
 	}
-	if code, body := cp.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", map[string]any{
+	if code, body := cp.jsonCall(http.MethodPost, "/internal/gov/instances/register", map[string]any{
 		"service": "ext-svc", "instanceId": "ext-1", "host": host, "port": port,
 	}, internalHeaders()); code != http.StatusOK {
 		t.Fatalf("注册实例失败: %d %v", code, body)

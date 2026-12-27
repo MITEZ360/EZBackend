@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   clearLogins: vi.fn(),
 }))
 
-vi.mock('@/api/ops', () => ({
+vi.mock('@/api/audit', () => ({
   logApi: { logins: mocks.logins, clearLogins: mocks.clearLogins },
 }))
 

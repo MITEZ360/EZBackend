@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """架构约束机器检查（P1-1）。
 
-四条规则：
+五条规则：
   1. internal/platform/** 与 pkg/** 不得 import internal/modules/**（内核不反向依赖业务）
   2. 数据库方言/驱动字面量判断只允许出现在白名单文件（防止业务模块散落方言分支）
   3. pkg/** 公开导出签名快照：变更必须显式 --update（防止偷改公共 API）
   4. 业务模块之间不得实体导入（跨模块走 modulekit 服务供给，白名单见 MODULE_EDGE_EXEMPT）
+  5. 模块不得直查不属于自己（且不在依赖闭包内）的业务模型（可选表裁剪后缺表保护）
 
 用法：
   python3 scripts/check_architecture.py            # 检查，违规非零退出
@@ -218,6 +219,79 @@ def rule_pkg_snapshot(update: bool) -> list[str]:
     return violations
 
 
+
+MODEL_REF = re.compile(r'\bmodel\.([A-Z][A-Za-z0-9_]*)')
+
+
+def rule_model_ownership() -> list[str]:
+    """规则 5：业务模块不得直查未声明依赖的其他模块专属模型。
+
+    底座模型（User/Role/Menu/Dept/Session/LoginLog/Notice 等未在任何 Spec.Models
+    声明的表）允许读取；专属模型只能由声明它的模块或依赖闭包内的消费者访问。
+    """
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["go", "run", "./cmd/modlist", "-json", "-"],
+            cwd=ROOT, capture_output=True, text=True, timeout=120,
+        )
+    except Exception as e:  # noqa: BLE001
+        return [f"[model-ownership] 无法读取模块模型清单: {e}"]
+    if proc.returncode != 0:
+        return [f"[model-ownership] modlist 导出失败: {proc.stderr.strip()}"]
+    try:
+        doc = json.loads(proc.stdout)
+    except Exception as e:  # noqa: BLE001
+        return [f"[model-ownership] 解析模块模型清单失败: {e}"]
+    # 一个包可以注册多个模块（system 包注册 environment 等），一个模型也可能
+    # 同时出现在多个模块的 Models 中（govconfig/route 共用 GovRelease）。
+    owners: dict[str, set[str]] = {}
+    deps: dict[str, list[str]] = {}
+    pkg_modules: dict[str, set[str]] = {}
+    for m in doc.get("modules", []):
+        deps[m["name"]] = list(m.get("dependsOn") or [])
+        suite = m.get("pkg", "").rsplit("/modules/", 1)[-1]
+        pkg_modules.setdefault(suite, set()).add(m["name"])
+        for model_name in m.get("models") or []:
+            owners.setdefault(model_name, set()).add(m["name"])
+
+    def closure(name: str) -> set[str]:
+        seen: set[str] = set()
+        stack = [name]
+        while stack:
+            cur = stack.pop()
+            for d in deps.get(cur, []):
+                if d not in seen:
+                    seen.add(d)
+                    stack.append(d)
+        return seen
+
+    violations: list[str] = []
+    mod_root = ROOT / "internal" / "modules"
+    for path in sorted(mod_root.rglob("*.go")):
+        if path.name.endswith("_test.go"):
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        parts = path.relative_to(mod_root).parts
+        if len(parts) < 2:
+            continue
+        suite = parts[0]
+        allowed: set[str] = set()
+        for mod in pkg_modules.get(suite, {suite}):
+            allowed |= closure(mod) | {mod}
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for m in MODEL_REF.finditer(line):
+                model_name = m.group(1)
+                own = owners.get(model_name)
+                if own and not (own & allowed):
+                    violations.append(
+                        f"[model-ownership] {rel}:{lineno} 包 {suite} 直查模型 "
+                        f"model.{model_name}（归属 {sorted(own)}，且不在依赖闭包内）"
+                    )
+    return violations
+
+
 def main() -> int:
     update = "--update" in sys.argv[1:]
     violations: list[str] = []
@@ -225,12 +299,13 @@ def main() -> int:
     violations += rule_dialect_whitelist()
     violations += rule_module_isolation()
     violations += rule_pkg_snapshot(update)
+    violations += rule_model_ownership()
     if violations:
         print(f"架构约束检查失败（{len(violations)} 项）：", file=sys.stderr)
         for v in violations:
             print("  " + v, file=sys.stderr)
         return 1
-    print("架构约束检查通过（import 边界 / 方言白名单 / 模块隔离 / pkg 签名快照）")
+    print("架构约束检查通过（import 边界 / 方言白名单 / 模块隔离 / pkg 签名快照 / 模型归属）")
     return 0
 
 

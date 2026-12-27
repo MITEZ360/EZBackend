@@ -136,6 +136,29 @@ make dist-base
 只在请求失败时作为降级。路由守卫会按"路由名 → 模块名"的映射直接落 404，
 避免用户从地址栏进入一个后端没启用的页面。
 
+### 3.1 子路径部署与同域托管
+
+默认构建的 `base` 是 `/`，内嵌控制台直接挂在根路径。后端配置 `server.web_dir` 指向
+一个含 `index.html` 的外部目录（默认值 `"web"` 与目录不存在都视为未启用）时：
+`/` 托管外部用户端（静态文件 + SPA 回退，`/assets/*` 缺失返回 404），内置控制台挂到
+`/admin/`（`/admin` 301 到 `/admin/`，`/admin/assets/*` 长缓存）。
+
+此时构建管理端要带子路径（环境变量会被 `make web` / `make dist-*` 子进程继承）：
+
+```bash
+VITE_BASE_PATH=/admin/ make web      # 默认产品：产物 index.html 引用 /admin/assets/...
+VITE_BASE_PATH=/admin/ make dist-msg # 或指定发行版，产物与内嵌控制台一起带子路径
+```
+
+- `vite.config.ts` 把 `VITE_BASE_PATH` 作为 `base`，路由用
+  `createWebHistory(import.meta.env.BASE_URL)`，默认 favicon 等资源同样跟随 base。
+- 先 `VITE_BASE_PATH=/admin/ make web` 再 `make build-go` 也适用（复用已有 `web/dist`）。
+- 外部用户端自己在 `web_dir` 里带完整 `index.html` 与 `assets/`，与本仓库前端互不依赖；
+  同源下可用同一套 `/uploads` 与 `/api`。
+
+相关配置与路由实现见 `docs/config.md` §2 `web_dir`、`internal/router/router.go` 的
+`mountAdminSPA` / `serveExternalWeb`。
+
 ## 4. 什么该放进模块，什么不该
 
 | 内容 | 位置 | 理由 |
@@ -382,3 +405,17 @@ ls web/dist/assets | grep -iE "news|recharge|apikey|cluster|workflow"
    scoped 规则，否则换深色侧栏后会出现白底白字。
 4. 深色模式验证一次：列表页、表单弹窗、下拉与分页都要看，浅色底块在深色下
    会变成"亮 chip"，能读但扎眼，新增页面尽量别再引入。
+
+### 11.4 站点品牌（图标与标题）
+
+- 站点图标由运行参数 `app.icon` 配置（「运行参数 → 基础」，热生效），不是前端常量：
+  后端通过 `/api/v1/public/environment` 与 `/api/v1/public/config` 下发 `icon`，前端
+  `environment` store 暴露 `siteIcon`。侧栏、登录页、OAuth 回调页在非空时渲染图片，
+  否则回退站点名首字；`App.vue` 监听 `siteIcon` 调 `utils/branding.applyFavicon` 同步
+  `<link rel="icon">`（自定义图标去掉 `type` 属性交给浏览器嗅探，清空后回落
+  `${BASE_URL}favicon.svg`）。
+- 修改图标的输入控件是 `components/SystemIconField.vue`：上传走文件模块
+  （`fileApi.upload`，≤512KB，仅位图 png/jpg/jpeg/webp/gif/bmp，不接受 SVG 避免同源
+  存储型 XSS），也可直接填 URL 或移除；无图时预览站点名首字。保存后刷新公开环境信息
+  即可生效，无需整页重载。
+- 侧栏不再显示 `Admin Console` 副标题，品牌区只保留站点名（或图标）。

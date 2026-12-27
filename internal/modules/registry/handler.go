@@ -240,22 +240,6 @@ func (h *Handler) Versions(c *gin.Context) {
 }
 
 // Register 实例注册（内部令牌鉴权）。
-// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
-// @Summary Register
-// @Tags 业务
-// @Accept json
-// @Produce json
-// @Param body body map[string]interface{} false "请求参数"
-// @Success 200 {object} map[string]interface{}
-// @Failure 400 {object} map[string]interface{}
-// @Failure 401 {object} map[string]interface{}
-// @Failure 403 {object} map[string]interface{}
-// @Failure 404 {object} map[string]interface{}
-// @Failure 409 {object} map[string]interface{}
-// @Failure 429 {object} map[string]interface{}
-// @Failure 500 {object} map[string]interface{}
-// @Router /api/v1/gov/instances/register [post]
-// KE:SWAGGER-END
 func (h *Handler) Register(c *gin.Context) {
 	var in RegisterInput
 	if !httpx.BindJSON(c, &in) {
@@ -271,22 +255,6 @@ func (h *Handler) Register(c *gin.Context) {
 }
 
 // Heartbeat 实例心跳（内部令牌鉴权）。
-// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
-// @Summary Heartbeat
-// @Tags 业务
-// @Accept json
-// @Produce json
-// @Param body body map[string]interface{} false "请求参数"
-// @Success 200 {object} map[string]interface{}
-// @Failure 400 {object} map[string]interface{}
-// @Failure 401 {object} map[string]interface{}
-// @Failure 403 {object} map[string]interface{}
-// @Failure 404 {object} map[string]interface{}
-// @Failure 409 {object} map[string]interface{}
-// @Failure 429 {object} map[string]interface{}
-// @Failure 500 {object} map[string]interface{}
-// @Router /api/v1/gov/instances/heartbeat [post]
-// KE:SWAGGER-END
 func (h *Handler) Heartbeat(c *gin.Context) {
 	var in RegisterInput
 	if !httpx.BindJSON(c, &in) {
@@ -301,22 +269,6 @@ func (h *Handler) Heartbeat(c *gin.Context) {
 }
 
 // Deregister 实例主动下线（内部令牌鉴权）。
-// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
-// @Summary Deregister
-// @Tags 业务
-// @Accept json
-// @Produce json
-// @Param id path string true "id"
-// @Success 200 {object} map[string]interface{}
-// @Failure 400 {object} map[string]interface{}
-// @Failure 401 {object} map[string]interface{}
-// @Failure 403 {object} map[string]interface{}
-// @Failure 404 {object} map[string]interface{}
-// @Failure 409 {object} map[string]interface{}
-// @Failure 429 {object} map[string]interface{}
-// @Failure 500 {object} map[string]interface{}
-// @Router /api/v1/gov/instances/{id} [delete]
-// KE:SWAGGER-END
 func (h *Handler) Deregister(c *gin.Context) {
 	instanceID := c.Param("id")
 	if err := h.svc.DeregisterScoped(c.Request.Context(), c.Query("service"), instanceID); err != nil {
@@ -332,22 +284,6 @@ func (h *Handler) Deregister(c *gin.Context) {
 // 进程停机前自己调用：把 status 改成 draining，数据面下一次拉快照就不再
 // 往这台发新请求，而在途请求照常跑完。用 POST 而不是 PUT status：
 // 这条路径不经过用户会话，只能按实例自报的身份操作，不能按主键改别人。
-// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
-// @Summary Drain
-// @Tags 业务
-// @Accept json
-// @Produce json
-// @Param body body map[string]interface{} false "请求参数"
-// @Success 200 {object} map[string]interface{}
-// @Failure 400 {object} map[string]interface{}
-// @Failure 401 {object} map[string]interface{}
-// @Failure 403 {object} map[string]interface{}
-// @Failure 404 {object} map[string]interface{}
-// @Failure 409 {object} map[string]interface{}
-// @Failure 429 {object} map[string]interface{}
-// @Failure 500 {object} map[string]interface{}
-// @Router /api/v1/gov/instances/drain [post]
-// KE:SWAGGER-END
 func (h *Handler) Drain(c *gin.Context) {
 	var body struct {
 		Service    string `json:"service"`
@@ -365,10 +301,12 @@ func (h *Handler) Drain(c *gin.Context) {
 }
 
 // internalOnly 校验内部令牌。注册与心跳是给业务进程调的，不能走用户会话。
+// 未配置令牌时 fail-closed，绝不因为漏配置就放行内部接口。
 func (h *Handler) internalOnly() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if h.token == "" {
-			c.Next()
+			c.Abort()
+			response.Fail(c, errs.Unauthorized("内部令牌未配置"))
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Token")), []byte(h.token)) != 1 {

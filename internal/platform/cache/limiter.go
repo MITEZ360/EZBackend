@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/time/rate"
 )
 
@@ -106,25 +107,29 @@ func (l *redisLimiter) Allow(ctx context.Context, key string) (bool, error) {
 
 // ---- 进程内令牌桶 ----
 
+const (
+	// localLimiterMaxKeys 钉死单机限流桶上限：匿名限流键包含 User-Agent，
+	// 没有上限时随机 UA 可在清理窗口内把内存打爆。容量满后按 LRU 驱逐。
+	localLimiterMaxKeys = 65536
+)
+
 type localLimiter struct {
 	mu      sync.Mutex
-	buckets map[string]*localBucket
+	buckets *lru.Cache[string, *localBucket]
 	rps     rate.Limit
 	burst   int
-	lastGC  time.Time
 }
 
 type localBucket struct {
 	l *rate.Limiter
-	t time.Time
 }
 
 func newLocalLimiter(rps float64, burst int) *localLimiter {
+	buckets, _ := lru.New[string, *localBucket](localLimiterMaxKeys)
 	return &localLimiter{
-		buckets: make(map[string]*localBucket),
+		buckets: buckets,
 		rps:     rate.Limit(rps),
 		burst:   burst,
-		lastGC:  time.Now(),
 	}
 }
 
@@ -144,27 +149,17 @@ func (l *localLimiter) SetRate(rps float64, burst int) {
 	}
 	l.mu.Lock()
 	l.rps, l.burst = rate.Limit(rps), burst
-	l.buckets = make(map[string]*localBucket)
+	l.buckets.Purge()
 	l.mu.Unlock()
 }
 
 func (l *localLimiter) Allow(_ context.Context, key string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := time.Now()
-	if now.Sub(l.lastGC) > 5*time.Minute {
-		for k, b := range l.buckets {
-			if now.Sub(b.t) > 10*time.Minute {
-				delete(l.buckets, k)
-			}
-		}
-		l.lastGC = now
-	}
-	b, ok := l.buckets[key]
+	b, ok := l.buckets.Get(key)
 	if !ok {
 		b = &localBucket{l: rate.NewLimiter(l.rps, l.burst)}
-		l.buckets[key] = b
 	}
-	b.t = now
+	l.buckets.Add(key, b)
 	return b.l.Allow(), nil
 }

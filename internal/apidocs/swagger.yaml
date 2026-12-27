@@ -1,4 +1,121 @@
 basePath: /
+definitions:
+  dashboard.Overview:
+    properties:
+      notices:
+        items:
+          $ref: '#/definitions/model.Notice'
+        type: array
+      recent:
+        items:
+          $ref: '#/definitions/model.LoginLog'
+        type: array
+      stats:
+        $ref: '#/definitions/dashboard.Stats'
+      trend:
+        items:
+          $ref: '#/definitions/dashboard.TrendPoint'
+        type: array
+      userDeptDist:
+        items:
+          additionalProperties: {}
+          type: object
+        type: array
+    type: object
+  dashboard.Stats:
+    properties:
+      activeUsers:
+        type: integer
+      deptCount:
+        type: integer
+      fileCount:
+        type: integer
+      loginFailures:
+        type: integer
+      onlineCount:
+        type: integer
+      roleCount:
+        type: integer
+      todayLogins:
+        type: integer
+      todayOps:
+        type: integer
+      userCount:
+        type: integer
+    type: object
+  dashboard.TrendPoint:
+    properties:
+      date:
+        type: string
+      logins:
+        type: integer
+      ops:
+        type: integer
+    type: object
+  model.LoginLog:
+    properties:
+      browser:
+        type: string
+      createdAt:
+        type: string
+      id:
+        type: string
+      ip:
+        type: string
+      location:
+        type: string
+      message:
+        type: string
+      os:
+        type: string
+      status:
+        description: 1 成功 0 失败
+        type: integer
+      userId:
+        type: string
+      username:
+        type: string
+    type: object
+  model.Notice:
+    properties:
+      content:
+        type: string
+      createdAt:
+        type: string
+      id:
+        type: string
+      publishAt:
+        type: string
+      publisherId:
+        type: string
+      status:
+        type: integer
+      title:
+        type: string
+      type:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  response.Body:
+    properties:
+      code:
+        type: integer
+      data: {}
+      instance:
+        type: string
+      message:
+        type: string
+      status:
+        type: integer
+      title:
+        type: string
+      traceId:
+        type: string
+      type:
+        description: RFC 7807 Problem Details
+        type: string
+    type: object
 info:
   contact:
     name: Tenon Framework
@@ -743,6 +860,63 @@ paths:
       summary: Captcha
       tags:
       - 认证
+  /api/v1/auth/email/code:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 请求参数
+        in: body
+        name: body
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      summary: SendEmailCode
+      tags:
+      - 认证
   /api/v1/auth/login:
     post:
       consumes:
@@ -1423,6 +1597,63 @@ paths:
       security:
       - BearerAuth: []
       summary: RevokeSession
+      tags:
+      - 认证
+  /api/v1/auth/signup:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 请求参数
+        in: body
+        name: body
+        schema:
+          additionalProperties: true
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Signup
       tags:
       - 认证
   /api/v1/auth/sms/code:
@@ -2223,8 +2454,12 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            allOf:
+            - $ref: '#/definitions/response.Body'
+            - properties:
+                data:
+                  $ref: '#/definitions/dashboard.Overview'
+              type: object
         "400":
           description: Bad Request
           schema:
@@ -5004,6 +5239,58 @@ paths:
       summary: ReceiveFrontendEvents
       tags:
       - 运维
+  /api/v1/gov/config/envs:
+    get:
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Envs
+      tags:
+      - 业务
   /api/v1/gov/config/items:
     get:
       consumes:
@@ -5567,62 +5854,6 @@ paths:
       summary: Instances
       tags:
       - 业务
-  /api/v1/gov/instances/{id}:
-    delete:
-      consumes:
-      - application/json
-      parameters:
-      - description: id
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties: true
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Not Found
-          schema:
-            additionalProperties: true
-            type: object
-        "409":
-          description: Conflict
-          schema:
-            additionalProperties: true
-            type: object
-        "429":
-          description: Too Many Requests
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Deregister
-      tags:
-      - 业务
   /api/v1/gov/instances/{id}/status:
     put:
       consumes:
@@ -5685,177 +5916,6 @@ paths:
       security:
       - BearerAuth: []
       summary: SetStatus
-      tags:
-      - 业务
-  /api/v1/gov/instances/drain:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: 请求参数
-        in: body
-        name: body
-        schema:
-          additionalProperties: true
-          type: object
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties: true
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Not Found
-          schema:
-            additionalProperties: true
-            type: object
-        "409":
-          description: Conflict
-          schema:
-            additionalProperties: true
-            type: object
-        "429":
-          description: Too Many Requests
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Drain
-      tags:
-      - 业务
-  /api/v1/gov/instances/heartbeat:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: 请求参数
-        in: body
-        name: body
-        schema:
-          additionalProperties: true
-          type: object
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties: true
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Not Found
-          schema:
-            additionalProperties: true
-            type: object
-        "409":
-          description: Conflict
-          schema:
-            additionalProperties: true
-            type: object
-        "429":
-          description: Too Many Requests
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Heartbeat
-      tags:
-      - 业务
-  /api/v1/gov/instances/register:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: 请求参数
-        in: body
-        name: body
-        schema:
-          additionalProperties: true
-          type: object
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties: true
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Not Found
-          schema:
-            additionalProperties: true
-            type: object
-        "409":
-          description: Conflict
-          schema:
-            additionalProperties: true
-            type: object
-        "429":
-          description: Too Many Requests
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Register
       tags:
       - 业务
   /api/v1/gov/releases:

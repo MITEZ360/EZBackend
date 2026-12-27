@@ -4,7 +4,7 @@ import { lastParam, mountPage } from './_mount'
 
 const mocks = vi.hoisted(() => ({ list: vi.fn() }))
 
-vi.mock('@/api/ops', () => ({
+vi.mock('@/api/file', () => ({
   fileApi: { list: mocks.list, upload: vi.fn(), download: vi.fn(), remove: vi.fn() },
 }))
 

@@ -14,7 +14,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ replace: mocks.replace, push: mocks.replace }),
 }))
 
-vi.mock('@/api/cn', () => ({
+vi.mock('@/api/cnauth', () => ({
   cnApi: {
     publicConfig: mocks.publicConfig,
     sendEmailCode: mocks.sendEmailCode,

@@ -18,8 +18,10 @@ const mocks = vi.hoisted(() => ({
   tree: vi.fn(),
 }))
 
-vi.mock('@/api/system', () => ({
+vi.mock('@/api/role', () => ({
   roleApi: { list: mocks.list, remove: mocks.remove },
+}))
+vi.mock('@/api/menu', () => ({
   menuApi: { tree: mocks.tree },
 }))
 

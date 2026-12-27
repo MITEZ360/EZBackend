@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Translation, useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
-import { deptApi, type DeptPayload } from '@/api/system'
+import { deptApi, type DeptPayload } from '@/api/dept'
 import type { DeptNode } from '@/api/types'
 
 const { t } = useI18n()

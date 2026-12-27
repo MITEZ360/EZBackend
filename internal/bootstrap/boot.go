@@ -25,6 +25,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/mailer"
 	"github.com/MITEZ360/tenon/internal/platform/migrate"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/notify"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/storage"
 	"github.com/MITEZ360/tenon/internal/router"
@@ -66,6 +67,7 @@ type boot struct {
 	store       *storage.Manager
 	mailer      mailer.Mailer
 	bus         *event.Bus
+	notify      *notify.Bus
 	jwt         *authn.Manager
 	captcha     *authn.Captcha
 	authz       *authz.Loader
@@ -133,6 +135,10 @@ func New(cfgPath string, product ...string) (*App, error) {
 
 // cleanup 幂等释放；装配失败与正常退出都会走它。
 func (b *boot) cleanup() {
+	if b.notify != nil {
+		b.notify.Close()
+		b.notify = nil
+	}
 	if b.stopWatch != nil {
 		b.stopWatch()
 		b.stopWatch = nil
@@ -257,6 +263,11 @@ func (b *boot) resolveModules() error {
 
 // migrate 按配置的迁移模式建表，再补齐"重新启用的可选模块"缺失的表，最后播种。
 func (b *boot) migrate() error {
+	// 多副本同时启动时串行化迁移与种子，避免并发 DDL / 唯一键冲突。
+	return database.WithMigrationLock(context.Background(), b.db, b.migrateLocked)
+}
+
+func (b *boot) migrateLocked() error {
 	// versioned（默认）：按版本号执行，支持回滚与数据回填；
 	// auto：沿用 AutoMigrate，只增不减，适合本地快速迭代；off：交给 CLI/CI 执行。
 	b.migrationMode = b.cfg.Migration.ResolveMode()
@@ -316,6 +327,7 @@ func (b *boot) initInfra() error {
 	b.limiter = cache.NewLimiter(ch, b.cfg.RateLimit.RPS, b.cfg.RateLimit.Burst)
 	// 认证入口单独一个桶：全站额度挡不住撞库，压低全站又会误伤业务。
 	b.authLimiter = cache.NewLimiter(ch, b.cfg.RateLimit.AuthRPS, b.cfg.RateLimit.AuthBurst)
+	b.notify = notify.New(b.cfg.Redis, b.lg)
 
 	store, err := storage.New(b.cfg.Storage, b.lg)
 	if err != nil {
@@ -376,7 +388,7 @@ func (b *boot) initInfra() error {
 func (b *boot) assembleModules() error {
 	// 模块装配上下文。engine 与 app 在装配末尾才就绪，闭包延迟解引用。
 	b.mods = modulekit.NewContext(modulekit.Context{
-		DB: b.db, Cache: b.ch, Limiter: b.limiter, Config: b.cfg, Log: b.lg, Events: b.bus,
+		DB: b.db, Cache: b.ch, Limiter: b.limiter, Config: b.cfg, Log: b.lg, Events: b.bus, Notify: b.notify,
 		Storage: b.store, Mailer: b.mailer, JWT: b.jwt, Captcha: b.captcha, Authz: b.authz,
 		Migration: b.migrationRunner, MigrationMode: b.migrationMode,
 		Instance: resolveInstanceID(b.cfg),
@@ -407,6 +419,12 @@ func (b *boot) assembleModules() error {
 	// 治理面控制服务先于模块创建：模块在 Setup 里通过 Lookup("govserver")
 	// 取到它，数据变更后调用 Bump 广播新版本。
 	b.govServer = govserver.New(b.db, b.cfg.Security.InternalToken, b.lg)
+	b.govServer.SetNotifier(b.notify)
+	b.mods.OnStart(func(ctx context.Context) error {
+		cancel := b.govServer.StartNotify(ctx)
+		b.mods.OnStop(cancel)
+		return nil
+	})
 	b.mods.Provide(modulekit.TokenGovServer, b.govServer)
 
 	// 治理快照广播中心：非网关形态的数据面只保留一条控制面订阅通道，
@@ -496,6 +514,10 @@ func (b *boot) finalize() error {
 		// 停机时由 App.Shutdown 关闭监听；移交后 boot 不再持有。
 		b.app.closers = append(b.app.closers, b.stopWatch)
 		b.stopWatch = nil
+	}
+	if b.notify != nil {
+		nb := b.notify
+		b.app.closers = append(b.app.closers, nb.Close)
 	}
 
 	// 配置中心需要知道实际启用的集合（含依赖补齐），供管理端区分

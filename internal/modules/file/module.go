@@ -25,7 +25,9 @@ func init() {
 }
 
 func setup(c *modulekit.Context) error {
-	h := NewHandler(NewService(c.DB, c.Config, c.Storage, c.Log))
+	svc := NewService(c.DB, c.Config, c.Storage, c.Log)
+	c.Provide(modulekit.TokenFileStats, svc)
+	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {
 		g.POST("/files", routekit.Perm("ops:file:upload"), h.Upload)
 		g.GET("/files", routekit.Perm("ops:file:list"), h.List)

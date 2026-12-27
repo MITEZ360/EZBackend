@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { setLocale } from '@/i18n'
 
 import { adapterHolder } from '../setup'
-import { monitorApi } from '@/api/ops'
+import { monitorApi } from '@/api/monitor'
 
 const seen: InternalAxiosRequestConfig[] = []
 const overview = {

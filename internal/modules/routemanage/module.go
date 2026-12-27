@@ -63,7 +63,7 @@ func setup(c *modulekit.Context) error {
 	}
 
 	// 鉴权覆盖：写库 + 刷新解析器。平台层通过 Provide 拿到它，反向不依赖本模块。
-	pol := NewPolicyService(c.DB, c.Log)
+	pol := NewPolicyService(c.DB, c.Log, c.Notify)
 	if c.Resolver != nil {
 		pol.Bind(c.Resolver)
 	}

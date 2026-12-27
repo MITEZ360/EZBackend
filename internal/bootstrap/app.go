@@ -158,6 +158,11 @@ func newGovClient(cfg *config.Config, lg *zap.Logger, onApply func(*gov.Snapshot
 	if !cfg.Gov.Enabled || strings.TrimSpace(cfg.Gov.ControlURL) == "" {
 		return nil
 	}
+	parts := cfg.Gov.SnapshotParts
+	if len(parts) == 0 && strings.EqualFold(cfg.Micro.Mode, "gateway") {
+		// 网关处于 DMZ 边缘，只订阅转发所需的路由与实例分区，不接触业务配置。
+		parts = []string{gov.PartRoute, gov.PartRegistry}
+	}
 	return gov.NewClient(gov.ClientConfig{
 		BaseURL:      cfg.Gov.ControlURL,
 		Token:        cfg.Security.InternalToken,
@@ -165,6 +170,7 @@ func newGovClient(cfg *config.Config, lg *zap.Logger, onApply func(*gov.Snapshot
 		Service:      govServiceName(cfg),
 		PollInterval: cfg.Gov.PollInterval,
 		SnapshotFile: cfg.Gov.SnapshotFile,
+		Parts:        parts,
 		OnApply:      onApply,
 		Announce:     announceOf(cfg),
 		Logger:       lg,

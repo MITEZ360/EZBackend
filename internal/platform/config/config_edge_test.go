@@ -189,6 +189,8 @@ func TestShippedConfigsLoad(t *testing.T) {
 		if raw, err := os.ReadFile(path); err == nil && !hasSecretLine(string(raw)) {
 			t.Setenv("TENON_JWT_SECRET", "0123456789abcdef0123456789abcdef")
 		}
+		// 生产模板同样不内置内部令牌，按真实部署方式补充环境变量后再校验。
+		t.Setenv("TENON_SECURITY_INTERNAL_TOKEN", "0123456789abcdef0123456789abcdef")
 		if _, err := Load(path); err != nil {
 			t.Fatalf("%s 加载失败: %v", name, err)
 		}

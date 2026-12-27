@@ -398,3 +398,14 @@
 - **决定**：① `AuthGate` 的 `anon/public` 分支解析令牌后写入身份（已在 fa5b124 修复并补 `gate_public_identity_test.go`）；`cnApi.publicConfig/channels` 补 `silent: true`。② 新增 `middleware.SkipAudit(c)`，`Audit` 读取请求体前与 `c.Next()` 后均检查 `audit_skip` 跳过落库与事件；`modulekit` 导出 `MembershipReader`（`OfUser` + `HasBenefit`），`membership.Service` 编译期断言实现。③ `Security` 新增 `security.self_register_enabled`（默认 false，管理端热开关）与 `POST /api/v1/auth/signup`：校验用户名格式/口令策略/用户名与邮箱唯一性，在事务内创建用户并关联 `r_user`，成功后签发会话与刷新 Cookie；`security.captcha_enabled` 开启时要求图形验证码；纳入认证入口独立限流。④ `Server` 恢复 `server.web_dir`（默认 `web`）：非默认且含 `index.html` 时 `/` 托管该外部用户端目录（静态文件 + SPA 回退，`/assets/*` 长缓存，缺失资源 404），内置管理端挂 `/admin/`（`/admin` 301、`/admin/assets/*` 长缓存、SPA 回退），前端 `vite.config.ts` 支持 `VITE_BASE_PATH`、router 使用 `import.meta.env.BASE_URL`、默认 favicon 跟随 base；目录无效时告警回退原行为。⑤ config 加载在未显式设置 `TENON_SERVER_PORT` 时读取标准 `PORT` 作为 `server.port` 兜底（覆盖配置文件）；`docs/development.md` §11.1 补 GORM `serializer:json` 切片字段更新规范（`Select` + struct `Updates`），并在踩坑表登记行。
 - **后果**：EZStudy 可直接用 `PORT` 部署到 Cloud Run、同域双挂用户端与管理端、开放无验证码依赖的通用注册，并通过 `SkipAudit` 控制审计体积、用 `MembershipReader` 读取会员快照；既有产品在未配置 web_dir/self_register 时行为不变。管理端子路径挂载依赖用 `VITE_BASE_PATH=/admin/` 重新构建前端产物。
 
+
+
+## #64　2026-12-27　落地架构审视路线 OPT-01 ~ OPT-12
+
+- **背景**：`docs/architecture-roadmap.md` 在源码基线 `1903ec5` 上识别出 12 项安全、并发、分布式与工程闭环问题；按优先级全部实现。
+- **决定**：
+  ① **信任边界**：网关移除 `X-Internal-Token` 注入并强制剥离该头、拒绝转发 `/internal/*`；实例注册/心跳/摘流/注销迁至 `/internal/gov/instances/*`（内部令牌保护）；`app.env=prod` 强制显式 `security.internal_token`，开发环境外不再回落公开占位值；内部接口令牌缺失时 fail-closed。快照接口支持 `parts=` 按调用方裁剪，网关默认只订阅 `route,registry`，本地快照落盘前剔除加密项明文。
+  ② **并发热更与内存**：配置快照改用 `atomic.Pointer[Config]` 不可变整体替换，CORS / BodyLimit 中间件逐请求读取最新配置消除伪热更；`localCache` 删除无界旁路 `ctr`、修复 `Incr` 过期重置与 `Set/Delete` 一致性；`localLimiter` 改用容量 65536 的 LRU，内存上界固定。
+  ③ **多副本与边界**：补齐 `server.trusted_proxies` / `gov.snapshot_parts` 环境变量绑定；网关挂载边缘限流；`govserver.Build` 按灰度命中桶共享 1s 缓存并用 singleflight 合并并发构建；新增 `internal/platform/notify` 轻量失效总线（Redis Pub/Sub 或进程内），策略覆盖、治理 revision、运行参数跨实例秒级收敛，注册探活加租约选主；启动迁移/种子加 MySQL `GET_LOCK` / PostgreSQL `pg_advisory_lock`（同连接释放）互斥；工作台改为通过 `FileStats`/`AuditStats` 可选契约取数，`check_architecture.py` 新增模型归属规则（直查非依赖闭包内业务模型即失败）；用户会员筛选迁入 `membership` 契约。
+  ④ **性能与工程闭环**：工作台概览 15s 缓存 + 审计按天范围 COUNT；登录成功会话与统计合并事务；恢复 `web/dist/.gitkeep` 跟踪（Makefile 构建后补回）；新增 `tenon_audit_dropped_total` 与 `audit.drop_policy`（drop/block）；前端 API 按后端模块拆分（`ops.ts`/`system.ts` 删除、`cn.ts` → `cnauth.ts`），清空 `API_FILE_EXCEPTIONS` 与聚合文件例外；Swagger 注解生成器支持 `KE:DATA <Type>` 具名响应 DTO 渐进演进。
+- **后果**：接口鉴权快照更新为 233 条（原 4 条公开内部注册接口迁入 `/internal/gov`）；生产环境升级需确保 `TENON_SECURITY_INTERNAL_TOKEN` 已显式配置；多副本 K8s 部署需按集群网段设置 `TENON_SERVER_TRUSTED_PROXIES`。

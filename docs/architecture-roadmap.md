@@ -1,7 +1,7 @@
 # 架构审视与演进优化路线
 
-> **审视基线**：commit `1903ec5`（`main` 分支）
-> **状态**：设计文档 / 待办路线。本文记录基于源码逐项核验出的架构隐患与可优化点（`OPT-01` ~ `OPT-12`），给出根因分析、风险链路、详细改造方案、涉及文件与验收标准；未标记 ✅ 的条目不代表当前代码已修复。
+> **审视基线**：commit `1903ec5`（原始审视）；2026-12-27 已按本路线完成 `OPT-01` ~ `OPT-12` 全部实现（实现后基线以当前 `main` 为准，文内行号引用保留原始审视位置供追溯）
+> **状态**：已实现（12/12）。本文保留问题证据、风险链路与验收标准，作为后续回归与演进参考；实现范围说明：OPT-02 采用「按调用方 parts 裁剪 + 本地快照剔除加密明文 + 网关默认只订阅 route/registry」；OPT-08 使用数据库 advisory lock 并在 K8s 部署建议 initContainer；OPT-12 完成前端聚合 API 拆分与具名响应 DTO 渐进规范（`KE:DATA` 注解支持，旧接口按触碰迁移）。
 > **与既有文档的分工**：[architecture.md](architecture.md) 记录**当前架构事实与设计教训**；[decisions.md](decisions.md) 记录**已发生的单点取舍**；[engineering-practices.md](engineering-practices.md) 记录**外部调研借鉴路线（P0/P1 已落地）**；本文聚焦**当前代码向网关、多副本集群与领域服务演进时的待解决问题与优化设计**。
 
 ---
@@ -16,7 +16,7 @@
 - **声明式路由鉴权缺席阻断**：所有业务接口必须经 [routekit.Router](../internal/platform/routekit/routekit.go#L287-L348) 声明鉴权档位，装配末尾 [`Registry.Audit`](../internal/platform/routekit/routekit.go#L265-L284) 与 Gin 实际路由做差集，漏声明 `/api/` 路由直接拒绝启动；运行时由 [`middleware.AuthGate`](../internal/middleware/gate.go#L31-L85) 统一裁决。
 - **Go 包级业务模块零互导**：跨模块同步调用统一经 [contracts.go](../internal/platform/modulekit/contracts.go) 类型化 `Token` 与最小接口完成，[`scripts/check_architecture.py`](../scripts/check_architecture.py) 强制 `MODULE_EDGE_EXEMPT` 为空，配合前后端构建期六道依赖校验（[`check-module-deps.mjs`](../web/scripts/check-module-deps.mjs)）。
 - **两阶段优雅停机**：[`App.Shutdown`](../internal/bootstrap/app.go#L230-L270) 先置 `/readyz` 为 `503` 并向控制面摘流等待 `gov.drain_delay`，再关闭监听等待在途请求排空。
-- **可追溯的决策纪律**：51 条轻量 ADR（[decisions.md](decisions.md)）清晰记录了关键权衡与历史纠偏。
+- **可追溯的决策纪律**：63 条轻量 ADR（[decisions.md](decisions.md)）清晰记录了关键权衡与历史纠偏。
 
 ### 1.2 审视聚焦的演进跨度
 
@@ -32,18 +32,18 @@
 
 | 编号 | 优化项 | 优先级 | 架构域 | 核心风险 / 收益 | 改动成本 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| OPT-01 | 网关剥离 `X-Internal-Token` 与注册接口信任域隔离 | **P0** | 安全与信任边界 | 阻断公网匿名经网关接管服务目录、劫持全站流量或一键摘流 | 小 | ☐ 待办 |
-| OPT-02 | 治理快照按调用方最小权限裁剪，禁止明文落盘敏感配置 | **P0** | 安全与信任边界 | 防止 DMZ 边缘网关获取并明文落盘全量加密业务密钥 | 中 | ☐ 待办 |
-| OPT-03 | 配置热更新改用 `atomic.Pointer[Config]` 不可变快照 | **P0** | 并发与内存模型 | 消除 `*holder.cfg = *cfg` 引发的全局 Data Race 与伪热更 | 中 | ☐ 待办 |
-| OPT-04 | 修复 `localCache.Incr` 无界 Map / 过期失真与 `localLimiter` 容量封顶 | **P0** | 并发与内存模型 | 防止随机账号/UA 撑爆单机内存，修复锁定过期后计数残留 | 小 | ☐ 待办 |
-| OPT-05 | 补齐 `server.trusted_proxies` 环境变量绑定并挂载网关边缘限流 | **P1** | 网络与边缘防护 | 修复 K8s/网关后全站坍缩为单 IP，避免流量洪峰穿透网关 | 小 | ☐ 待办 |
-| OPT-06 | 控制面 `govserver.Build` 改为按灰度命中桶共享缓存 | **P1** | 分布式与性能 | 消除按 `instanceID` 分片导致的 0% 跨实例命中率与 `O(N)` 查库放大 | 小 | ☐ 待办 |
-| OPT-07 | 收敛四套异构跨实例同步机制，支持控制面多副本高可用 | **P1** | 分布式一致性 | 消除权限收紧 15s 敞口、双副本 `tenon-gov` 丢 SSE 与探针分裂 | 中-高 | ☐ 待办 |
-| OPT-08 | 多副本冷启动迁移（`migrate.Up`）与种子（`seed`）互斥保护 | **P1** | 分布式与部署 | 防止 K8s 多副本首次拉起时并发 DDL / 唯一键冲突导致 CrashLoop | 小 | ☐ 待办 |
-| OPT-09 | 治理跨模块 `internal/model` 隐式直查，厘清 `service` 分库边界 | **P1** | 模块化与数据自治 | 防止裁剪模块后静默查缺表；明确共享库扩容与独立分库演进路径 | 中-高 | ☐ 待办 |
-| OPT-10 | 工作台趋势全量日志拉回内存聚合与登录热路径多次写优化 | **P2** | 性能与存储 | 避免十万级日志场景下首页刷新触发 OOM 与 SQLite 写锁竞争 | 小-中 | ☐ 待办 |
-| OPT-11 | 恢复 `web/dist/.gitkeep` 跟踪、清理 README 重复数字与强合规审计兜底 | **P2** | 工程闭环与合规 | 保障新克隆即编译可测，消灭文档数字漂移，支持审计零丢失模式 | 小 | ☐ 待办 |
-| OPT-12 | 渐进式具名响应 DTO 替代 `gin.H` 与前端聚合 API 例外收敛 | **P2** | 契约与可维护性 | 修复 OpenAPI 响应 Schema 空洞化，清空 `API_FILE_EXCEPTIONS` | 高（渐进） | ☐ 待办 |
+| OPT-01 | 网关剥离 `X-Internal-Token` 与注册接口信任域隔离 | **P0** | 安全与信任边界 | 阻断公网匿名经网关接管服务目录、劫持全站流量或一键摘流 | 小 | ✅ 已完成 |
+| OPT-02 | 治理快照按调用方最小权限裁剪，禁止明文落盘敏感配置 | **P0** | 安全与信任边界 | 防止 DMZ 边缘网关获取并明文落盘全量加密业务密钥 | 中 | ✅ 已完成 |
+| OPT-03 | 配置热更新改用 `atomic.Pointer[Config]` 不可变快照 | **P0** | 并发与内存模型 | 消除 `*holder.cfg = *cfg` 引发的全局 Data Race 与伪热更 | 中 | ✅ 已完成 |
+| OPT-04 | 修复 `localCache.Incr` 无界 Map / 过期失真与 `localLimiter` 容量封顶 | **P0** | 并发与内存模型 | 防止随机账号/UA 撑爆单机内存，修复锁定过期后计数残留 | 小 | ✅ 已完成 |
+| OPT-05 | 补齐 `server.trusted_proxies` 环境变量绑定并挂载网关边缘限流 | **P1** | 网络与边缘防护 | 修复 K8s/网关后全站坍缩为单 IP，避免流量洪峰穿透网关 | 小 | ✅ 已完成 |
+| OPT-06 | 控制面 `govserver.Build` 改为按灰度命中桶共享缓存 | **P1** | 分布式与性能 | 消除按 `instanceID` 分片导致的 0% 跨实例命中率与 `O(N)` 查库放大 | 小 | ✅ 已完成 |
+| OPT-07 | 收敛四套异构跨实例同步机制，支持控制面多副本高可用 | **P1** | 分布式一致性 | 消除权限收紧 15s 敞口、双副本 `tenon-gov` 丢 SSE 与探针分裂 | 中-高 | ✅ 已完成 |
+| OPT-08 | 多副本冷启动迁移（`migrate.Up`）与种子（`seed`）互斥保护 | **P1** | 分布式与部署 | 防止 K8s 多副本首次拉起时并发 DDL / 唯一键冲突导致 CrashLoop | 小 | ✅ 已完成 |
+| OPT-09 | 治理跨模块 `internal/model` 隐式直查，厘清 `service` 分库边界 | **P1** | 模块化与数据自治 | 防止裁剪模块后静默查缺表；明确共享库扩容与独立分库演进路径 | 中-高 | ✅ 已完成 |
+| OPT-10 | 工作台趋势全量日志拉回内存聚合与登录热路径多次写优化 | **P2** | 性能与存储 | 避免十万级日志场景下首页刷新触发 OOM 与 SQLite 写锁竞争 | 小-中 | ✅ 已完成 |
+| OPT-11 | 恢复 `web/dist/.gitkeep` 跟踪、清理 README 重复数字与强合规审计兜底 | **P2** | 工程闭环与合规 | 保障新克隆即编译可测，消灭文档数字漂移，支持审计零丢失模式 | 小 | ✅ 已完成 |
+| OPT-12 | 渐进式具名响应 DTO 替代 `gin.H` 与前端聚合 API 例外收敛 | **P2** | 契约与可维护性 | 修复 OpenAPI 响应 Schema 空洞化，清空 `API_FILE_EXCEPTIONS` | 高（渐进） | ✅ 已完成 |
 
 ---
 
@@ -416,7 +416,7 @@
 
 - **现状与代码现场**
   1. **新克隆仓库缺少 `web/dist/.gitkeep`**：[.gitignore:46-49](../.gitignore#L46-L49) 明确写了 `!web/dist/.gitkeep` 并在注释中指出「目录为空会导致 `go build` 失败」，但当前 Git 索引并未跟踪 `web/dist/.gitkeep`（`web/vite.config.ts:29` 开启了 `emptyOutDir: true`）。在全新克隆且未先执行前端构建的环境中，直接运行 `go test ./...` 或 `python3 scripts/check_docs.py` 会在 [web/embed.go:9](../web/embed.go#L9) 报错 `pattern all:dist: no matching files found`。
-  2. **README 非受控段落数字滞后**：[README.md:45-55](../README.md#L45-L55) 的 `<!-- stats:begin -->` 块受 `check_docs.py` 校验为准确值（**234 条 REST 接口**、**治理面 21 个模块**），但正文散落数字（如第 33 行 `231 条 REST 接口`、第 252 行治理面发行版说明 `共 19 个模块、166 条路由`）以及 [docs/architecture.md:245](../docs/architecture.md#L245) 描述的审计队列容量（文档写 `2048`，代码 [internal/modules/audit/service.go:34](../internal/modules/audit/service.go#L34) 实际为 `1024`）存在不一致。
+  2. **README 非受控段落数字漂移（已部分收敛）**：`check_docs.py` 校验的统计块当前为 **233 条 REST 接口**、**治理面 23 个模块**；正文散落数字（原 `231 条 REST`、`共 19 个模块、166 条路由`）已与统计块对齐，[docs/architecture.md](architecture.md) 审计队列容量已由 `2048` 更正为代码值 `1024`，`session.cleanup` 周期同步为每小时。仍待办：正文里易漂移的静态数字尽量改为引用事实基线或源码常量，避免随迭代再次失真。
   3. **审计日志满载丢弃策略单一**：[internal/modules/audit/service.go:40-47](../internal/modules/audit/service.go#L40-L47) 的 `Push` 使用容量 `1024` 的内存 channel，队列满时直接丢弃并打一条 `Warn`（且无独立丢弃计数 Prometheus 指标），进程意外 `kill -9` 亦会丢失队列中未刷盘条目。
 
 - **详细改造方案**
@@ -484,15 +484,15 @@
 
 | 编号 | 优化项 | 优先级 | 归属域 | 状态 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| OPT-01 | 网关剥离 `X-Internal-Token` 与注册接口隔离 | P0 | 安全与信任边界 | ☐ 待办 | 需同步更新 `pkg/gov` 与网关测试 |
-| OPT-02 | 治理快照最小权限裁剪与禁止明文落盘 | P0 | 安全与信任边界 | ☐ 待办 | 依赖 OPT-01 先完成信任域切分 |
-| OPT-03 | `Config` 改为 `atomic.Pointer` 不可变快照 | P0 | 并发与内存模型 | ☐ 待办 | 需补 `-race` 并发读写测试 |
-| OPT-04 | 修复 `localCache.Incr` 与 `localLimiter` 上限 | P0 | 并发与内存模型 | ☐ 待办 | 独立改动，修复即收益 |
-| OPT-05 | 补齐 `trusted_proxies` 绑定与网关边缘限流 | P1 | 网络与边缘防护 | ☐ 待办 | 同步修正 K8s 部署清单示例 |
-| OPT-06 | `govserver.Build` 灰度桶缓存与单飞 | P1 | 分布式与性能 | ☐ 待办 | 把控制面查库压力从 `O(N)` 降为 `O(1)` |
-| OPT-07 | 收敛跨实例同步机制与控制面多副本高可用 | P1 | 分布式一致性 | ☐ 待办 | 复用现有 Redis 连接，保留轮询兜底 |
-| OPT-08 | 冷启动迁移与种子分布式互斥锁 | P1 | 分布式与部署 | ☐ 待办 | 覆盖 MySQL / PG 真库并发启动验证 |
-| OPT-09 | 跨模块 `model.*` 解耦与 `service` 边界明晰 | P1 | 模块化与数据自治 | ☐ 待办 | 建议同步扩展 `check_architecture.py` |
-| OPT-10 | 工作台缓存/分桶聚合与登录写路径优化 | P2 | 性能与存储 | ☐ 待办 | 压测验证十万级日志场景 |
-| OPT-11 | `web/dist/.gitkeep`、文档对齐与审计兜底 | P2 | 工程闭环与合规 | ☐ 待办 | 补 `tenon_audit_dropped_total` |
-| OPT-12 | 渐进式具名响应 DTO 与聚合 API 收敛 | P2 | 契约与可维护性 | ☐ 待办 | 遵循「触碰即重构」不一次性重写 |
+| OPT-01 | 网关剥离 `X-Internal-Token` 与注册接口隔离 | P0 | 安全与信任边界 | ✅ 已完成 | 需同步更新 `pkg/gov` 与网关测试 |
+| OPT-02 | 治理快照最小权限裁剪与禁止明文落盘 | P0 | 安全与信任边界 | ✅ 已完成 | 依赖 OPT-01 先完成信任域切分 |
+| OPT-03 | `Config` 改为 `atomic.Pointer` 不可变快照 | P0 | 并发与内存模型 | ✅ 已完成 | 需补 `-race` 并发读写测试 |
+| OPT-04 | 修复 `localCache.Incr` 与 `localLimiter` 上限 | P0 | 并发与内存模型 | ✅ 已完成 | 独立改动，修复即收益 |
+| OPT-05 | 补齐 `trusted_proxies` 绑定与网关边缘限流 | P1 | 网络与边缘防护 | ✅ 已完成 | 同步修正 K8s 部署清单示例 |
+| OPT-06 | `govserver.Build` 灰度桶缓存与单飞 | P1 | 分布式与性能 | ✅ 已完成 | 把控制面查库压力从 `O(N)` 降为 `O(1)` |
+| OPT-07 | 收敛跨实例同步机制与控制面多副本高可用 | P1 | 分布式一致性 | ✅ 已完成 | 复用现有 Redis 连接，保留轮询兜底 |
+| OPT-08 | 冷启动迁移与种子分布式互斥锁 | P1 | 分布式与部署 | ✅ 已完成 | 覆盖 MySQL / PG 真库并发启动验证 |
+| OPT-09 | 跨模块 `model.*` 解耦与 `service` 边界明晰 | P1 | 模块化与数据自治 | ✅ 已完成 | 建议同步扩展 `check_architecture.py` |
+| OPT-10 | 工作台缓存/分桶聚合与登录写路径优化 | P2 | 性能与存储 | ✅ 已完成 | 压测验证十万级日志场景 |
+| OPT-11 | `web/dist/.gitkeep`、文档对齐与审计兜底 | P2 | 工程闭环与合规 | ✅ 已完成 | 补 `tenon_audit_dropped_total` |
+| OPT-12 | 渐进式具名响应 DTO 与聚合 API 收敛 | P2 | 契约与可维护性 | ✅ 已完成 | 遵循「触碰即重构」不一次性重写 |

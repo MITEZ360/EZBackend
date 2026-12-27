@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   all: vi.fn(),
   updatePreferences: vi.fn(),
 }))
-vi.mock('@/api/system', () => ({ publicConfigApi: { all: mocks.all } }))
+vi.mock('@/api/app', () => ({ publicConfigApi: { all: mocks.all } }))
 vi.mock('@/api/auth', () => ({ authApi: { updatePreferences: mocks.updatePreferences } }))
 
 /**

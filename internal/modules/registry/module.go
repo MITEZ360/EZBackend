@@ -3,6 +3,8 @@ package registry
 import (
 	"context"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/MITEZ360/tenon/internal/govserver"
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
@@ -31,7 +33,7 @@ func init() {
 
 func setup(c *modulekit.Context) error {
 	govSrv, _ := modulekit.Need[*govserver.Server](c, modulekit.TokenGovServer)
-	svc := NewService(c.DB, c.Log, c.Config, govSrv)
+	svc := NewService(c.DB, c.Log, c.Config, govSrv, c.Cache)
 	h := NewHandler(svc, c.Config.Security.InternalToken)
 
 	// 供 route / configcenter 复用：路由校验要确认目标服务存在。
@@ -47,12 +49,13 @@ func setup(c *modulekit.Context) error {
 		g.GET("/gov/versions", routekit.Perm("registry:service:list"), h.Versions)
 	})
 
-	// 业务进程注册与续约：不能走用户会话，用内置令牌。
-	c.Public(func(g *routekit.Router) {
-		g.POST("/gov/instances/register", routekit.Anon("服务实例自注册，由内部令牌鉴权"), h.internalOnly(), h.Register)
-		g.POST("/gov/instances/heartbeat", routekit.Anon("服务实例心跳，由内部令牌鉴权"), h.internalOnly(), h.Heartbeat)
-		g.POST("/gov/instances/drain", routekit.Anon("实例排空通知，由内部令牌鉴权"), h.internalOnly(), h.Drain)
-		g.DELETE("/gov/instances/:id", routekit.Anon("实例注销，由内部令牌鉴权"), h.internalOnly(), h.Deregister)
+	// 业务进程注册与续约：不能走用户会话，用内置令牌；挂内部路由组，
+	// 网关与公网入口不得转发 /internal/ 路径，避免被当成公开接口调用。
+	c.Internal(func(g *gin.RouterGroup) {
+		g.POST("/instances/register", h.internalOnly(), h.Register)
+		g.POST("/instances/heartbeat", h.internalOnly(), h.Heartbeat)
+		g.POST("/instances/drain", h.internalOnly(), h.Drain)
+		g.DELETE("/instances/:id", h.internalOnly(), h.Deregister)
 	})
 
 	c.OnStart(func(ctx context.Context) error {

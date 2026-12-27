@@ -4,6 +4,7 @@ package audit
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.uber.org/zap"
@@ -11,8 +12,10 @@ import (
 
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/cache"
+	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/query"
+	"github.com/MITEZ360/tenon/pkg/telemetry"
 )
 
 // Service 审计服务，实现 middleware.Auditor。
@@ -24,6 +27,7 @@ type Service struct {
 	done  chan struct{}
 	// stopped 在 worker 真正退出（已落盘）后关闭，供 Close 等待
 	stopped chan struct{}
+	drops   atomic.Int64
 }
 
 // NewService 创建审计服务并启动异步写入协程。
@@ -37,12 +41,35 @@ func NewService(db *gorm.DB, c cache.Cache, log *zap.Logger) *Service {
 	return s
 }
 
-// Push 非阻塞投递审计日志，队列满时丢弃并告警，避免拖垮业务。
+// Push 投递审计日志。默认队列满立即丢弃（非阻塞），强合规模式按配置
+// 最多等待 200ms 背压；无论哪种策略，丢弃都会计入指标并限频告警。
 func (s *Service) Push(entry *model.OperationLog) {
-	select {
-	case s.ch <- entry:
-	default:
-		s.log.Warn("审计队列已满，丢弃日志", zap.String("path", entry.Path))
+	policy := ""
+	if cfg := config.Get(); cfg != nil {
+		policy = cfg.Audit.DropPolicy
+	}
+	if policy == "block" {
+		timer := time.NewTimer(200 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case s.ch <- entry:
+			return
+		case <-timer.C:
+		case <-s.done:
+			return
+		}
+	} else {
+		select {
+		case s.ch <- entry:
+			return
+		default:
+		}
+	}
+	n := s.drops.Add(1)
+	telemetry.ObserveAuditDropped()
+	// 队列满时每条都打 Warn 会反过来放大日志量，只在首条与每 100 条时告警。
+	if n == 1 || n%100 == 0 {
+		s.log.Warn("审计队列已满，丢弃日志", zap.String("path", entry.Path), zap.Int64("dropped", n))
 	}
 }
 

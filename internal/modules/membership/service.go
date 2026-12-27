@@ -432,3 +432,28 @@ func isUniqueViolation(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate")
 }
+
+// FilterByState 按会员状态收窄用户查询。会员等级表归本模块所有，用户模块
+// 通过 MembershipFiller 契约调用，避免跨模块直查可选表导致裁剪后缺表报错。
+func (s *Service) FilterByState(db *gorm.DB, state string) *gorm.DB {
+	if state == "" || state == "all" {
+		return db
+	}
+	now := time.Now()
+	enabledLevels := func() *gorm.DB {
+		return db.Session(&gorm.Session{NewDB: true}).Model(&model.MembershipLevel{}).
+			Select("id").Where("status = ? AND deleted_at IS NULL", model.StatusEnabled)
+	}
+	activeCond := "membership_level_id <> '' AND (membership_expire_at IS NULL OR membership_expire_at > ?) AND membership_level_id IN (?)"
+	switch state {
+	case "member":
+		return db.Where(activeCond, now, enabledLevels())
+	case "none":
+		return db.Where("NOT ("+activeCond+")", now, enabledLevels())
+	case "expired":
+		return db.Where("membership_level_id <> '' AND membership_expire_at IS NOT NULL AND membership_expire_at <= ?", now)
+	case "disabled":
+		return db.Where("membership_level_id <> '' AND membership_level_id NOT IN (?)", enabledLevels())
+	}
+	return db
+}

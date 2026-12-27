@@ -11,6 +11,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/notify"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	cfgcli "github.com/MITEZ360/tenon/pkg/configclient"
 )
@@ -56,6 +57,15 @@ func setup(c *modulekit.Context) error {
 		return err
 	}
 	svc := NewService(c.DB, c.Config, c.Log)
+	// 跨实例运行参数失效广播：其它实例保存后收到信号立即重载，不靠手动刷新。
+	if c.Notify != nil {
+		svc.SetNotifier(c.Notify)
+		c.OnStop(c.Notify.Subscribe(notify.TopicRuntimeConfig, func() {
+			if _, err := svc.Reload(context.Background()); err != nil {
+				c.Log.Warn("收到运行参数失效信号后重载失败", zap.Error(err))
+			}
+		}))
+	}
 	// 治理面配置中心下发的运行参数覆盖本进程运行参数：
 	//   - 共享命名空间 runtime：对所有项目生效；
 	//   - 项目专属命名空间 <service>.runtime：只对本项目生效，同键优先于共享层；

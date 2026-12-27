@@ -59,6 +59,8 @@ const (
 	// 一种取值（预留扩展）。按 username 打标签会让攻击者用随机用户名把基数打爆，
 	// 所以这里只按维度计数；具体是哪个账号被锁，看登录日志。
 	AuthLockout = "tenon_auth_lockout_total"
+	// AuditDropped 记录审计异步队列满载丢弃条数。
+	AuditDropped = "tenon_audit_dropped_total"
 )
 
 type contextKey struct{}
@@ -236,6 +238,11 @@ var (
 		Help: "登录锁定次数（按维度）。持续增长说明该账号/该出口正在被爆破，需查登录日志。",
 	}, []string{"scope"})
 
+	auditDropped = promauto.NewCounter(prometheus.CounterOpts{
+		Name: AuditDropped,
+		Help: "审计异步队列满载丢弃的日志条数；非零说明审计落库跟不上写入峰值。",
+	})
+
 	businessOps = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: BusinessOperations,
 		Help: "业务操作计数（按模块与结果）；无对应语义约定，按自定义域命名。",
@@ -403,6 +410,9 @@ func ObserveRateLimited(scope string) {
 func ObserveAuthLockout(scope string) {
 	authLockout.WithLabelValues(scope).Inc()
 }
+
+// ObserveAuditDropped 记录一条被丢弃的审计日志。
+func ObserveAuditDropped() { auditDropped.Inc() }
 
 // ObserveFrontendEvent 记录一次前端事件（pageview / event）。
 func ObserveFrontendEvent(kind, page string) {

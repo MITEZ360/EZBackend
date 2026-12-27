@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/mailer"
 	"github.com/MITEZ360/tenon/internal/platform/migrate"
+	"github.com/MITEZ360/tenon/internal/platform/notify"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/internal/platform/storage"
 	"github.com/MITEZ360/tenon/pkg/event"
@@ -74,6 +76,7 @@ type Context struct {
 	Config    *config.Config
 	Log       *zap.Logger
 	Events    *event.Bus
+	Notify    *notify.Bus
 	Storage   *storage.Manager
 	Mailer    mailer.Mailer
 	JWT       *authn.Manager
@@ -109,6 +112,8 @@ type Context struct {
 	public []RouteGroup
 	authed []RouteGroup
 	open   []RouteGroup
+	// internal 是挂在 /internal 下的内部接口（不走 /api 鉴权策略，由内部令牌保护）。
+	internal []func(*gin.RouterGroup)
 	// module 当前正在装配的模块名，由框架在 Setup 前置位，用于给路由打来源标记。
 	module string
 	jobs   map[string]JobFunc
@@ -162,6 +167,13 @@ func (c *Context) Authed(fn func(*routekit.Router)) { c.authed = append(c.authed
 // Open 注册程序调用接口，挂在 /api/open/v1 下，用 API 密钥认证。
 // 策略写 routekit.Perm，编码即密钥所需的 scope。
 func (c *Context) Open(fn func(*routekit.Router)) { c.open = append(c.open, c.bind(fn)) }
+
+// Internal 注册进程间内部接口，挂在 /internal/gov 下，由内部令牌（X-Internal-Token）
+// 统一保护；不受 routekit 鉴权策略管理，网关也不得转发 /internal/ 请求。
+func (c *Context) Internal(fn func(*gin.RouterGroup)) { c.internal = append(c.internal, fn) }
+
+// InternalRoutes 返回模块声明的内部接口挂载函数，供路由装配使用。
+func (c *Context) InternalRoutes() []func(*gin.RouterGroup) { return c.internal }
 
 func (c *Context) bind(fn func(*routekit.Router)) RouteGroup {
 	return RouteGroup{Module: c.module, Fn: fn}

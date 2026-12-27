@@ -162,7 +162,6 @@ type localItem struct {
 type localCache struct {
 	lru *lru.LRU[string, localItem]
 	mu  sync.Mutex
-	ctr map[string]int64
 	// size 是构造时的容量，管理端展示用；hits/misses 便于计算命中率。
 	size   int
 	hits   atomic.Int64
@@ -172,7 +171,6 @@ type localCache struct {
 func newLocal(size int) *localCache {
 	return &localCache{
 		lru:  lru.NewLRU[string, localItem](size, nil, 0),
-		ctr:  make(map[string]int64),
 		size: size,
 	}
 }
@@ -204,9 +202,6 @@ func (l *localCache) Set(_ context.Context, key string, val []byte, ttl time.Dur
 func (l *localCache) Delete(_ context.Context, keys ...string) error {
 	for _, k := range keys {
 		l.lru.Remove(k)
-		l.mu.Lock()
-		delete(l.ctr, k)
-		l.mu.Unlock()
 	}
 	return nil
 }
@@ -222,14 +217,24 @@ func (l *localCache) Exists(ctx context.Context, key string) (bool, error) {
 func (l *localCache) Incr(_ context.Context, key string, delta int64) (int64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ctr[key] += delta
-	b, _ := json.Marshal(l.ctr[key])
-	it := localItem{val: b}
-	if old, ok := l.lru.Get(key); ok && old.exp > 0 {
-		it.exp = old.exp
+	now := time.Now().UnixMilli()
+	var n int64
+	exp := int64(0)
+	if old, ok := l.lru.Get(key); ok {
+		// 已过期的计数视为不存在：从 0 重新累加，不能沿用旧值或旧过期时间。
+		if old.exp == 0 || old.exp > now {
+			if len(old.val) > 0 {
+				if err := json.Unmarshal(old.val, &n); err != nil {
+					return 0, fmt.Errorf("cache: key %s 的值不是整数，无法自增: %w", key, err)
+				}
+			}
+			exp = old.exp
+		}
 	}
-	l.lru.Add(key, it)
-	return l.ctr[key], nil
+	n += delta
+	b, _ := json.Marshal(n)
+	l.lru.Add(key, localItem{val: b, exp: exp})
+	return n, nil
 }
 
 func (l *localCache) Expire(_ context.Context, key string, ttl time.Duration) error {

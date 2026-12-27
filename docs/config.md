@@ -117,7 +117,7 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 | `shutdown_timeout` | `15s` | 优雅停机等待时长 |
 | `max_body_size` | `33554432`（32MB） | 请求体上限，超过返回 413 |
 | `web_dir` | `web` | 默认只用二进制内嵌管理控制台。配置为其它目录且该目录存在 `index.html` 时，`/` 托管该目录的用户端产物，内置管理端自动挪到 `/admin/`（`/admin` 301 到 `/admin/`）；此时管理端前端需用 `VITE_BASE_PATH=/admin/ pnpm build` 构建，否则 `/admin/` 页面会去根路径加载 `/assets/*`。未找到 `index.html` 时记录警告并回退默认行为 |
-| `trusted_proxies` | 空 | 可信代理的 CIDR 列表（如 `["10.42.0.0/16"]`）。**网关之后必须配**，否则取到的是网关 IP |
+| `trusted_proxies` | 空 | 可信代理的 CIDR 列表（如 `["10.42.0.0/16"]`）。**网关之后必须配**，否则取到的是网关 IP；支持环境变量 `TENON_SERVER_TRUSTED_PROXIES`（逗号分隔） |
 | `trust_proxy` | `false` | 旧开关：`true` 等于信任任意来源的 `X-Forwarded-For`，可被伪造绕过限流。仅为兼容保留 |
 | `tls_cert` / `tls_key` | 空 | 同时配置则启用 HTTPS |
 
@@ -230,7 +230,7 @@ dsn: host=127.0.0.1 user=tenon password=Tenon@123456 dbname=tenon port=5432 sslm
 | `password_strength` | `2` | 1 仅长度 / 2 字母+数字 / 3 大小写+数字+符号 |
 | `data_encrypt_key` | 空 | AES-256-GCM 密钥，用于 TOTP 密钥与敏感参数；空则复用 `jwt.secret` |
 | `session_single` | `false` | 是否只允许一处登录 |
-| `internal_token` | 内置默认值 | 服务间调用令牌（`X-Internal-Token`），**生产必须替换** |
+| `internal_token` | 开发环境占位值 | 服务间调用令牌（`X-Internal-Token`）；仅开发/测试环境回退到占位值，`app.env=prod` 必须显式配置（`TENON_SECURITY_INTERNAL_TOKEN`），否则启动失败 |
 
 ### 7.1 登录失败阶梯
 
@@ -396,6 +396,12 @@ storage:
 调整保留期后无需重启：清理任务与查询侧都实时读取该值。若某个任务需要不同口径，
 可在定时任务的参数里显式传 `{"days": N}` 覆盖。
 
+### 11.2 audit
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `drop_policy` | `drop` | 审计异步队列满载策略：`drop` 立即丢弃并计入 `tenon_audit_dropped_total`；`block` 最多等待 200ms 背压再丢弃（适合强合规场景）。队列容量 1024，后台批量 100 条 / 1s 落库 |
+
 ## 12. micro
 
 | 键 | 默认值 | 说明 |
@@ -433,6 +439,7 @@ TENON_GATEWAY_ROUTES="/api/v1=tenon-core,/uploads=tenon-file"
 | `announce` | `true` | 是否把自己注册为实例 |
 | `advertise_addr` | 空 | 对外声明的主机名；留空取主机名 |
 | `drain_delay` | `5s` | 停机时摘流后等待实例表传播的时长，上限 `1m` |
+| `snapshot_parts` | 空 | 数据面声明的快照分区（最小权限）：`route` / `registry` / `config:<namespace>`；为空兼容拉取全部，网关默认只订阅 `route,registry`。支持 `TENON_GOV_SNAPSHOT_PARTS`（逗号分隔） |
 
 `drain_delay` 是**停机预算的第一段**：进程收到 SIGTERM 后先把自己标记为
 `draining`，再等这么久才关监听。SSE 通道通常毫秒级就把新实例表推下去，

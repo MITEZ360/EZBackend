@@ -8,6 +8,10 @@
 | `gateway` | 无数据库、无业务模块，仅转发 + 前端 + 指标 | 需要统一入口 / 灰度 / 独立扩缩容 |
 | `service` | 全部基础设施，仅暴露 `micro.modules` 中的模块 | 热点模块独立扩容、团队按域拆分 |
 
+三种形态是**运行方式**；代码里还有四个**编译期发行版**（`tenon` 默认 / `tenon-base` /
+`tenon-gov` / `tenon-msg`），决定哪些模块编进二进制。发行版与 `modules.enabled`
+运行期开关是两层裁剪，详见 [config.md](config.md) 12.1 节。
+
 ---
 
 ## 1. 演进路径
@@ -31,7 +35,7 @@ micro:
   mode: mono
 ```
 
-- 18 个模块全部挂载，159 条路由（含开放接口与文档端点）。
+- 默认发行版 28 个模块全部挂载，233 条 REST 接口（含开放接口与文档端点；数字以 README 事实基线为准）。
 - 数据库、缓存、定时任务都在本进程。
 - 只有 1 个进程时，默认的 SQLite + 进程内缓存即可，无需外部依赖。
 - 可用 `modules.enabled` 在单体模式下按配置裁剪模块（自动补齐依赖、基础模块常驻），
@@ -61,9 +65,16 @@ micro:
 特点：
 
 - **不连数据库、不加载业务模块**，进程常驻内存约 20MB，可独立扩容到几十副本。
-- 路由按**最长前缀**匹配，支持 `strip_prefix` 去掉前缀后转发。
+- 路由按**最长前缀**匹配，支持 `strip_prefix` 去掉前缀后转发；同时可按 `Host`（精确域名或
+  `*.example.com` 通配子域）、Header、Query 条件匹配。
+- 一个域名的整站请求（页面、静态资源、`/api/v1`）可用一条 `host=项目域名, prefix=/`
+  规则反代到项目进程，支持**单机多项目共用一个网关**，见 [deploy.md](deploy.md) §2.2。
+- 接入治理面（`gov.enabled=true` + `gov.control_url`）后，路由来源改为控制面下发的内存快照，
+  改规则秒级生效；`micro.routes` 只在未接入治理面时作为静态兜底。规则支持恒定权重与
+  按实例版本（`app.version`）平滑加权分流（灰度 / 蓝绿）。
 - 每个请求按轮询挑选实例；失败实例进入 5 秒冷却（连续失败线性延长至 1 分钟），下次自动恢复。
 - 转发失败会**换实例重试**（`micro.retries`），且只在响应未写出时重试，避免重复写。
+  重试只对 GET / HEAD / OPTIONS 等不带请求体的方法生效；写请求靠摘流与排空保证可用性。
 - 自动注入 `X-Internal-Token`、`X-Caller-Service`、`X-Forwarded-For/Proto`，透传 `X-Trace-Id`。
 - 后端全挂返回 `503` + 统一错误体，不会挂住连接。
 
@@ -80,6 +91,8 @@ TENON_MICRO_REGISTRY_ENDPOINTS="tenon-core=127.0.0.1:9000" \
 ```
 
 > 网关形态下 `/healthz` 会返回 `database: disabled`、`cache: disabled`，这是预期行为。
+> 云平台只注入标准 `PORT` 环境变量时，未显式设置 `TENON_SERVER_PORT` 的进程会自动读取
+> `PORT` 作为 `server.port`（见 [config.md](config.md) §0）。
 
 ---
 
@@ -95,15 +108,17 @@ micro:
 - `auth` 与公共接口始终启用（否则无法登录）。
 - 多个服务实例共用同一个数据库与 Redis；`micro.modules` 只是路由裁剪，不隔离数据。
 
-可用的模块名：
+可用的模块名（共 30 个，以 `make modules` 输出为准）：
 
 ```
-auth  user  role  menu  dept  dict  config  notice  audit  job  file  dashboard  monitor  apikey  news  cnauth  recharge  membership  configcenter  cluster  maintenance
+apikey  audit  auth  cacheadmin  cluster  cnauth  config  configcenter  configclient
+dashboard  dept  dict  environment  file  flow  govconfig  job  maintenance  membership
+menu  message  monitor  news  notice  recharge  registry  role  route  routemanage  user
 ```
 
-> 以 `make modules` 输出为准。默认产品含 `news`（资讯中心），不含 `cnauth`
-> （注册/短信登录）与 `recharge`（会员充值）——要它们得在产品包里加导入，
-> 重新编译；`micro.modules` 只能在已编入的模块里挑，代码不在时列了也不会注册。
+> 默认产品含 `news`（资讯中心），不含 `cnauth`（邮箱/短信注册与登录）与 `recharge`
+> （会员充值）；`tenon-msg` 已收录两者。`micro.modules` 只能在已编入的模块里挑，
+> 代码不在时列了也不会注册。
 
 拆分示例：
 
@@ -205,9 +220,11 @@ ctx = client.WithTraceID(ctx, traceID)
 | 时钟 | 各节点 NTP 同步 | 令牌 exp/nbf、雪花 ID 依赖时间 |
 | 定时任务 | 无需特殊处理 | 已用 Redis 锁抢占，多实例只执行一份；未启用 Redis 时锁仅在进程内有效 |
 | 文件存储 | 使用对象存储 | 本地磁盘只有当前实例可见，上传后换实例下载会 404 |
+| 配置 | 接入配置中心或同步各节点运行参数 | 治理面按命名空间/环境下发，运行参数有共享 `runtime` 与专属 `<service>.runtime` 命名空间；未接入时各节点本地配置需一致 |
 
-后两条最容易被忽略，线上表现为"任务跑了两遍""令牌刚签发就过期""文件上传成功却下载 404"。
-启动时 `runtime.stateless=auto` 会针对这些项给出告警，`strict` 直接拒绝启动。
+存储、时钟与配置这几项最容易被忽略，线上表现为"任务跑了两遍""令牌刚签发就过期"
+"文件上传成功却下载 404"。启动时 `runtime.stateless=auto` 会针对这些项给出告警，
+`strict` 直接拒绝启动。
 
 ---
 

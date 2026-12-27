@@ -5,7 +5,7 @@ import { i18n, setLocale } from '@/i18n'
 import SystemIconField from '@/components/SystemIconField.vue'
 
 const mocks = vi.hoisted(() => ({ upload: vi.fn() }))
-vi.mock('@/api/ops', () => ({ fileApi: { upload: mocks.upload } }))
+vi.mock('@/api/file', () => ({ fileApi: { upload: mocks.upload } }))
 
 async function mountField(props: Record<string, unknown> = {}) {
   const w = mount(SystemIconField, {

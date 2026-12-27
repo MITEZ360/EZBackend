@@ -170,13 +170,14 @@ func TestValidate(t *testing.T) {
 	if err := bad.Validate(); err == nil {
 		t.Fatal("生产环境使用默认密钥应报错")
 	}
-	good := &Config{App: App{Env: "prod"}, Server: Server{Port: 9000}, JWT: JWT{Secret: "a-very-long-and-random-production-secret-value"}}
+	good := &Config{App: App{Env: "prod"}, Server: Server{Port: 9000}, JWT: JWT{Secret: "a-very-long-and-random-production-secret-value"},
+		Security: Security{InternalToken: "a-very-long-and-random-internal-token"}}
 	if err := good.Validate(); err != nil {
 		t.Fatalf("合规配置不应报错: %v", err)
 	}
 	// 网关不签发令牌，允许使用默认密钥
 	gw := &Config{App: App{Env: "prod"}, Server: Server{Port: 9000}, JWT: JWT{Secret: DefaultJWTSecret},
-		Micro: Micro{Mode: "gateway"}}
+		Security: Security{InternalToken: "a-very-long-and-random-internal-token"}, Micro: Micro{Mode: "gateway"}}
 	if err := gw.Validate(); err != nil {
 		t.Fatalf("网关形态不应校验令牌密钥: %v", err)
 	}

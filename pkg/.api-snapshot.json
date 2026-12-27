@@ -213,6 +213,7 @@
     "func MetricValue(name string) float64",
     "func NewSpanID() string",
     "func NewTraceID() string",
+    "func ObserveAuditDropped() { auditDropped.Inc() }",
     "func ObserveAuthLockout(scope string)",
     "func ObserveBusiness(module, result string)",
     "func ObserveDB(operation, errorType string, d time.Duration)",

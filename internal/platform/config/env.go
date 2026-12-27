@@ -18,7 +18,9 @@ func applyEnvFallbacks(c *Config) {
 	if c.Security.DataEncryptKey == "" {
 		c.Security.DataEncryptKey = c.JWT.Secret
 	}
-	if c.Security.InternalToken == "" {
+	if c.Security.InternalToken == "" && !strings.EqualFold(strings.TrimSpace(c.App.Env), "prod") {
+		// 仅开发/测试环境提供占位默认值；生产环境为空或不安全默认值都会被
+		// Validate 拒绝，避免仓库里的常量直接成为线上内部接口凭据。
 		c.Security.InternalToken = "tenon-internal-token"
 	}
 	if c.Backup.Retain <= 0 {

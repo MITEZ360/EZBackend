@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   current: vi.fn(),
   switchable: vi.fn(),
 }))
-vi.mock('@/api/system', () => ({ environmentApi: mocks }))
+vi.mock('@/api/environment', () => ({ environmentApi: mocks }))
 
 async function freshStore() {
   vi.resetModules()

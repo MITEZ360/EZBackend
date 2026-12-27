@@ -27,6 +27,11 @@ func (c *Config) Validate() error {
 		mode != "auto" && mode != "strict" && mode != "off" {
 		return fmt.Errorf("runtime.stateless 非法: %s（可选 auto / strict / off）", c.Runtime.Stateless)
 	}
+	switch mode := strings.ToLower(strings.TrimSpace(c.Audit.DropPolicy)); mode {
+	case "", "drop", "block":
+	default:
+		return fmt.Errorf("audit.drop_policy 非法: %s（可选 drop / block）", c.Audit.DropPolicy)
+	}
 	switch mode := strings.ToLower(strings.TrimSpace(c.Migration.Mode)); mode {
 	case "", "versioned", "auto", "off", "none", "disabled":
 	default:
@@ -155,6 +160,9 @@ func (c *Config) Validate() error {
 		if len(c.JWT.Secret) < 32 {
 			return fmt.Errorf("生产环境 jwt.secret 长度必须不少于 32 位")
 		}
+		if tok := strings.TrimSpace(c.Security.InternalToken); tok == "" || tok == "tenon-internal-token" {
+			return fmt.Errorf("生产环境必须显式配置 security.internal_token（TENON_SECURITY_INTERNAL_TOKEN），不能为空或使用内置占位值")
+		}
 		// 网关不签发令牌，无需校验密钥强度。
 		// 仓库自带配置里的占位串长度足够但不能当密钥，否则任何人都能自签超管令牌。
 		if !strings.EqualFold(c.Micro.Mode, "gateway") {
@@ -206,6 +214,15 @@ func validateLogLevel(level string) error {
 // 这些值错了不会崩，只会让数据面永远连不上控制面、每 5 秒打一条 debug 日志，
 // 表现为"路由改了不生效但服务一切正常"——必须挡在启动前。
 func validateGov(g Gov) error {
+	for _, part := range g.SnapshotParts {
+		p := strings.TrimSpace(part)
+		switch {
+		case p == "route", p == "registry":
+		case strings.HasPrefix(p, "config:") && len(strings.TrimPrefix(p, "config:")) > 0:
+		default:
+			return fmt.Errorf("gov.snapshot_parts 含非法分区: %q（可选 route / registry / config:<namespace>）", part)
+		}
+	}
 	if u := strings.TrimSpace(g.ControlURL); u != "" {
 		parsed, err := url.Parse(u)
 		if err != nil || parsed.Host == "" ||

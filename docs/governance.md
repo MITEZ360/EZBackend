@@ -1,9 +1,8 @@
 # 服务治理面设计方案
 
-> 状态：草案，待评审
-> 日期：2026-11-26
+> 状态：已实现（M1/M2 完成，M3 规划中；实现同步更新至 2026-12-27）
 > 范围：集群管理、服务发现、动态路由、配置中心
-> 相关文档：[architecture.md](architecture.md)、[microservices.md](microservices.md)、[frontend-modules.md](frontend-modules.md)
+> 相关文档：[architecture.md](architecture.md)、[microservices.md](microservices.md)、[frontend-modules.md](frontend-modules.md)、[config.md](config.md) §12.0
 
 ## 1. 目标与非目标
 
@@ -44,7 +43,7 @@
 
 | 平面 | 组成 | 职责 | 依赖 |
 | --- | --- | --- | --- |
-| 控制面 | registry / route / configcenter / cluster 模块 | 存储、校验、编译、发布、灰度、回滚 | DB |
+| 控制面 | registry / route / govconfig / cluster 模块（`configcenter` 管进程自身运行参数，不属治理面） | 存储、校验、编译、发布、灰度、回滚 | DB |
 | 数据面 | 网关、进程内 SDK（`pkg/gov`） | 内存快照、路由匹配、负载均衡、限流熔断 | 只依赖控制面 HTTP |
 | 存储 | `gov_*` 表 + 快照表 | 唯一真相源，保留全部历史版本 | DB |
 

@@ -48,31 +48,12 @@ const SRC = join(ROOT, 'src')
  * 未命中上面任何一条时校验失败——漏了会立刻红灯，不会静默漂移。
  */
 const API_FILE_EXCEPTIONS = {
-  // 聚合文件：ops.ts 里的对象分属多个模块
-  'ops.ts:jobApi': 'job',
-  'ops.ts:fileApi': 'file',
-  'ops.ts:logApi': 'audit',
-  'ops.ts:routeApi': 'routemanage',
-  'ops.ts:cacheApi': 'cacheadmin',
-  'ops.ts:monitorApi': 'monitor',
-  'ops.ts:configApi': 'configcenter',
-  'ops.ts:clusterApi': 'cluster',
-
-  // 聚合文件：system.ts 同理
-  'system.ts:roleApi': 'role',
-  'system.ts:menuApi': 'menu',
-  'system.ts:deptApi': 'dept',
-  'system.ts:dictApi': 'dict',
-  'system.ts:configApi': 'config',
-  'system.ts:noticeApi': 'notice',
-  'system.ts:environmentApi': 'environment',
-
-  // 文件名与模块名不一致
-  'cn.ts:cnApi': 'cnauth',
+  // 按后端模块拆分的单模块文件（job.ts / file.ts / audit.ts / config.ts …）不需要登记。
+  // 应用壳自身的公开配置/主题接口在 app.ts，不会被模块页面引用。
 }
 
-/** 必须逐个登记的聚合文件：其中任何对象未登记即报错，不允许按文件名兜底 */
-const AGGREGATE_FILES = new Set(['ops.ts', 'system.ts'])
+/** 聚合文件：当前已清零；新增文件请按后端模块命名，不要再建跨模块聚合文件 */
+const AGGREGATE_FILES = new Set()
 
 /** 基础设施文件：不承载业务接口，不参与依赖推断 */
 const IGNORED_API_FILES = new Set(['client.ts', 'types.ts'])

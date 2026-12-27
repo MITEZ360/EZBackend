@@ -118,9 +118,6 @@ func DeleteKeys(ctx context.Context, c Cache, keys []string) (int64, error) {
 					}
 				}
 			}
-			v.mu.Lock()
-			delete(v.ctr, k)
-			v.mu.Unlock()
 		}
 		return n, nil
 	}

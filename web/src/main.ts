@@ -12,7 +12,7 @@ import { useThemeStore } from './stores/theme'
 import { permDirective } from './directives/perm'
 import { installTelemetry, reportError } from './utils/telemetry'
 import { setRuntimeModules } from './utils/modules'
-import { publicModulesApi } from './api/system'
+import { publicModulesApi } from './api/app'
 
 import 'element-plus/dist/index.css'
 import './styles/index.scss'

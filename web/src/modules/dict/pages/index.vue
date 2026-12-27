@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { dictApi, type DictItemPayload, type DictTypePayload } from '@/api/system'
+import { dictApi, type DictItemPayload, type DictTypePayload } from '@/api/dict'
 import type { DictItem, DictTypeRow } from '@/api/types'
 
 const { t } = useI18n()

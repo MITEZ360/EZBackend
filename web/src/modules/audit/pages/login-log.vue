@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh, Search } from '@element-plus/icons-vue'
-import { logApi } from '@/api/ops'
+import { logApi } from '@/api/audit'
 import type { LoginLogRow } from '@/api/types'
 import { fmtTime, fromNow } from '@/utils/format'
 import { useI18n } from 'vue-i18n'

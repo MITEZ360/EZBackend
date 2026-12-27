@@ -41,6 +41,8 @@ type Service struct {
 // 这样会员模块可以整体裁掉，用户模块不受影响。
 type MembershipFiller interface {
 	Fill(ctx context.Context, users []*model.User) error
+	// FilterByState 按会员状态收窄查询，会员表归会员模块所有，用户模块不直查。
+	FilterByState(db *gorm.DB, state string) *gorm.DB
 }
 
 // NewService 创建用户服务。mem 可为空：关闭会员模块时不展示等级信息。
@@ -165,7 +167,7 @@ func (s *Service) List(ctx context.Context, p *query.Params, sc Scope, deptFilte
 	// 会员模块没编进当前发行版时（mem == nil），会员状态筛选无意义：
 	// 表不存在，照原样拼 SQL 会直接报错。
 	if s.mem != nil {
-		db = applyMembershipFilter(db, p.Filters["membershipState"])
+		db = s.mem.FilterByState(db, p.Filters["membershipState"])
 	}
 	db = query.Search(db, p.Keyword, "username", "nickname", "phone", "email")
 	var total int64
@@ -189,33 +191,6 @@ func (s *Service) List(ctx context.Context, p *query.Params, sc Scope, deptFilte
 }
 
 func maskPhone(p string) string { return utils.MaskPhone(p) }
-
-// applyMembershipFilter 按会员状态筛选。
-// member=有效会员；none=当前非会员（从未开通、已过期或等级停用）；
-// expired 与 disabled 用于更细的运营筛选。
-func applyMembershipFilter(db *gorm.DB, state string) *gorm.DB {
-	if state == "" || state == "all" {
-		return db
-	}
-	now := time.Now()
-	enabledLevels := func() *gorm.DB {
-		return db.Session(&gorm.Session{NewDB: true}).Model(&model.MembershipLevel{}).
-			Select("id").Where("status = ? AND deleted_at IS NULL", model.StatusEnabled)
-	}
-	activeCond := "membership_level_id <> '' AND (membership_expire_at IS NULL OR membership_expire_at > ?) AND membership_level_id IN (?)"
-	switch state {
-	case "member":
-		return db.Where(activeCond, now, enabledLevels())
-	case "none":
-		// 与 member 互补，保证两个筛选的并集等于全量用户。
-		return db.Where("NOT ("+activeCond+")", now, enabledLevels())
-	case "expired":
-		return db.Where("membership_level_id <> '' AND membership_expire_at IS NOT NULL AND membership_expire_at <= ?", now)
-	case "disabled":
-		return db.Where("membership_level_id <> '' AND membership_level_id NOT IN (?)", enabledLevels())
-	}
-	return db
-}
 
 // attachRelations 批量填充角色与部门，避免 N+1 查询。
 func (s *Service) attachRelations(ctx context.Context, users []*model.User) error {

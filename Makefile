@@ -183,6 +183,8 @@ web: backend-model ## 构建前端产物到 web/dist（PRODUCT 非空时按该�
 	@# 页面调用的接口，其模块必须在装配清单里。全量构建也会给出完整清单。
 	cd $(WEB_DIR) && MODULES="$(FRONT_MODULES)" MODULE_NAMES="$(ALL_MODULES)" BACKEND_MODEL="$(abspath $(BACKEND_MODEL))" node scripts/check-module-deps.mjs
 	cd $(WEB_DIR) && VITE_MODULES="$(FRONT_MODULES)" VITE_PRODUCT="$(PRODUCT)" $(PNPM) build
+	@# vite 的 emptyOutDir 会删掉占位文件；补回来，保证新克隆/清理后 embed 仍可编译。
+	touch $(WEB_DIR)/dist/.gitkeep
 
 .PHONY: check-web-deps
 check-web-deps: backend-model ## 校验前端模块名/菜单路径/权限点/接口依赖与后端一致

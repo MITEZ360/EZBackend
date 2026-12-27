@@ -16,6 +16,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
+	"github.com/MITEZ360/tenon/internal/platform/modulekit"
 	"github.com/MITEZ360/tenon/pkg/utils"
 )
 
@@ -36,7 +37,42 @@ func newTestService(t *testing.T) (*Service, *gorm.DB) {
 		t.Fatalf("创建缓存失败: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	return NewService(db, c), db
+	svc := NewService(db, c)
+	svc.UseStatsProviders(&testFileStats{db: db}, &testAuditStats{db: db})
+	return svc, db
+}
+
+type testFileStats struct{ db *gorm.DB }
+
+func (t *testFileStats) CountFiles(ctx context.Context) (int64, error) {
+	var n int64
+	err := t.db.WithContext(ctx).Model(&model.File{}).Count(&n).Error
+	return n, err
+}
+
+type testAuditStats struct{ db *gorm.DB }
+
+func (t *testAuditStats) DashboardSummary(ctx context.Context, from, todayStart, todayEnd time.Time) (modulekit.AuditSummary, error) {
+	out := modulekit.AuditSummary{LoginByDay: map[string]int64{}, OpsByDay: map[string]int64{}}
+	db := t.db.WithContext(ctx)
+	db.Model(&model.LoginLog{}).Where("created_at >= ? AND created_at < ? AND status = 1", todayStart, todayEnd).Count(&out.TodayLogins)
+	db.Model(&model.LoginLog{}).Where("created_at >= ? AND created_at < ? AND status = 0", todayStart, todayEnd).Count(&out.LoginFailures)
+	db.Model(&model.OperationLog{}).Where("created_at >= ? AND created_at < ?", todayStart, todayEnd).Count(&out.TodayOps)
+	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, todayStart.Location())
+	for d := start; d.Before(todayEnd); d = d.AddDate(0, 0, 1) {
+		dayStart := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, todayStart.Location())
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		key := dayStart.Format("2006-01-02")
+		var logins, ops int64
+		db.Model(&model.LoginLog{}).Where("created_at >= ? AND created_at < ? AND status = 1", dayStart, dayEnd).Count(&logins)
+		db.Model(&model.OperationLog{}).Where("created_at >= ? AND created_at < ?", dayStart, dayEnd).Count(&ops)
+		out.LoginByDay[key] = logins
+		out.OpsByDay[key] = ops
+	}
+	var recent []*model.LoginLog
+	db.Order("created_at DESC").Limit(8).Find(&recent)
+	out.Recent = recent
+	return out, nil
 }
 
 func mustCreate(t *testing.T, db *gorm.DB, v any) {

@@ -41,6 +41,8 @@ func setup(c *modulekit.Context) error {
 	svc := NewService(c.DB, c.Cache, c.Log)
 	// 审计中间件通过这个实例异步落库。
 	c.Auditor = svc
+	// 工作台通过契约读取统计，避免直查审计表导致裁剪模块后缺表报错。
+	c.Provide(modulekit.TokenAuditStats, svc)
 
 	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {

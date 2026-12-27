@@ -114,7 +114,10 @@ def annotation(route):
         out.append(f'// @Param {p} path string true "{p}"')
     if route["method"] in ("POST", "PUT", "PATCH"):
         out.append('// @Param body body map[string]interface{} false "请求参数"')
-    out.append("// @Success 200 {object} map[string]interface{}")
+    if route.get("data_type"):
+        out.append(f"// @Success 200 {{object}} response.Body{{data={route['data_type']}}}")
+    else:
+        out.append("// @Success 200 {object} map[string]interface{}")
     for code in (400, 401, 403, 404, 409, 429, 500):
         out.append(f"// @Failure {code} {{object}} map[string]interface{{}}")
     if route["security"]:
@@ -256,6 +259,16 @@ def main():
             stats["missing"] += 1
             missing.append((fp, r["typ"], r["handler"]))
             continue
+        # 渐进式具名响应：handler 上方写 `// KE:DATA Type` 时生成带 data 类型的响应注解。
+        r = dict(r)
+        for j in range(idx - 1, max(-1, idx - 16), -1):
+            sline = lines[j].strip()
+            dm = re.match(r"//\s*KE:DATA\s+(\S+)", sline)
+            if dm:
+                r["data_type"] = dm.group(1)
+                break
+            if sline and not sline.startswith("//") and not sline.startswith("/*") and not sline.startswith("*"):
+                break
         # 已存在其它 @Router 注解时不重复插入
         upper = "\n".join(lines[max(0, idx - 25):idx])
         if "@Router " in upper and "KE:SWAGGER" not in upper:

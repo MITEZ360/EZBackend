@@ -24,8 +24,10 @@ vi.mock('@/api/user', () => ({
     importExcel: vi.fn(),
   },
 }))
-vi.mock('@/api/system', () => ({
+vi.mock('@/api/dept', () => ({
   deptApi: { options: mocks.deptOptions },
+}))
+vi.mock('@/api/role', () => ({
   roleApi: { options: mocks.roleOptions },
 }))
 vi.mock('@/api/membership', () => ({

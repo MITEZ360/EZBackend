@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { environmentApi } from '@/api/system'
+import { environmentApi } from '@/api/environment'
 import { useThemeStore } from '@/stores/theme'
 import type { EnvPublic, EnvRow } from '@/api/types'
 

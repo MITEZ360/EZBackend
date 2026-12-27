@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   logs: vi.fn(),
 }))
 
-vi.mock('@/api/ops', () => ({
+vi.mock('@/api/job', () => ({
   jobApi: {
     list: mocks.list,
     handlers: mocks.handlers,

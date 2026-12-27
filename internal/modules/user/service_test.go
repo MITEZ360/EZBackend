@@ -832,6 +832,29 @@ func (s *stubFiller) Fill(ctx context.Context, users []*model.User) error {
 	return nil
 }
 
+func (s *stubFiller) FilterByState(db *gorm.DB, state string) *gorm.DB {
+	if state == "" || state == "all" {
+		return db
+	}
+	now := time.Now()
+	enabledLevels := func() *gorm.DB {
+		return db.Session(&gorm.Session{NewDB: true}).Model(&model.MembershipLevel{}).
+			Select("id").Where("status = ? AND deleted_at IS NULL", model.StatusEnabled)
+	}
+	activeCond := "membership_level_id <> '' AND (membership_expire_at IS NULL OR membership_expire_at > ?) AND membership_level_id IN (?)"
+	switch state {
+	case "member":
+		return db.Where(activeCond, now, enabledLevels())
+	case "none":
+		return db.Where("NOT ("+activeCond+")", now, enabledLevels())
+	case "expired":
+		return db.Where("membership_level_id <> '' AND membership_expire_at IS NOT NULL AND membership_expire_at <= ?", now)
+	case "disabled":
+		return db.Where("membership_level_id <> '' AND membership_level_id NOT IN (?)", enabledLevels())
+	}
+	return db
+}
+
 func TestMembershipFilter(t *testing.T) {
 	svc, db := newUserService(t)
 	ctx := context.Background()

@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { authApi } from '@/api/auth'
-import { publicConfigApi } from '@/api/system'
+import { publicConfigApi } from '@/api/app'
 import { tokenStore } from '@/api/client'
 import {
   DEFAULT_THEME,

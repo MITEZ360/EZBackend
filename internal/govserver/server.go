@@ -20,9 +20,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 
 	"github.com/MITEZ360/tenon/internal/model"
+	"github.com/MITEZ360/tenon/internal/platform/notify"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/gov"
 	"github.com/MITEZ360/tenon/pkg/response"
@@ -42,9 +44,19 @@ type Server struct {
 	cacheMu sync.Mutex
 	cache   map[string]cachedSnapshot
 	gen     uint64
+	// canaryAt/canaryTargets 缓存活跃灰度发布的目标集合，避免每次 Build 都查库；
+	// 只有命中了明确实例名单的实例需要独立灰度桶，其余实例共享默认桶。
+	canaryAt      time.Time
+	canaryTargets map[string]bool
+	canaryChecked bool
+	// buildFlight 合并同一代际 + 同一桶的并发构建，消除冷缓存瞬间的惊群。
+	buildFlight singleflight.Group
 
 	subMu sync.Mutex
 	subs  map[chan int64]struct{}
+	// notifier 是跨副本失效广播：本机发布后通知其它控制面副本各自清缓存
+	// 并唤醒本机 SSE 订阅者，避免双副本 tenon-gov 时只有本机收到变更。
+	notifier *notify.Bus
 }
 
 type cachedSnapshot struct {
@@ -66,13 +78,14 @@ func (s *Server) generation() uint64 {
 // 在拼装。它读到的是旧数据，若直接写缓存，接下来整个 TTL 内数据面拿到的
 // 都是发布前的视图——表现就是"发布了但网关没反应"，而且只持续一秒，
 // 几乎无法复现。
-func (s *Server) cachePut(instanceID string, gen uint64, snap *gov.Snapshot) {
+// cachePut 在代际未变化时写入构建结果。key 是按请求方视图划分的桶键。
+func (s *Server) cachePut(bucket string, gen uint64, snap *gov.Snapshot) {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	if s.gen != gen {
 		return
 	}
-	s.cache[instanceID] = cachedSnapshot{at: time.Now(), gen: gen, snap: snap}
+	s.cache[bucket] = cachedSnapshot{at: time.Now(), gen: gen, snap: snap}
 }
 
 // New 创建控制面服务。
@@ -100,6 +113,8 @@ func (s *Server) Register(g *gin.RouterGroup) {
 
 func (s *Server) auth(c *gin.Context) {
 	if s.token == "" {
+		c.Abort()
+		response.Fail(c, errs.Unauthorized("内部令牌未配置"))
 		return
 	}
 	got := c.GetHeader("X-Internal-Token")
@@ -126,11 +141,43 @@ func (s *Server) Snapshot(c *gin.Context) {
 		response.Fail(c, errs.Internal("构建治理快照失败").WithCause(err))
 		return
 	}
+	// 按调用方声明裁剪分区（最小权限）：网关只需要 route/registry，不应拿到
+	// 其它服务的配置分区；未带 parts 参数时保持旧行为返回全部分区。
+	if parts := parsePartsParam(c.Query("parts")); len(parts) > 0 {
+		filtered := &gov.Snapshot{GlobalRev: snap.GlobalRev, Parts: make(map[string]gov.Part, len(parts))}
+		for _, p := range parts {
+			if part, ok := snap.Parts[p]; ok {
+				filtered.Parts[p] = part
+			}
+		}
+		snap = filtered
+	}
 	if fp := c.Query("fp"); fp != "" && fp == snap.Fingerprint() {
 		c.Status(http.StatusNotModified)
 		return
 	}
 	c.JSON(http.StatusOK, snap)
+}
+
+func parsePartsParam(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, item := range strings.Split(raw, ",") {
+		key := strings.TrimSpace(item)
+		if key == "" || seen[key] {
+			continue
+		}
+		// 只接受静态分区名与 config:* 分区键，未知分区直接忽略。
+		if key != gov.PartRoute && key != gov.PartRegistry && !strings.HasPrefix(key, gov.PartConfigPrefix) {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out
 }
 
 // Watch 是 SSE 订阅：只在版本变化时推一个信号，不推载荷。
@@ -197,10 +244,31 @@ func (s *Server) Ack(c *gin.Context) {
 }
 
 // Bump 在任意治理数据变更后调用：清缓存并广播新版本。
+// SetNotifier 注入跨副本失效广播总线。
+func (s *Server) SetNotifier(bus *notify.Bus) { s.notifier = bus }
+
+// StartNotify 订阅其它副本广播的治理变更信号，返回注销函数。
+func (s *Server) StartNotify(ctx context.Context) func() {
+	if s.notifier == nil {
+		return func() {}
+	}
+	return s.notifier.Subscribe(notify.TopicGovRevision, s.bumpLocal)
+}
+
 func (s *Server) Bump() {
+	s.bumpLocal()
+	if s.notifier != nil {
+		s.notifier.Publish(context.Background(), notify.TopicGovRevision)
+	}
+}
+
+// bumpLocal 只清本副本的构建缓存并唤醒本机 SSE 连接，不再次广播（避免环路）。
+func (s *Server) bumpLocal() {
 	s.cacheMu.Lock()
 	s.gen++
 	s.cache = map[string]cachedSnapshot{}
+	s.canaryChecked = false
+	s.canaryTargets = nil
 	s.cacheMu.Unlock()
 
 	rev := s.rev(context.Background())
@@ -214,16 +282,96 @@ func (s *Server) Bump() {
 	s.subMu.Unlock()
 }
 
+// bucketFor 返回实例应使用的快照缓存桶：只有命中活跃灰度明确实例名单的
+// 实例才需要独立视图，其余实例共享 __default__，避免每个实例都触发查库与解密。
+func (s *Server) bucketFor(ctx context.Context, instanceID string) string {
+	instanceID = strings.TrimSpace(instanceID)
+	if instanceID == "" {
+		return "__default__"
+	}
+	s.cacheMu.Lock()
+	fresh := s.canaryChecked && time.Since(s.canaryAt) < time.Second
+	targets := s.canaryTargets
+	s.cacheMu.Unlock()
+	if !fresh {
+		next, err := s.loadCanaryTargets(ctx)
+		if err != nil {
+			// 查询失败时保守回退到实例独立桶，确保灰度语义不会因缓存而走错。
+			return "instance:" + instanceID
+		}
+		s.cacheMu.Lock()
+		s.canaryTargets = next
+		s.canaryAt = time.Now()
+		s.canaryChecked = true
+		targets = next
+		s.cacheMu.Unlock()
+	}
+	if targets[instanceID] {
+		return "canary:" + instanceID
+	}
+	return "__default__"
+}
+
+// loadCanaryTargets 收集所有活跃灰度发布里明确列出的实例 ID。空名单或通配符
+// 表示全量灰度，不会产生独立桶（所有实例视图一致）。
+func (s *Server) loadCanaryTargets(ctx context.Context) (map[string]bool, error) {
+	var releases []model.GovRelease
+	if err := s.db.WithContext(ctx).
+		Where("status = ? AND stage = ?", "active", "canary").
+		Find(&releases).Error; err != nil {
+		return nil, err
+	}
+	targets := map[string]bool{}
+	for _, r := range releases {
+		raw := strings.TrimSpace(r.Targets)
+		if raw == "" || raw == "[]" || raw == "null" {
+			continue
+		}
+		var list []string
+		if json.Unmarshal([]byte(raw), &list) != nil {
+			continue
+		}
+		for _, v := range list {
+			if v == "" || v == "*" || v == "all" {
+				continue
+			}
+			targets[v] = true
+		}
+	}
+	return targets, nil
+}
+
 // Build 组装快照。instanceID 为空表示不区分灰度目标。
 func (s *Server) Build(ctx context.Context, instanceID string) (*gov.Snapshot, error) {
+	bucket := s.bucketFor(ctx, instanceID)
 	s.cacheMu.Lock()
 	gen := s.gen
-	if c, ok := s.cache[instanceID]; ok && time.Since(c.at) < time.Second {
+	if c, ok := s.cache[bucket]; ok && time.Since(c.at) < time.Second {
 		s.cacheMu.Unlock()
 		return c.snap, nil
 	}
 	s.cacheMu.Unlock()
 
+	key := fmt.Sprintf("%d:%s", gen, bucket)
+	v, err, _ := s.buildFlight.Do(key, func() (any, error) {
+		return s.buildSnapshot(ctx, instanceID, bucket, gen)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*gov.Snapshot), nil
+}
+
+func (s *Server) buildSnapshot(ctx context.Context, instanceID, bucket string, gen uint64) (*gov.Snapshot, error) {
+	// 单飞排队期间可能已有其他请求写好缓存，进锁再确认一次。
+	s.cacheMu.Lock()
+	if s.gen == gen {
+		if c, ok := s.cache[bucket]; ok && time.Since(c.at) < time.Second {
+			s.cacheMu.Unlock()
+			return c.snap, nil
+		}
+	}
+	s.cacheMu.Unlock()
 	rev := s.rev(ctx)
 	snap := &gov.Snapshot{GlobalRev: rev, Parts: map[string]gov.Part{}}
 
@@ -251,7 +399,7 @@ func (s *Server) Build(ctx context.Context, instanceID string) (*gov.Snapshot, e
 		snap.Parts[k] = v
 	}
 
-	s.cachePut(instanceID, gen, snap)
+	s.cachePut(bucket, gen, snap)
 	return snap, nil
 }
 

@@ -202,12 +202,15 @@ type Verification struct {
 	POWChallenge    string `json:"powChallenge,omitempty"`
 }
 
-func (s *Service) writeLoginLog(ctx context.Context, user *model.User, meta ClientMeta, status int8, msg string) {
-	entry := &model.LoginLog{
+func newLoginLog(user *model.User, meta ClientMeta, status int8, msg string) *model.LoginLog {
+	return &model.LoginLog{
 		ID: idgen.Next(), UserID: user.ID, Username: user.Username, IP: meta.IP,
 		Browser: meta.Browser, OS: meta.OS, Status: status, Message: msg, CreatedAt: time.Now(),
 	}
-	if err := s.db.WithContext(ctx).Create(entry).Error; err != nil {
+}
+
+func (s *Service) writeLoginLog(ctx context.Context, user *model.User, meta ClientMeta, status int8, msg string) {
+	if err := s.db.WithContext(ctx).Create(newLoginLog(user, meta, status, msg)).Error; err != nil {
 		s.log.Warn("写入登录日志失败", zap.Error(err))
 	}
 }

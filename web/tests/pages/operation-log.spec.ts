@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   clearOperations: vi.fn(),
 }))
 
-vi.mock('@/api/ops', () => ({
+vi.mock('@/api/audit', () => ({
   logApi: {
     operations: mocks.operations,
     operation: mocks.operation,

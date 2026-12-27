@@ -668,39 +668,11 @@
     "perm": "registry:service:list"
   },
   {
-    "method": "DELETE",
-    "path": "/api/v1/gov/instances/:id",
-    "module": "registry",
-    "kind": "anon",
-    "fixed": true
-  },
-  {
     "method": "PUT",
     "path": "/api/v1/gov/instances/:id/status",
     "module": "registry",
     "kind": "perm",
     "perm": "registry:instance:update"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/gov/instances/drain",
-    "module": "registry",
-    "kind": "anon",
-    "fixed": true
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/gov/instances/heartbeat",
-    "module": "registry",
-    "kind": "anon",
-    "fixed": true
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/gov/instances/register",
-    "module": "registry",
-    "kind": "anon",
-    "fixed": true
   },
   {
     "method": "GET",

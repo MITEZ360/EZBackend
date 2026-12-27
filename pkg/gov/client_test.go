@@ -89,8 +89,8 @@ func (f *fakeControl) handler() http.Handler {
 			_, _ = w.Write([]byte(`{"code":0,"message":"ok"}`))
 		}
 	}
-	mux.HandleFunc("/api/v1/gov/instances/register", record(&f.registers))
-	mux.HandleFunc("/api/v1/gov/instances/heartbeat", record(&f.heartbeats))
+	mux.HandleFunc("/internal/gov/instances/register", record(&f.registers))
+	mux.HandleFunc("/internal/gov/instances/heartbeat", record(&f.heartbeats))
 	return mux
 }
 

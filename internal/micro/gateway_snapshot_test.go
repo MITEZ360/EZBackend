@@ -160,8 +160,8 @@ func TestSnapshotTakesOverFromConfig(t *testing.T) {
 		t.Fatalf("响应应来自快照指向的上游: %s", body)
 	}
 	h, _ := live.header.Load().(http.Header)
-	if h.Get("X-Internal-Token") != "internal-token" {
-		t.Fatalf("应注入内部令牌，实际 %q", h.Get("X-Internal-Token"))
+	if h.Get("X-Internal-Token") != "" {
+		t.Fatalf("网关不得向上游注入 X-Internal-Token，实际 %q", h.Get("X-Internal-Token"))
 	}
 	if h.Get("X-Caller-Service") != "tenon-gateway" {
 		t.Fatalf("应注入调用方标识，实际 %q", h.Get("X-Caller-Service"))

@@ -22,7 +22,7 @@ vi.mock('@/api/message', () => ({
     send: vi.fn(),
   },
 }))
-vi.mock('@/api/system', () => ({ roleApi: { options: vi.fn().mockResolvedValue([]) } }))
+vi.mock('@/api/role', () => ({ roleApi: { options: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/api/user', () => ({ userApi: { options: vi.fn().mockResolvedValue([]) } }))
 vi.mock('@/stores/message', () => ({
   useMessageStore: () => ({ refresh: mocks.storeRefresh }),

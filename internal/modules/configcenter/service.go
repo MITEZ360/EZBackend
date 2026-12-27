@@ -17,6 +17,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/model"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
+	"github.com/MITEZ360/tenon/internal/platform/notify"
 	"github.com/MITEZ360/tenon/pkg/errs"
 )
 
@@ -38,6 +39,7 @@ type Service struct {
 	// remote 是治理面配置中心下发的运行参数覆盖（高于本机覆盖表）。
 	// 不落本机库：数据源是治理面快照，删除下发项后自动回落本机覆盖/文件值。
 	remote map[string]storedValue
+	notify *notify.Bus
 }
 
 // NewService 创建配置中心服务。
@@ -47,6 +49,9 @@ func NewService(db *gorm.DB, cfg *config.Config, log *zap.Logger) *Service {
 	}
 	return &Service{db: db, cfg: cfg, log: log, remote: map[string]storedValue{}}
 }
+
+// SetNotifier 注入跨实例失效广播总线，保存后通知其它实例立即重载。
+func (s *Service) SetNotifier(bus *notify.Bus) { s.notify = bus }
 
 // SetActiveModules 注入本次启动解析出的实际模块集合，供页面展示。
 func (s *Service) SetActiveModules(names []string, source string) {
@@ -320,6 +325,9 @@ func (s *Service) Save(ctx context.Context, updates []Update, operator string) (
 	}
 	s.log.Info("运行时配置已更新", zap.String("operator", operator),
 		zap.Int64("version", version), zap.Strings("hot", res.Applied), zap.Strings("restart", res.NeedRestart))
+	if s.notify != nil {
+		s.notify.Publish(ctx, notify.TopicRuntimeConfig)
+	}
 	return res, nil
 }
 

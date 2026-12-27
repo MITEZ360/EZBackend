@@ -161,6 +161,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("docs.path", "/docs")
 
 	v.SetDefault("cluster.enabled", true)
+	v.SetDefault("audit.drop_policy", "drop")
 	v.SetDefault("gov.enabled", true)
 	v.SetDefault("gov.poll_interval", 5*time.Second)
 	v.SetDefault("gov.snapshot_file", "data/gov-snapshot.json")

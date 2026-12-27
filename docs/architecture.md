@@ -10,8 +10,10 @@
 | 可观测 | 结构化日志 + 审计轨迹 + Prometheus 指标 + 健康探针，四件套内置 |
 | 低认知成本 | 每个业务模块只有 `service.go` + `handler.go`，没有多余抽象层；规模涨上来后按**用例**拆成同包多文件（`login.go` / `session.go` / `totp.go`），不引入新层 |
 
-框架**刻意不做**的事：不做 ORM 之外的查询 DSL、不做自研配置中心、不做自研注册中心、
-不做代码生成器。这些东西要么已有成熟方案，要么会显著提高使用门槛。
+框架**刻意不做**的事：不做 ORM 之外的查询 DSL、不做代码生成器、不把外部注册中心/配置中心
+当必需依赖。服务治理（注册发现、动态路由、配置中心、集群协同）以可选模块自己实现，
+不引入 Nacos / Consul / Apollo 等中间件；业务服务不接入治理面时，只用本地配置文件与
+运行参数即可独立运行。治理面的设计与取舍见 [governance.md](governance.md)。
 
 ### 文件规模的上限
 
@@ -21,8 +23,8 @@
 
 | 模块 | 拆分后 |
 | --- | --- |
-| `internal/modules/auth` | `service.go`（构造与共用辅助）、`login.go`（登录与失败阶梯）、`session.go`（会话与令牌）、`profile.go`（资料与改密）、`totp.go`（动态口令与恢复码） |
-| `internal/modules/news` | `service.go`（构造与工具）、`ingest.go`（采集入库）、`article.go`（文章增删改查）、`stats.go`（统计与清理）、`source.go`、`category.go` |
+| `internal/modules/auth` | `service.go`（构造与共用辅助）、`login.go`（登录与失败阶梯）、`signup.go`（通用自助注册）、`session.go`（会话与令牌）、`profile.go`（资料与改密）、`totp.go`（动态口令与恢复码） |
+| `internal/modules/news` | `service.go`（构造与工具）、`ingest.go`（采集入库）、`article.go`（文章增删改查）、`premium.go`（高级内容会员控制）、`stats.go`（统计与清理）、`source.go`、`category.go` |
 
 约束：**同包多文件，不新建包、不新建接口**。类型定义留在原文件即可，Go 允许同包
 文件互相引用。这样拆分对调用方零影响，`pkg` 签名快照也不会变。
@@ -35,22 +37,24 @@
 
 ```
 cmd/tenon                进程入口：解析参数 → bootstrap.New → Run
+                          另有 tenon-base / tenon-gov / tenon-msg 三个裁剪入口
   └─ internal/bootstrap 装配与生命周期（唯一的"上帝对象"，集中管理依赖顺序）
        ├─ internal/router        引擎与中间件；路由由各模块自行声明，本包不认识具体模块
-       │    ├─ internal/middleware   通用中间件
+       │    ├─ internal/middleware   通用中间件（AuthGate 为唯一鉴权入口）
        │    └─ internal/modules/*    业务：handler（协议层）+ service（领域层）
-       ├─ internal/distribution/<产品>  产品清单：一份空白导入，决定该产品含哪些模块
-       ├─ internal/platform/*    基础设施：config logger database cache authn authz crypto idgen httpx
-       │                         可选模块专用库：sms（短信网关）pay（微信/支付宝）backup
-       └─ pkg/*                  可复用通用库：errs response query utils client discovery version
+       ├─ internal/distribution/<产品>  产品清单：tenon（默认）/ base / gov / msg 的空白导入
+       ├─ internal/platform/*    基础设施：config logger database cache authn authz crypto idgen httpx routekit modulekit
+       │                         可选模块专用库：sms（短信网关）pay（微信/支付宝）mailer backup
+       └─ pkg/*                  可复用通用库：errs response query utils event client discovery gov version
 ```
 
 依赖方向严格单向：`modules → platform → pkg`，`pkg` 不反向依赖任何内部包。
 业务模块之间**不互相 import，零例外**。跨模块能力一律走契约层
 `internal/platform/modulekit/contracts.go`：类型化令牌（`TokenXxx` 常量）+ 消费方接口
-（`MenuProvider`/`Signer`/`ConfigRuntime`/`Notifier`/`Grantor`）+ 传输结构。提供方
-`Provide` 一个收窄的适配器，消费方 `Need`（硬）或 `Optional`（可选）取用，并在自己的
-`DependsOn` 里声明提供方——装配末尾 `AuditDeps` 交叉校验，漏写即拒绝启动。
+（`MenuProvider`/`Signer`/`ConfigRuntime`/`ConfigClient`/`Notifier`/`Grantor`/`MembershipReader`
+等）+ 传输结构。提供方 `Provide` 一个收窄的适配器，消费方 `Need`（硬）或 `Optional`
+（可选）取用，并在自己的 `DependsOn` 里声明提供方——装配末尾 `AuditDeps` 交叉校验，
+漏写即拒绝启动。
 
 **什么情况不该走契约层。** 契约调用是同步的请求-响应：调用方知道对方存在，并在
 `DependsOn` 里认账。若一件事是"发生了，可能有好几个模块关心，但不关心结果"，那它
@@ -85,21 +89,32 @@ cmd/tenon                进程入口：解析参数 → bootstrap.New → Run
 ## 3. 请求生命周期
 
 ```
-① Recovery        捕获 panic，记录堆栈，返回 500 统一响应
-② Trace           复用 X-Trace-Id / traceparent，否则生成 UUID；写入 context 与响应头
-③ AccessLog       记录 method/path/route/status/cost/bytes/ip/ua；≥500ms 记 Warn
-④ CORS            基于 gin-contrib/cors，白名单可配
-⑤ SecurityHeaders X-Content-Type-Options / X-Frame-Options / Referrer-Policy ...
-⑥ BodyLimit       超过 max_body_size 直接 413
-⑦ RateLimit       按用户（登录后）或 IP 的令牌桶，5 分钟清理一次空闲桶
-⑧ Metrics         http_requests_total / duration / inflight
-⑨ Auth            解析令牌 → 校验会话（缓存优先，回落 DB）→ 加载权限点（5 分钟缓存）
-⑩ RequirePerm     路由声明要求权限点时自动挂载；`*` 或 super 直接放行
-⑪ Audit           非 GET 请求记录操作日志：模块/动作/请求体/响应体/耗时/IP，异步批量落库
-⑫ Handler         业务处理
+引擎级（e.Use，所有请求）
+ ① Inflight        在途计数，停机时判断"活干完了没有"
+ ② Recovery        捕获 panic，记录堆栈，返回 500 统一响应
+ ③ i18n            语言协商
+ ④ Trace           复用 X-Trace-Id / traceparent，否则生成 UUID；写入 context 与响应头
+ ⑤ AccessLog       记录 method/path/route/status/cost/bytes/ip/ua；≥500ms 记 Warn
+ ⑥ CORS            基于 gin-contrib/cors，白名单可配
+ ⑦ SecurityHeaders X-Content-Type-Options / X-Frame-Options / Referrer-Policy ...
+ ⑧ BodyLimit       超过 max_body_size 直接 413
+ ⑨ Metrics         http_requests_total / duration / inflight
+
+路由组（按接口分组挂载）
+ /api/v1 公开组     ⑩ AuthGate（按声明档位鉴权；anon/public 可附带可选登录身份）
+                    ⑪ SensitiveRateLimit（认证入口独立限流）
+                    ⑫ RateLimitDynamic（IP + 设备指纹双桶）
+ /api/v1 登录后组   ⑩ AuthGate（用户 RBAC / 密钥 scope / 超管放行，fail-closed）
+                    ⑬ RequirePasswordChanged
+                    ⑫ RateLimitDynamic（登录后按用户维度）
+                    ⑭ Audit（非 GET 记录操作日志，异步批量落库；SkipAudit 可跳过）
+ /api/open/v1       ⑩ AuthGate（开放接口，默认 API 密钥、可后台改公开）
+                    ⑫ RateLimitDynamic（按密钥或 IP）
+ ⑮ Handler → Service（数据权限过滤 / 事务 / 缓存）
 ```
 
-`Timeout`、`NoCache`、`InternalOnly` 等中间件按需挂载。
+`Timeout`、`NoCache`、`InternalOnly` 等中间件按需挂载。健康检查、`/metrics`、治理内部接口
+`/internal/gov/*` 与普通接口分开注册；后端未显式配置外部前端目录时，`/` 直接托管内嵌控制台。
 
 ---
 
@@ -128,7 +143,8 @@ cmd/tenon                进程入口：解析参数 → bootstrap.New → Run
   再决定要不要身份、身份来自用户令牌还是 API 密钥、要哪个权限点；两者都查不到则 403。
   档位可以由后台热改（`sys_route_policy`），写死的三类接口（匿名白名单、凭据维护、
   授权管理自身）在写入与读取两侧都会被过滤。
-  分档与取舍见 [decisions.md #34](decisions.md)、[#35](decisions.md)。
+  匿名/公开档位也会尝试解析令牌并写入身份：公开接口因此能拿到"可选登录态"（登录态展示、
+  资讯会员内容判定等），解析失败不拦截请求。分档与取舍见 [decisions.md #34](decisions.md)、[#35](decisions.md)、[#63](decisions.md)。
 - 超级管理员（`role.code = super` 或 `user.is_super`）拥有 `*`，跳过所有权限点校验。
 - 权限点在登录后随 `GET /auth/profile` 一次性下发给前端，前端用 `can('system:user:create')` 控制按钮显隐；
   **后端仍然逐接口校验**，前端隐藏只是体验优化。
@@ -155,6 +171,18 @@ key = authz:user:<uid>:v<authz:version>   ttl = 5min
 
 实现见 `internal/modules/user/service.go` 的 `ResolveScope` / `deptSubtree`：先取部门全表在内存里递归，
 避免递归 CTE 对 SQLite/MySQL 的方言依赖（部门规模通常在千级以内）。
+
+### 4.5 自助注册
+
+- **通用注册（`auth` 模块）**：`security.self_register_enabled` 默认关闭，可在管理端运行参数热开启。
+  `POST /api/v1/auth/signup` 校验用户名格式、口令策略与用户名/邮箱唯一性（按 `LOWER(...)`），
+  在事务内创建用户并绑定默认角色 `r_user`，成功直接签发会话与刷新 Cookie；
+  开启 `security.captcha_enabled` 时要求图形验证码，入口纳入 `authEntryPaths` 独立限流。
+- **邮箱/手机号注册（可选模块 `cnauth`）**：邮箱验证码走 `cn.email_register_enabled` 与
+  `cn.email_domains` / `cn.email_allowlist` 白名单，`mail.provider=mock` 只把验证码写日志便于联调；
+  短信注册与短信登录共用 `sms` 网关。是否提供注册页由 `/public/cn-config` 下发的开关决定。
+- 两套注册互不依赖：不需要验证码依赖的产品可以只开通用注册；`tenon-msg` 两套都编入，
+  纯内容中台场景把注册开关关掉即可。
 
 ---
 
@@ -228,6 +256,17 @@ key = authz:user:<uid>:v<authz:version>   ttl = 5min
 | `sys_file` | 文件元数据（SHA256、大小、扩展名、路径） |
 | `sys_message` | 站内信主体（标题、正文、类型、投递范围、来源引用） |
 | `sys_message_recipient` | 收件记录（消息 × 用户，含已读时间；物理删除，不参与软删） |
+| `sys_route_policy` | 接口鉴权档位的后台覆盖（热调整路由档位） |
+
+可选模块与治理面按需建表，未编入对应模块时不会创建：
+
+| 范围 | 表 |
+| --- | --- |
+| 系统与环境 | `sys_environment`、`sys_runtime_config`、`sys_user_oauth_binding`、`sys_api_key` |
+| 会员与充值 | `sys_membership_level`（权益列表以 JSON 列存储）、`sys_user` 上的会员等级与起止时间字段（实时计算快照，不另建快照表）、`cn_recharge_order`、`cn_sms_code`、`cn_email_code`、`cn_payment_config` |
+| 资讯内容 | `news_source`、`news_category`、`news_article`（含 `premium` 标记） |
+| 流程引擎 | `wf_flow`、`wf_instance`、`wf_task`、`wf_record`、`wf_delegate` |
+| 治理与集群 | `gov_revision`、`gov_service`、`gov_instance`、`gov_route`、`gov_release`、`gov_config_namespace`、`gov_config_item`（唯一索引 `namespace + env + key`）、`gov_command`、`gov_command_target`、`sys_cluster_node`、`sys_cluster_command`、`sys_cluster_command_target` |
 
 所有业务表主键为 20 位雪花 ID（`Base.ID` 字符串），统一带 `created_at / updated_at / deleted_at`，
 软删除由 GORM 自动处理，索引建在高频查询列（username/phone/status/dept_id 等）。
@@ -242,9 +281,9 @@ key = authz:user:<uid>:v<authz:version>   ttl = 5min
 
 | 组件 | 实现 | 说明 |
 | --- | --- | --- |
-| 审计落库 | 内存 channel（容量 2048）+ worker 批量 100 条 / 1s | 队列满时丢弃并计数告警，绝不阻塞请求 |
+| 审计落库 | 内存 channel（容量 1024）+ worker 批量 100 条 / 1s | 队列满时丢弃并告警，绝不阻塞请求 |
 | 定时任务 | robfig/cron v3 + `SkipIfStillRunning` | 手动执行与定时执行互斥，防重入 |
-| 会话清理 | 内置任务 `session.cleanup`（每日 03:30） | 清理过期会话 |
+| 会话清理 | 内置任务 `session.cleanup`（每小时） | 回收已过期的登录会话 |
 | 日志清理 | 内置任务 `log.cleanup`（每日 03:00） | 保留天数可配 |
 | 事件总线 | `pkg/event`：进程内发布订阅，异步 worker + panic 隔离 + 队列满丢弃计数 | 解耦"业务写完"之后的副作用 |
 | 停机 | HTTP → Jobs → Audit → 事件总线 → Cache → DB | 依次关闭，等待在途请求 |
@@ -300,6 +339,8 @@ web/src  ──vite build──▶  web/dist  ──go:embed──▶  bin/tenon
 | 裁剪 | `VITE_MODULES` 来自 `go run ./cmd/<产品> -print-modules` | 前后端同一份事实，未选模块的页面 chunk 不进产物 |
 | 权限 | 后端下发 `perms`，前端缓存为 Set | 超管（`*`）短路判断，O(1) 查询 |
 | 主题 | CSS 变量（`--brand-*` / `--ink-*`） | 换肤只改变量，不需要重建样式 |
+| 子路径 | `VITE_BASE_PATH` → `base` / `import.meta.env.BASE_URL` | `server.web_dir` 启用外部用户端时，内置控制台挂 `/admin/`，需以 `VITE_BASE_PATH=/admin/` 构建 |
+| 站点品牌 | 运行参数 `app.icon` + `/public/environment`、`/public/config` 下发 | 侧栏/登录页图标与 favicon 热切换，空值回退名称首字与内置 `/favicon.svg` |
 | 分包 | vendor / element / 按页面懒加载 | 首屏只加载登录或仪表盘所需 chunk |
 
 模块的目录布局、入口契约、增删步骤与已知边界见 [frontend-modules.md](frontend-modules.md)。
@@ -319,6 +360,36 @@ SSR 只会把 Node 重新塞回运行时。
 
 三者共用同一套中间件、错误模型与前端，业务代码零改动。详见 [microservices.md](microservices.md)。
 服务注册、实例健康、动态路由与配置中心的设计见 [governance.md](governance.md)。
+
+### 11.1 内置发行版
+
+编译期裁剪由 `internal/distribution/<产品>` 的空白导入清单决定，`cmd/<产品>/main.go`
+只调用 `bootstrap.Main`；前端通过 `-print-modules` 取同一份模块清单裁剪。共四个产品：
+
+| 产品 | 产物 | 模块数 | 定位 |
+| --- | --- | --- | --- |
+| `tenon` | `bin/tenon` | 28 | 默认版：后台 + 运维 + 会员/资讯/服务治理/工作流 |
+| `base` | `bin/tenon-base` | 20 | 基础版：只有后台管理与运维 |
+| `gov` | `bin/tenon-gov` | 23 | 治理面：独立部署的控制面 |
+| `msg` | `bin/tenon-msg` | 25 | 消息管理：内容中台 + 邮箱注册 + 会员/充值 |
+
+模块与依赖闭包由 `make check-dist` / `make verify` 校验；产品配置、端口与库分别见
+`configs/config*.yaml` 与 [config.md](config.md) 12.1 节。
+
+### 11.2 配置分层
+
+运行期配置按优先级叠加，前低后高：
+
+1. 内置默认值；
+2. 配置文件（`-config` 指定的 yaml）；
+3. 环境变量（`TENON_*` 映射；未显式设置 `TENON_SERVER_PORT` 时标准 `PORT` 作为 `server.port` 兜底并覆盖配置文件）；
+4. 本机管理端保存的运行参数（`sys_runtime_config`）；
+5. 治理面配置中心下发的运行参数（`<service>.runtime` > 共享 `runtime`，按 `app.env` 叠加环境覆盖）。
+
+运行参数按 1–5 的顺序叠加（低 → 高）；业务模块经 `configclient` 读取的配置中心配置
+是另一条独立通道，按命名空间订阅快照（基础层 `config:<ns>` + 环境层 `config:<ns>@<env>`），
+不与运行参数混用写入入口。运行参数覆盖只接受白名单内的强类型键，校验失败与白名单外的键
+会被忽略并记警告，不会把服务改到不可启动；删除下发项后自动回落本机覆盖、再回落文件/环境变量。
 
 ---
 
@@ -405,7 +476,7 @@ SSR 只会把 Node 重新塞回运行时。
 
 ### 13.4　按模块切目录不等于分层
 
-`internal/modules/*` 的边界是干净的（30 个模块之间只有 1 处直接 import），但每个模块内部曾是
+`internal/modules/*` 的边界是干净的（30 个模块之间零直接 import，由 `make check-arch` 强制），但每个模块内部曾是
 一个 1200 行的 `service.go`，挂 40 多个方法。目录结构会给人"已经分层"的错觉。
 
 做法：分层看的是**变化原因**——登录失败策略变、会话机制变、TOTP 机制变是三种不同的原因，

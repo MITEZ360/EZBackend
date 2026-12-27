@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -11,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/MITEZ360/tenon/internal/model"
+	"github.com/MITEZ360/tenon/internal/platform/notify"
 	"github.com/MITEZ360/tenon/internal/platform/routekit"
 	"github.com/MITEZ360/tenon/pkg/errs"
 )
@@ -24,6 +26,8 @@ type PolicyService struct {
 	db     *gorm.DB
 	log    *zap.Logger
 	res    *routekit.Resolver
+	notify *notify.Bus
+	mu     sync.Mutex
 	synced time.Time
 	// sig 是上一次真正生效的覆盖集合指纹。Watch 每 15 秒无脑重载一次，
 	// 没有它就只能每次都打日志，一天几千行"覆盖已载入"把有效信息冲掉。
@@ -31,9 +35,14 @@ type PolicyService struct {
 	loaded bool
 }
 
-// NewPolicyService 创建覆盖服务。
-func NewPolicyService(db *gorm.DB, log *zap.Logger) *PolicyService {
-	return &PolicyService{db: db, log: log}
+// NewPolicyService 创建覆盖服务。可选传入失效广播总线，写库后通知其它实例
+// 立即重载，而不是等轮询周期。
+func NewPolicyService(db *gorm.DB, log *zap.Logger, buses ...*notify.Bus) *PolicyService {
+	s := &PolicyService{db: db, log: log}
+	if len(buses) > 0 {
+		s.notify = buses[0]
+	}
+	return s
 }
 
 // Bind 绑定策略解析器。
@@ -80,6 +89,8 @@ func (s *PolicyService) Resync() error {
 	if s.res == nil || s.res.Registry() == nil {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var rows []model.RoutePolicy
 	if err := s.db.WithContext(context.Background()).
 		Where("status = ?", model.StatusEnabled).Find(&rows).Error; err != nil {
@@ -134,6 +145,14 @@ func (s *PolicyService) Watch(ctx context.Context, every time.Duration) {
 	if every <= 0 {
 		every = 15 * time.Second
 	}
+	if s.notify != nil {
+		cancel := s.notify.Subscribe(notify.TopicRoutePolicy, func() {
+			if err := s.Resync(); err != nil {
+				s.log.Warn("收到失效信号后重载鉴权覆盖失败", zap.Error(err))
+			}
+		})
+		defer cancel()
+	}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -142,7 +161,10 @@ func (s *PolicyService) Watch(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 			// 本进程刚写过就跳过，避免把自己的写入再读一遍。
-			if time.Since(s.synced) < every/2 {
+			s.mu.Lock()
+			recent := time.Since(s.synced) < every/2
+			s.mu.Unlock()
+			if recent {
 				continue
 			}
 			if err := s.Resync(); err != nil {
@@ -248,7 +270,11 @@ func (s *PolicyService) Set(ctx context.Context, in SetInput, actor string) erro
 	}).Create(&row).Error; err != nil {
 		return err
 	}
-	return s.Resync()
+	if err := s.Resync(); err != nil {
+		return err
+	}
+	s.publish()
+	return nil
 }
 
 // Reset 删除覆盖，回到代码默认。
@@ -260,7 +286,17 @@ func (s *PolicyService) Reset(ctx context.Context, method, path, actor string) e
 	}
 	s.log.Info("接口鉴权恢复默认",
 		zap.String("method", method), zap.String("path", path), zap.String("actor", actor))
-	return s.Resync()
+	if err := s.Resync(); err != nil {
+		return err
+	}
+	s.publish()
+	return nil
+}
+
+func (s *PolicyService) publish() {
+	if s.notify != nil {
+		s.notify.Publish(context.Background(), notify.TopicRoutePolicy)
+	}
 }
 
 func (s *PolicyService) overrideMap() map[string]model.RoutePolicy {

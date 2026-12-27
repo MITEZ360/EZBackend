@@ -114,6 +114,11 @@ var coreItems = []Item{
 		Desc:    "超出首秒条数后每 N 条保留 1 条，1 表示不采样",
 		Default: "100", Restart: true, Min: num(1)},
 
+	// ---- 审计 ----
+	{Key: "audit.drop_policy", Group: "log", Name: "审计队列满载策略", Type: "string",
+		Desc:    "drop：队列满立即丢弃并计入 tenon_audit_dropped_total；block：最多等待 200ms 背压，适合强合规场景",
+		Default: "drop", Hot: true, Options: []string{"drop", "block"}},
+
 	// ---- 存储 ----
 	{Key: "storage.max_size", Group: "storage", Name: "单文件大小上限", Type: "int",
 		Desc: "单位字节，例如 20971520 表示 20MB", Default: "20971520", Hot: true, Min: num(1024)},

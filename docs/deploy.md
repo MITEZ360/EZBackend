@@ -3,7 +3,7 @@
 ## 1. 产物
 
 ```bash
-make build      # 前端 pnpm build → 编译 Go；bin/tenon 约 35MB，静态链接
+make build      # 前端 pnpm build → 编译 Go；bin/tenon 约 64MB（含内嵌前端），静态链接
 make build-all  # 交叉编译 linux/arm64、darwin、windows（复用已有 web/dist）
 make build-go   # 只编译 Go，跳过前端（dist 已是最新时用）
 ```
@@ -48,6 +48,13 @@ export TENON_SECURITY_INTERNAL_TOKEN="$(openssl rand -hex 24)"
 这份模板**故意不写 `jwt.secret`**（`env: prod` 缺密钥会拒绝启动，防止仓库里的
 占位串被原样带上生产），部署时用 `TENON_JWT_SECRET=<32 位随机串>` 注入即可。
 其余出厂配置同样只写非默认值，默认值见 `docs/config.md` 的表格。
+
+> 云平台（如 Cloud Run）只注入标准 `PORT` 环境变量时，未显式设置 `TENON_SERVER_PORT`
+> 的进程会自动用 `PORT` 作为 `server.port`（优先级：`TENON_SERVER_PORT` > `PORT` > 配置文件 > 9000）。
+>
+> 同域托管自有用户端与管理端：把 `server.web_dir` 指向用户端目录（需含 `index.html`），
+> `/` 托管用户端，内置管理端自动挪到 `/admin/`；此时管理端前端需按
+> `VITE_BASE_PATH=/admin/` 构建，详见 [config.md](config.md) §2 与 [frontend-modules.md](frontend-modules.md) §3.1。
 
 多节点部署时所有节点共用一个数据库，并为每个节点配置 `cluster.advertise_addr`；
 节点通过共享库登记心跳并领取运维指令，「集群管理」页可以一次重启全部节点或

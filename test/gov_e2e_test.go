@@ -98,7 +98,7 @@ func TestGovernanceControlPlane(t *testing.T) {
 
 	// 3. 注册两个实例（一个用于灰度）。
 	for _, id := range []string{"inst-a", "inst-b"} {
-		code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", map[string]any{
+		code, body = e.jsonCall(http.MethodPost, "/internal/gov/instances/register", map[string]any{
 			"service": "order-svc", "instanceId": id, "host": "10.0.0.9", "port": 8080,
 			"version": "1.0.0", "weight": 100, "labels": map[string]string{"zone": "a"},
 		}, internalHeaders())
@@ -675,7 +675,7 @@ func TestGatewayFollowsSnapshot(t *testing.T) {
 	if code != http.StatusOK && code != http.StatusCreated {
 		t.Fatalf("创建服务失败: %d %v", code, body)
 	}
-	code, body = cp.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", map[string]any{
+	code, body = cp.jsonCall(http.MethodPost, "/internal/gov/instances/register", map[string]any{
 		"service": "echo-svc", "instanceId": "echo-1", "host": host, "port": port,
 		"version": "1.0.0", "weight": 100,
 	}, internalHeaders())
@@ -769,7 +769,7 @@ func TestGatewaySeesNewInstanceWithoutPublish(t *testing.T) {
 	if code != http.StatusOK && code != http.StatusCreated {
 		t.Fatalf("创建路由失败: %d %v", code, body)
 	}
-	code, body = cp.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", map[string]any{
+	code, body = cp.jsonCall(http.MethodPost, "/internal/gov/instances/register", map[string]any{
 		"service": "scale-svc", "instanceId": "s-1", "host": h1, "port": p1,
 		"version": "1.0.0", "weight": 100,
 	}, internalHeaders())
@@ -789,7 +789,7 @@ func TestGatewaySeesNewInstanceWithoutPublish(t *testing.T) {
 	}
 
 	// 只注册第二个实例，不发布任何东西。
-	code, body = cp.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", map[string]any{
+	code, body = cp.jsonCall(http.MethodPost, "/internal/gov/instances/register", map[string]any{
 		"service": "scale-svc", "instanceId": "s-2", "host": h2, "port": p2,
 		"version": "1.0.0", "weight": 100,
 	}, internalHeaders())

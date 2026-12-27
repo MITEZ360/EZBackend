@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { jobApi, type JobPayload } from '@/api/ops'
+import { jobApi, type JobPayload } from '@/api/job'
 import type { JobLogRow, JobRow } from '@/api/types'
 import { fmtTime, fromNow } from '@/utils/format'
 import { useAuthStore } from '@/stores/auth'

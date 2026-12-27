@@ -928,15 +928,13 @@ curl -s -X POST http://localhost:9000/api/v1/flow-instances \
 | GET | `/gov/instances` | 实例列表，`service` / `status` 可过滤 | `registry:service:list` |
 | PUT | `/gov/instances/:id/status` | 摘流 / 恢复 / 下线（`online` `draining` `offline`） | `registry:instance:update` |
 | GET | `/gov/versions` | 在线实例的版本分布 | `registry:service:list` |
-| POST | `/gov/instances/register` | 实例注册（内部令牌，服务不存在自动建档） | — |
-| POST | `/gov/instances/heartbeat` | 心跳续约（内部令牌，顺便上报已应用版本） | — |
-| POST | `/gov/instances/drain` | 实例自我摘流（内部令牌，停机前调用） | — |
-| DELETE | `/gov/instances/:id` | 进程退出时注销（内部令牌） | — |
 
-注册与心跳走 `X-Internal-Token`，不用用户会话：
+实例注册、心跳、摘流与注销属于进程间内部接口，已移出 `/api/v1` 公开前缀，挂在
+`/internal/gov/instances/*`（`X-Internal-Token` 鉴权，见下方「数据面内部接口」）；
+网关强制剥离请求中的 `X-Internal-Token` 且不转发 `/internal/*`。
 
 ```bash
-curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/register \
+curl -X POST http://127.0.0.1:9000/internal/gov/instances/register \
   -H 'X-Internal-Token: <security.internal_token>' -H 'Content-Type: application/json' \
   -d '{"service":"order-svc","host":"10.0.0.7","port":8080,"version":"1.4.2","configVersion":7}'
 ```
@@ -960,7 +958,7 @@ curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/register \
 
 ```bash
 # 1) 自我摘流：立刻从快照里消失，在途请求不受影响
-curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/drain \
+curl -X POST http://127.0.0.1:9000/internal/gov/instances/drain \
   -H 'X-Internal-Token: <security.internal_token>' -H 'Content-Type: application/json' \
   -d '{"service":"order-svc","instanceId":"10.0.0.7:8080"}'
 # 2) 等一个快照周期（gov.drain_delay，默认 5s）
@@ -1030,10 +1028,14 @@ curl -X POST http://127.0.0.1:9000/api/v1/gov/instances/drain \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/snapshot` | 拉取快照；带 `fp`（内容指纹）且内容未变时返回 304 |
+| GET | `/snapshot` | 拉取快照；带 `fp`（内容指纹）且内容未变时返回 304；可带 `parts=route,registry` 按需裁剪分区 |
 | GET | `/watch` | SSE 变更通知，只推 `{"globalRev":N}`，不推载荷 |
 | POST | `/ack` | 上报已应用版本（可选，数据面通常用心跳回报） |
 | POST | `/reload` | 触发数据面强制重拉全量 |
+| POST | `/instances/register` | 实例注册（服务不存在自动建档） |
+| POST | `/instances/heartbeat` | 心跳续约并上报已应用版本 |
+| POST | `/instances/drain` | 实例自我摘流（停机前调用） |
+| DELETE | `/instances/:id` | 进程退出时注销 |
 
 网关形态（`micro.mode=gateway`）不连数据库，只订阅这几个接口；`gov.announce=true`
 时它会把自己登记为 `gov.service_name`（默认 `tenon-gateway`）的实例，并把已应用

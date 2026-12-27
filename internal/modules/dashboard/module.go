@@ -23,7 +23,15 @@ func init() {
 }
 
 func setup(c *modulekit.Context) error {
-	h := NewHandler(NewService(c.DB, c.Cache))
+	svc := NewService(c.DB, c.Cache)
+	// 可选统计契约：有对应模块就接入，没有就按 0 展示，不在本包直查别家表。
+	c.After(func(ctx *modulekit.Context) error {
+		files, _ := ctx.Lookup(modulekit.TokenFileStats).(modulekit.FileStats)
+		audit, _ := ctx.Lookup(modulekit.TokenAuditStats).(modulekit.AuditStats)
+		svc.UseStatsProviders(files, audit)
+		return nil
+	})
+	h := NewHandler(svc)
 	c.Authed(func(g *routekit.Router) {
 		g.GET("/dashboard/overview", routekit.Perm("dashboard:view"), h.Overview)
 	})

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { cnApi, type PaymentConfigView, type RechargeOrder } from '@/api/cn'
+import { cnApi, type PaymentConfigView, type RechargeOrder } from '@/api/cnauth'
 import { membershipApi } from '@/api/membership'
 import type { MembershipLevel } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'

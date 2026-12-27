@@ -30,6 +30,7 @@ type Config struct {
 	Modules   Modules   `mapstructure:"modules"`
 	Runtime   Runtime   `mapstructure:"runtime"`
 	News      News      `mapstructure:"news"`
+	Audit     Audit     `mapstructure:"audit"`
 	Migration Migration `mapstructure:"migration"`
 	Backup    Backup    `mapstructure:"backup"`
 	OAuth     OAuth     `mapstructure:"oauth"`
@@ -41,6 +42,12 @@ type Config struct {
 	CN      CN      `mapstructure:"cn"`
 	SMS     SMS     `mapstructure:"sms"`
 	Payment Payment `mapstructure:"payment"`
+}
+
+// Audit 审计队列满载时的行为。
+type Audit struct {
+	// DropPolicy 取 drop（默认，队列满立即丢弃并计数）或 block（最多等待 200ms 背压）。
+	DropPolicy string `mapstructure:"drop_policy"`
 }
 
 // Cluster 多节点协同参数。
@@ -648,6 +655,9 @@ type Gov struct {
 	// 但轮询兜底最长要一个 poll_interval。设成 0 等于不等待，只在单机
 	// 调试时合理；生产上短于 poll_interval 就会留下一段打到死实例的窗口。
 	DrainDelay time.Duration `mapstructure:"drain_delay"`
+	// SnapshotParts 是数据面拉取治理快照时声明的分区（最小权限）。为空表示
+	// 兼容旧行为拉取全部；网关默认只订阅 route/registry，不接触配置分区。
+	SnapshotParts []string `mapstructure:"snapshot_parts"`
 }
 
 // GovServiceName 返回数据面在服务目录里的名字。

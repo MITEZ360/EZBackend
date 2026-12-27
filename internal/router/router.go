@@ -11,6 +11,7 @@ package router
 
 import (
 	"context"
+	"crypto/subtle"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -101,6 +102,13 @@ func New(d Deps) *gin.Engine {
 		_ = e.SetTrustedProxies(nil)
 	}
 
+	// 动态读取当前配置快照：热更新 CORS / 请求体上限后无需重启即可生效。
+	cfgSource := func() *config.Config {
+		if cfg := config.Get(); cfg != nil {
+			return cfg
+		}
+		return d.Cfg
+	}
 	e.Use(
 		// 在途计数必须最外层：只有它能覆盖每一个进入引擎的请求，
 		// 停机时"还剩几个没干完"才准。
@@ -109,9 +117,9 @@ func New(d Deps) *gin.Engine {
 		i18n.Middleware(d.Cfg.I18n.DefaultLocale),
 		middleware.Trace(),
 		middleware.AccessLog(d.Log, 500*time.Millisecond),
-		middleware.CORS(d.Cfg.CORS),
+		middleware.CORSFunc(cfgSource),
 		middleware.SecurityHeaders(),
-		middleware.BodyLimit(d.Cfg.Server.MaxBodySize),
+		middleware.BodyLimitFunc(cfgSource),
 		middleware.Metrics(),
 	)
 
@@ -139,15 +147,17 @@ func New(d Deps) *gin.Engine {
 	// ---- 治理面内部接口 ----
 	// 控制面（mono/service）提供快照与订阅；数据面（gateway）提供手动刷新入口。
 	// 这组接口不经过用户会话，用内置令牌鉴权，也不进 swagger。
+	internalGov := e.Group("/internal/gov", d.internalOnly())
 	if d.Gov != nil {
-		d.Gov.Register(e.Group("/internal/gov"))
+		d.Gov.Register(internalGov)
+	}
+	if d.Modules != nil {
+		for _, mount := range d.Modules.InternalRoutes() {
+			mount(internalGov)
+		}
 	}
 	if d.GovReload != nil {
-		e.POST("/internal/gov/reload", func(c *gin.Context) {
-			if token := d.Cfg.Security.InternalToken; token != "" && c.GetHeader("X-Internal-Token") != token {
-				response.Fail(c, errs.Unauthorized("内部令牌无效"))
-				return
-			}
+		internalGov.POST("/reload", func(c *gin.Context) {
 			if err := d.GovReload(); err != nil {
 				_ = c.Error(err)
 				response.Fail(c, errs.Internal("刷新治理配置失败").WithCause(err))
@@ -157,6 +167,16 @@ func New(d Deps) *gin.Engine {
 		})
 	}
 
+	// 限流器在网关分支前构造：网关形态也需要边缘限流（见下）。
+	limiter := d.Limiter
+	if limiter == nil {
+		limiter = cache.NewLimiter(d.Cache, d.Cfg.RateLimit.RPS, d.Cfg.RateLimit.Burst)
+	}
+	// 匿名请求的双桶：IP 硬上限 + IP+设备指纹细分。IP 额度必须更大，
+	// 否则设备桶会先撞，硬上限就形同虚设。
+	ipLimiter := cache.NewLimiter(d.Cache, d.Cfg.RateLimit.IPRPS, d.Cfg.RateLimit.IPBurst)
+	deviceLimiter := cache.NewLimiter(d.Cache, d.Cfg.RateLimit.DeviceRPS, d.Cfg.RateLimit.DeviceBurst)
+
 	// ---- 网关形态：数据面转发 ----
 	//
 	// /api/* 走快速路径（保持原有行为）；其余路径由 NoRoute 进入网关尝试按
@@ -165,6 +185,12 @@ func New(d Deps) *gin.Engine {
 	// 网关形态不挂载独立静态目录与文档：否则 /assets、/uploads、docs 路径
 	// 会在进入转发前被本地路由截走，项目站点永远拿不到完整页面。
 	if d.Gateway != nil {
+		// 边缘限流：网关直面公网，不能把流量洪峰原样放进后端。按真实客户端
+		// IP 聚合（依赖 server.trusted_proxies 解析代理链），Redis 模式跨副本共享。
+		e.Use(middleware.RateLimitDynamic(middleware.RateLimitDeps{
+			Limiter: limiter, IP: ipLimiter, Device: deviceLimiter,
+			TrustProxy: d.Cfg.Server.TrustProxy,
+		}))
 		e.Any("/api/*path", d.Gateway.Handler())
 		e.NoRoute(d.gatewayFallback)
 		return e
@@ -186,16 +212,6 @@ func New(d Deps) *gin.Engine {
 	authDeps := middleware.AuthDeps{
 		JWT: d.JWT, Authz: d.Authz, Sessions: d.Modules.Sessions,
 	}
-
-	// 限流实现由缓存决定：Redis 缓存对应跨实例共享配额，否则进程内令牌桶。
-	limiter := d.Limiter
-	if limiter == nil {
-		limiter = cache.NewLimiter(d.Cache, d.Cfg.RateLimit.RPS, d.Cfg.RateLimit.Burst)
-	}
-	// 匿名请求的双桶：IP 硬上限 + IP+设备指纹细分。IP 额度必须更大，
-	// 否则设备桶会先撞，硬上限就形同虚设。
-	ipLimiter := cache.NewLimiter(d.Cache, d.Cfg.RateLimit.IPRPS, d.Cfg.RateLimit.IPBurst)
-	deviceLimiter := cache.NewLimiter(d.Cache, d.Cfg.RateLimit.DeviceRPS, d.Cfg.RateLimit.DeviceBurst)
 
 	// 路由鉴权声明在这里汇总：模块只写 routekit.Perm/Self/Anon/APIKey，
 	// 判定统一由 AuthGate 按「后台覆盖 ?? 代码默认」完成。
@@ -341,7 +357,34 @@ func (d Deps) healthRoutes(e *gin.Engine) {
 
 // gatewayFallback 是网关形态下未命中显式路由时的入口：先按 Host/路径规则
 // 尝试转发（项目整站反代），没命中才回落到网关自带的控制台资源与页面。
+// internalOnly 保护 /internal 路由：令牌未配置或请求头不匹配时一律 401。
+func (d Deps) internalOnly() gin.HandlerFunc {
+	token := ""
+	if d.Cfg != nil {
+		token = d.Cfg.Security.InternalToken
+	}
+	return func(c *gin.Context) {
+		if token == "" {
+			response.Fail(c, errs.Unauthorized("内部令牌未配置"))
+			c.Abort()
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(c.GetHeader("X-Internal-Token")), []byte(token)) != 1 {
+			response.Fail(c, errs.Unauthorized("内部令牌无效"))
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 func (d Deps) gatewayFallback(c *gin.Context) {
+	// /internal/ 只允许本进程显式注册的内部路由访问，任何未命中的路径都不能
+	// 借网关转发到后端，也不能回落到 SPA。
+	if strings.HasPrefix(c.Request.URL.Path, "/internal/") {
+		response.Fail(c, errs.NotFound("内部接口不允许经网关访问"))
+		return
+	}
 	if d.Gateway != nil && d.Gateway.TryServe(c) {
 		return
 	}
@@ -384,7 +427,8 @@ func (d Deps) serveGatewayAsset(c *gin.Context) bool {
 // 路径先尝试外部目录静态文件，未命中再回退外部 index.html（SPA 路由）。
 func (d Deps) notFound(c *gin.Context) {
 	p := c.Request.URL.Path
-	if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") {
+	if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") ||
+		strings.HasPrefix(p, "/internal/") {
 		response.Fail(c, errs.NotFound("接口不存在"))
 		return
 	}

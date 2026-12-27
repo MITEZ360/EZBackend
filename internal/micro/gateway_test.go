@@ -114,8 +114,8 @@ func TestGatewayProxyAndStrip(t *testing.T) {
 	if gotPath != "/users" {
 		t.Fatalf("前缀未剥离，实际路径 %s", gotPath)
 	}
-	if gotToken != "internal-token" {
-		t.Fatalf("内部令牌未注入: %q", gotToken)
+	if gotToken != "" {
+		t.Fatalf("网关不得向上游注入 X-Internal-Token，实际 %q", gotToken)
 	}
 	if gotCaller != "tenon-gateway" {
 		t.Fatalf("调用方标识未注入: %q", gotCaller)

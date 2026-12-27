@@ -33,6 +33,9 @@ type ClientConfig struct {
 	PollInterval time.Duration
 	// SnapshotFile 本地快照路径。控制面不可用时靠它启动。
 	SnapshotFile string
+	// Parts 声明本数据面需要的快照分区（最小权限）。为空时兼容旧行为拉取
+	// 全部；网关应只声明 route / registry，避免接触业务配置分区。
+	Parts []string
 	// OnApply 在每次成功应用快照后调用，网关用它重建路由表。
 	OnApply func(*Snapshot)
 	// Announce 非空时把本进程登记为服务实例并周期续约，
@@ -169,7 +172,7 @@ func (c *Client) applyLocked(snap *Snapshot) {
 //
 // 这两个接口挂在业务 API 下而不是 /internal/gov：注册是给任意业务进程调的，
 // 与只给数据面用的快照接口分开，避免把 /internal 变成半公开的东西。
-const announcePrefix = "/api/v1/gov/instances"
+const announcePrefix = "/internal/gov/instances"
 
 // announceLoop 先登记再按间隔续约。控制面不可用时按轮询同样节奏重试，
 // 不额外引入退避状态机：心跳本身就是廉价的幂等写。
@@ -348,6 +351,9 @@ func (c *Client) fetch(knownFP string) (*Snapshot, error) {
 	if knownFP != "" {
 		q.Set("fp", knownFP)
 	}
+	if len(c.cfg.Parts) > 0 {
+		q.Set("parts", strings.Join(c.cfg.Parts, ","))
+	}
 	u.RawQuery = q.Encode()
 
 	req, err := http.NewRequest(http.MethodGet, u.String(), nil)
@@ -507,6 +513,10 @@ func (c *Client) loadLocal() error {
 }
 
 // saveLocal 原子写入：先写临时文件再 rename，避免进程崩溃留下半个快照。
+//
+// 落盘前剔除加密配置项：磁盘不是控制面，任何节点（尤其 DMZ 网关）都不应把
+// 解密后的业务密钥持久化到本地文件；离线重启时缺失的加密项由配置中心重连
+// 后补齐，业务模块按默认值降级，不把明文留在磁盘上。
 func (c *Client) saveLocal(snap *Snapshot) error {
 	if c.cfg.SnapshotFile == "" {
 		return nil
@@ -514,7 +524,7 @@ func (c *Client) saveLocal(snap *Snapshot) error {
 	if err := os.MkdirAll(filepath.Dir(c.cfg.SnapshotFile), 0o750); err != nil {
 		return err
 	}
-	b, err := json.Marshal(snap)
+	b, err := json.Marshal(sanitizeSnapshotForDisk(snap))
 	if err != nil {
 		return err
 	}
@@ -523,6 +533,38 @@ func (c *Client) saveLocal(snap *Snapshot) error {
 		return err
 	}
 	return os.Rename(tmp, c.cfg.SnapshotFile)
+}
+
+// sanitizeSnapshotForDisk 返回适合落盘的快照副本：config 分区中的加密项被移除，
+// 其余分区原样保留并保持校验和一致。
+func sanitizeSnapshotForDisk(snap *Snapshot) *Snapshot {
+	if snap == nil {
+		return nil
+	}
+	out := &Snapshot{GlobalRev: snap.GlobalRev, Parts: make(map[string]Part, len(snap.Parts))}
+	for key, part := range snap.Parts {
+		if !strings.HasPrefix(key, PartConfigPrefix) {
+			out.Parts[key] = part
+			continue
+		}
+		var payload ConfigPayload
+		if err := json.Unmarshal(part.Payload, &payload); err != nil {
+			out.Parts[key] = part
+			continue
+		}
+		for name, item := range payload.Items {
+			if item.Encrypted {
+				delete(payload.Items, name)
+			}
+		}
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			out.Parts[key] = part
+			continue
+		}
+		out.Parts[key] = Part{Rev: part.Rev, Checksum: Checksum(raw), Payload: raw}
+	}
+	return out
 }
 
 // shortFP 截断指纹用于日志，完整值写在请求里。

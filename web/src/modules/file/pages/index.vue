@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Refresh, Search, Upload } from '@element-plus/icons-vue'
-import { fileApi } from '@/api/ops'
+import { fileApi } from '@/api/file'
 import type { FileRow } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { fmtBytes, fmtTime, fromNow, saveBlob } from '@/utils/format'

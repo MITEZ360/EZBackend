@@ -31,7 +31,7 @@ func TestGovernanceBlueGreenSwitch(t *testing.T) {
 	} {
 		ins["service"] = "pay-svc"
 		ins["weight"] = 100
-		code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", ins, internalHeaders())
+		code, body = e.jsonCall(http.MethodPost, "/internal/gov/instances/register", ins, internalHeaders())
 		mustOK(t, code, body, "注册实例 "+ins["instanceId"].(string))
 	}
 
@@ -89,7 +89,7 @@ func TestGovernanceBlueGreenSwitch(t *testing.T) {
 	}
 
 	// 4. 老版本摘流：快照里只剩 v2，但实例记录还在（状态是 draining）。
-	code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/instances/drain", map[string]any{
+	code, body = e.jsonCall(http.MethodPost, "/internal/gov/instances/drain", map[string]any{
 		"service": "pay-svc", "instanceId": "v1-node",
 	}, internalHeaders())
 	mustOK(t, code, body, "摘流")
@@ -100,7 +100,7 @@ func TestGovernanceBlueGreenSwitch(t *testing.T) {
 	}
 
 	// 5. 摘流是粘性的：进程还在心跳也不会把它拉回名单。
-	code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/instances/heartbeat", map[string]any{
+	code, body = e.jsonCall(http.MethodPost, "/internal/gov/instances/heartbeat", map[string]any{
 		"service": "pay-svc", "instanceId": "v1-node", "host": "10.0.1.1", "port": 8081,
 	}, internalHeaders())
 	mustOK(t, code, body, "心跳")
@@ -109,7 +109,7 @@ func TestGovernanceBlueGreenSwitch(t *testing.T) {
 	}
 
 	// 6. 重新注册（等价于新进程启动）才回到名单。
-	code, body = e.jsonCall(http.MethodPost, "/api/v1/gov/instances/register", map[string]any{
+	code, body = e.jsonCall(http.MethodPost, "/internal/gov/instances/register", map[string]any{
 		"service": "pay-svc", "instanceId": "v2-node", "host": "10.0.1.2", "port": 8082,
 		"version": "v2", "weight": 100,
 	}, internalHeaders())
