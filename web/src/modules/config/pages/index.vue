@@ -216,7 +216,7 @@ onMounted(load)
           </template>
         </el-table-column>
 
-        <el-table-column label="" width="120" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="120" align="left" fixed="right">
           <template #default="{ row }">
             <el-button v-perm="'system:config:update'" link type="primary" @click="openEdit(row)">
               {{ $t('编辑') }}

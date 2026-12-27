@@ -383,7 +383,7 @@ function sourceOf(code: string) {
           </template>
         </el-table-column>
 
-        <el-table-column :label="$t('操作')" width="220" fixed="right">
+        <el-table-column :label="$t('操作')" width="220" fixed="right" align="left">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">{{ $t('查看') }}</el-button>
             <el-button v-perm="'content:news:edit'" link type="primary" @click="openEdit(row)">

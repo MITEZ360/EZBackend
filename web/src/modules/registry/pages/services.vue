@@ -347,7 +347,7 @@ onMounted(load)
                   v-if="auth.can('registry:instance:update')"
                   :label="$t('操作')"
                   width="170"
-                  align="right"
+                  align="left"
                   fixed="right"
                 >
                   <template #default="{ row: ins }">
@@ -441,7 +441,7 @@ onMounted(load)
           </template>
         </el-table-column>
 
-        <el-table-column label="" width="150" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="150" align="left" fixed="right">
           <template #default="{ row }">
             <el-button v-perm="'registry:service:update'" link type="primary" @click="openEdit(row)">
               {{ $t('编辑') }}

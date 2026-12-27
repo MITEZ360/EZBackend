@@ -128,7 +128,7 @@ onMounted(load)
           </template>
         </el-table-column>
 
-        <el-table-column label="" width="110" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="110" align="left" fixed="right">
           <template #default="{ row }">
             <el-button v-perm="'ops:online:list'" link type="danger" @click="kick(row)">
               {{ $t('强制下线') }}

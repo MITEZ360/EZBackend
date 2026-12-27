@@ -345,7 +345,7 @@ function expireText(row: APIKeyRow) {
           </template>
         </el-table-column>
 
-        <el-table-column :label="$t('操作')" width="150" fixed="right">
+        <el-table-column :label="$t('操作')" width="150" fixed="right" align="left">
           <template #default="{ row }">
             <el-button v-perm="'system:apikey:update'" link type="primary" @click="openEdit(row)">
               {{ $t('编辑') }}

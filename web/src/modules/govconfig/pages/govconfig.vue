@@ -504,7 +504,7 @@ onMounted(async () => {
               </template>
             </el-table-column>
 
-            <el-table-column label="" width="150" align="right" fixed="right">
+            <el-table-column :label="$t('操作')" width="150" align="left" fixed="right">
               <template #default="{ row }">
                 <template v-if="row.inherited">
                   <el-button v-perm="'configcenter:config:update'" link type="primary" @click="openEditItem(row)">
@@ -565,7 +565,7 @@ onMounted(async () => {
                 <span class="dim fs-12">{{ fmtTime(row.createdAt) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="" width="110" align="right">
+            <el-table-column :label="$t('操作')" width="110" align="left">
               <template #default="{ row }">
                 <el-button
                   v-if="row.status !== 'active'"

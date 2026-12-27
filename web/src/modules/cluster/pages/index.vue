@@ -256,7 +256,7 @@ usePolling(load, 5000)
           v-if="auth.can('ops:cluster:operate')"
           :label="$t('操作')"
           width="110"
-          align="center"
+          align="left"
           fixed="right"
         >
           <template #default="{ row }">

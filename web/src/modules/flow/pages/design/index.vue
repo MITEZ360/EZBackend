@@ -256,7 +256,7 @@ onMounted(load)
           <el-table-column label="更新时间" min-width="170">
             <template #default="{ row }">{{ fmtTime(row.updatedAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" fixed="right" width="240">
+          <el-table-column :label="$t('操作')" fixed="right" width="240" align="left">
             <template #default="{ row }">
               <el-button v-if="can('flow:def:update')" link type="primary" @click="openDesigner(row.id)">设计</el-button>
               <el-button v-if="can('flow:def:update')" link type="primary"

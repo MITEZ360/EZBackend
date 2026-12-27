@@ -260,7 +260,7 @@ onMounted(load)
           </template>
         </el-table-column>
         <el-table-column prop="sort" :label="$t('排序')" width="80" />
-        <el-table-column :label="$t('操作')" width="150" fixed="right">
+        <el-table-column :label="$t('操作')" width="150" fixed="right" align="left">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button

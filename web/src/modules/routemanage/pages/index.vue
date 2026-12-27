@@ -315,7 +315,7 @@ onMounted(load)
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('示例')" width="88" align="center" fixed="right">
+        <el-table-column :label="$t('示例')" width="88" align="left" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">{{ $t('查看') }}</el-button>
           </template>

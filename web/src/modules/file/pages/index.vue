@@ -252,7 +252,7 @@ onMounted(load)
           </template>
         </el-table-column>
 
-        <el-table-column label="" width="140" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="140" align="left" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" :icon="Download" @click="download(row)">{{ $t('下载') }}</el-button>
             <el-button v-perm="'ops:file:delete'" link type="danger" @click="removeFile(row)">{{ $t('删除') }}</el-button>

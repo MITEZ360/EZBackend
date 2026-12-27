@@ -235,7 +235,7 @@ const KIND_LABEL = computed<Record<string, string>>(() => ({
           </template>
         </el-table-column>
 
-        <el-table-column :label="$t('操作')" width="130" fixed="right">
+        <el-table-column :label="$t('操作')" width="130" fixed="right" align="left">
           <template #default="{ row }">
             <el-button v-perm="'content:news:source'" link type="primary" @click="openEdit(row)">
               {{ $t('编辑') }}

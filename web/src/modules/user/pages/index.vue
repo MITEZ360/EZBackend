@@ -674,7 +674,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
 
-        <el-table-column label="" width="110" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="110" align="left" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button

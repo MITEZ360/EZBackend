@@ -479,7 +479,7 @@ onMounted(async () => {
               </template>
             </el-table-column>
 
-            <el-table-column label="" width="80" align="right" fixed="right">
+            <el-table-column :label="$t('操作')" width="80" align="left" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="row.status === 1"

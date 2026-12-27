@@ -343,7 +343,7 @@ onMounted(loadAll)
           v-if="auth.can('ops:cache:delete')"
           :label="$t('操作')"
           width="80"
-          align="center"
+          align="left"
           fixed="right"
         >
           <template #default="{ row }">

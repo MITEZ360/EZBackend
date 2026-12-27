@@ -188,7 +188,7 @@ async function remove(row: NewsCategory) {
           </template>
         </el-table-column>
 
-        <el-table-column :label="$t('操作')" width="130" fixed="right">
+        <el-table-column :label="$t('操作')" width="130" fixed="right" align="left">
           <template #default="{ row }">
             <el-button v-perm="'content:news:category'" link type="primary" @click="openEdit(row)">
               {{ $t('编辑') }}

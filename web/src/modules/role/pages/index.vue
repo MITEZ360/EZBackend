@@ -333,7 +333,7 @@ onMounted(load)
           </template>
         </el-table-column>
 
-        <el-table-column label="" width="156" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="156" align="left" fixed="right">
           <template #default="{ row }">
             <el-button v-perm="'system:role:assign'" link type="primary" @click="openPerm(row)">
               {{ $t('权限') }}

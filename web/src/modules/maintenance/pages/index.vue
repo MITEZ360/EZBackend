@@ -290,7 +290,7 @@ async function migrateDown() {
                 <span :class="row.compressed ? 'yes' : 'dim'">{{ row.compressed ? 'gzip' : $t('原始') }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('操作')" width="310" fixed="right">
+            <el-table-column :label="$t('操作')" width="310" fixed="right" align="left">
               <template #default="{ row }">
                 <el-button link type="primary" :icon="Download" :loading="busy === row.name" @click="doDownload(row)">
                   {{ $t('下载') }}

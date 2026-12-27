@@ -107,7 +107,7 @@ onMounted(load)
         <el-table-column label="创建时间" min-width="160">
           <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="260">
+        <el-table-column :label="$t('操作')" fixed="right" width="260" align="left">
           <template #default="{ row }">
             <template v-if="row.status === 'pending'">
               <el-button link type="primary" @click="openTask(row.id, 'approve')">同意</el-button>

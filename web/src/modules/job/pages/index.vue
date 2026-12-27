@@ -342,7 +342,7 @@ onMounted(async () => {
           </div>
         </template>
 
-        <el-table-column label="" width="196" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="196" align="left" fixed="right">
           <template #default="{ row }">
             <el-button
               v-perm="'ops:job:run'"

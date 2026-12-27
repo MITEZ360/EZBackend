@@ -258,7 +258,7 @@ onMounted(load)
           </template>
         </el-table-column>
 
-        <el-table-column label="" width="180" align="right" fixed="right">
+        <el-table-column :label="$t('操作')" width="180" align="left" fixed="right">
           <template #default="{ row }">
             <el-button v-perm="'system:dept:create'" link type="primary" @click="openCreate(row)">
               {{ $t('新增下级') }}

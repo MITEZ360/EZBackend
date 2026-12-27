@@ -344,7 +344,7 @@ onMounted(() => loadTypes())
             </template>
           </el-table-column>
 
-          <el-table-column label="" width="104" align="right" fixed="right">
+          <el-table-column :label="$t('操作')" width="104" align="left" fixed="right">
             <template #default="{ row }">
               <el-button v-perm="'system:dict:update'" link type="primary" @click="openItemEdit(row)">
                 {{ $t('编辑') }}

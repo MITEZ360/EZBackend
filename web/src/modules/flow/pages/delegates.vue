@@ -111,7 +111,7 @@ onMounted(load)
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
-        <el-table-column label="操作" fixed="right" width="140">
+        <el-table-column :label="$t('操作')" fixed="right" width="140" align="left">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button link type="danger" @click="remove(row)">删除</el-button>

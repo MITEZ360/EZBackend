@@ -42,4 +42,29 @@ describe('表格操作列间距约束', () => {
 
     expect(violations).toEqual([])
   })
+
+  it('固定右侧操作列必须有表头且内容左对齐', () => {
+    const violations: string[] = []
+    const colTagRe = /<el-table-column\b([^>]*)>/g
+
+    for (const file of collectVueFiles(SRC_ROOT)) {
+      const content = readFileSync(file, 'utf8')
+      let match: RegExpExecArray | null
+      while ((match = colTagRe.exec(content)) !== null) {
+        const attrs = match[1]
+        if (!attrs.includes('fixed="right"')) continue
+        const line = content.slice(0, match.index).split('\n').length
+        const labelMatch = attrs.match(/(?::)?label="([^"]*)"/)
+        if (!labelMatch || !labelMatch[1].trim()) {
+          violations.push(`${relative(SRC_ROOT, file)}:${line} 缺少表头`)
+        }
+        const alignMatch = attrs.match(/align="([^"]*)"/)
+        if (alignMatch && alignMatch[1] !== 'left') {
+          violations.push(`${relative(SRC_ROOT, file)}:${line} align=${alignMatch[1]}`)
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
+  })
 })
