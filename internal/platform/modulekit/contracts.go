@@ -67,6 +67,8 @@ const (
 	TokenFileStats Token = "filestats"
 	// TokenAuditStats 审计/登录统计能力（audit 模块提供，供工作台可选消费）。
 	TokenAuditStats Token = "auditstats"
+	// TokenSysConfig 系统参数读取能力（system config 模块提供）。
+	TokenSysConfig Token = "sysconfig"
 )
 
 // String 便于日志与错误信息里直接打印令牌。
@@ -146,6 +148,12 @@ type Grantor interface {
 type MembershipReader interface {
 	OfUser(ctx context.Context, userID string) (*model.MembershipSnapshot, error)
 	HasBenefit(ctx context.Context, userID, key string) (bool, error)
+}
+
+// SysConfigReader 由系统参数模块实现，供其它模块按配置键读取系统参数值。
+// 只提供读取：写入入口只有参数配置 HTTP 接口，避免业务模块绕过校验。
+type SysConfigReader interface {
+	Get(ctx context.Context, key string) (string, bool)
 }
 
 // FileStats 由文件模块实现，供工作台展示文件总数；模块被裁剪时消费方按 0 展示。

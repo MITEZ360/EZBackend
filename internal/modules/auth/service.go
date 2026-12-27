@@ -3,6 +3,7 @@ package auth
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/MITEZ360/tenon/internal/model"
@@ -12,6 +13,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/idgen"
 	"github.com/MITEZ360/tenon/internal/platform/modulekit"
+	"github.com/MITEZ360/tenon/internal/platform/storage"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -23,20 +25,51 @@ type Service struct {
 	captcha *authn.Captcha
 	pow     *authn.PoW
 	cfg     *config.Config
+	storage *storage.Manager
 	log     *zap.Logger
 	authz   *authz.Loader
 	menuSvc modulekit.MenuProvider
+	sysCfg  modulekit.SysConfigReader
 	oauth   *oauthFlow
 }
 
 // NewService 创建认证服务。
 func NewService(db *gorm.DB, c cache.Cache, jwtMgr *authn.Manager, captcha *authn.Captcha,
-	cfg *config.Config, log *zap.Logger, al *authz.Loader, ms modulekit.MenuProvider) *Service {
+	cfg *config.Config, log *zap.Logger, al *authz.Loader, ms modulekit.MenuProvider,
+	stores ...*storage.Manager) *Service {
 	s := &Service{db: db, cache: c, jwt: jwtMgr, captcha: captcha, cfg: cfg, log: log, authz: al, menuSvc: ms}
+	if len(stores) > 0 {
+		s.storage = stores[0]
+	}
 	// PoW 复用缓存做挑战存储：Redis 时多实例共享，挑战天然跨实例有效
 	s.pow = authn.NewPoW(c)
 	s.oauth = newOAuthFlow(s)
 	return s
+}
+
+// SetSysConfig 注入系统参数读取能力（个人资料自助修改开关等）。
+func (s *Service) SetSysConfig(r modulekit.SysConfigReader) { s.sysCfg = r }
+
+// currentConfig 取当前配置快照；配置中心热更新后服务仍读取最新值。
+// 单测直接构造 Service 且未加载全局配置时回退到构造时传入的配置。
+func (s *Service) currentConfig() *config.Config {
+	if c := config.Get(); c != nil {
+		return c
+	}
+	return s.cfg
+}
+
+// siteName 取参数配置的站点名称（site.name），未配置时回落 app.name。
+// 页面标题与登录页品牌名以参数配置为准，不再写死在前端产物里。
+func (s *Service) siteName(ctx context.Context) string {
+	if s.sysCfg != nil {
+		if v, ok := s.sysCfg.Get(ctx, "site.name"); ok {
+			if v = strings.TrimSpace(v); v != "" {
+				return v
+			}
+		}
+	}
+	return strings.TrimSpace(s.currentConfig().App.Name)
 }
 
 // 客户端环境、登录用户视图与令牌对是跨模块契约，实体定义在 platform/authn。
@@ -69,10 +102,21 @@ const (
 	CodeRecoveryInvalid = 40106 // 恢复码错误或已使用
 )
 
+// ProfileEditable 当前系统允许用户自助修改的资料项。
+type ProfileEditable struct {
+	Avatar   bool `json:"avatar"`
+	Nickname bool `json:"nickname"`
+	RealName bool `json:"realName"`
+	Email    bool `json:"email"`
+	Phone    bool `json:"phone"`
+	Gender   bool `json:"gender"`
+}
+
 // Profile 个人中心数据。
 type Profile struct {
-	User  *UserInfo     `json:"user"`
-	Menus []*model.Menu `json:"menus"`
+	User     *UserInfo       `json:"user"`
+	Menus    []*model.Menu   `json:"menus"`
+	Editable ProfileEditable `json:"editable"`
 }
 
 type rolePerm struct {
@@ -144,12 +188,12 @@ func (s *Service) buildUserInfo(ctx context.Context, user *model.User) (*UserInf
 
 // UpdateProfileInput 个人资料入参。
 type UpdateProfileInput struct {
-	Nickname string `json:"nickname" binding:"required,max=64" label:"昵称"`
-	RealName string `json:"realName" binding:"max=64" label:"姓名"`
-	Email    string `json:"email" binding:"omitempty,email,max=128" label:"邮箱"`
-	Phone    string `json:"phone" binding:"omitempty,mobile" label:"手机号"`
-	Avatar   string `json:"avatar" binding:"max=255" label:"头像"`
-	Gender   int8   `json:"gender" binding:"oneof=0 1 2" label:"性别"`
+	Nickname *string `json:"nickname" binding:"omitempty,max=64" label:"昵称"`
+	RealName *string `json:"realName" binding:"omitempty,max=64" label:"姓名"`
+	Email    *string `json:"email" binding:"omitempty,email,max=128" label:"邮箱"`
+	Phone    *string `json:"phone" binding:"omitempty,mobile" label:"手机号"`
+	Avatar   *string `json:"avatar" binding:"omitempty,max=255" label:"头像"`
+	Gender   *int8   `json:"gender" binding:"omitempty,oneof=0 1 2" label:"性别"`
 }
 
 // UpdatePreferencesInput 展示偏好入参，与资料更新分离，支持只改其一。

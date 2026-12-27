@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { CopyDocument, Download, Key } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type UploadRequestOptions } from 'element-plus'
+import { CopyDocument, Download, Key, Upload } from '@element-plus/icons-vue'
 import OtpInput from '@/components/OtpInput.vue'
-import { authApi, oauthApi, totpApi, type OAuthBinding, type OAuthProvider } from '@/api/auth'
+import { authApi, oauthApi, totpApi, type OAuthBinding, type OAuthProvider, type UpdateProfilePayload } from '@/api/auth'
 import { membershipApi } from '@/api/membership'
 import type { MembershipSnapshot } from '@/api/types'
 import { copyText, fmtDate, fmtTime, saveBlob } from '@/utils/format'
@@ -44,6 +44,119 @@ async function savePrefs() {
 }
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
+
+/* ------------------------------------------------------------ 基本资料 */
+const profileFormRef = ref<FormInstance>()
+const profileSaving = ref(false)
+const avatarUploading = ref(false)
+const profileForm = reactive({ nickname: '', realName: '', email: '', phone: '', gender: 0 })
+const canEditProfile = computed(() => Object.values(auth.editable).some(Boolean))
+const profileRules = computed<FormRules>(() => ({
+  nickname: auth.editable.nickname
+    ? [{ required: true, whitespace: true, message: t('请输入昵称'), trigger: 'blur' }]
+    : [],
+  email: auth.editable.email
+    ? [
+        {
+          validator: (_r, value, cb) => {
+            const v = String(value ?? '').trim()
+            if (!v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) cb()
+            else cb(new Error(t('邮箱格式不正确')))
+          },
+          trigger: 'blur',
+        },
+      ]
+    : [],
+  phone: auth.editable.phone
+    ? [
+        {
+          validator: (_r, value, cb) => {
+            const v = String(value ?? '').trim()
+            if (!v || /^1[3-9]\d{9}$/.test(v)) cb()
+            else cb(new Error(t('手机号格式不正确')))
+          },
+          trigger: 'blur',
+        },
+      ]
+    : [],
+}))
+
+function initProfileForm() {
+  const u = auth.user
+  profileForm.nickname = u?.nickname ?? ''
+  profileForm.realName = u?.realName ?? ''
+  profileForm.email = u?.email ?? ''
+  profileForm.phone = u?.phone ?? ''
+  profileForm.gender = u?.gender ?? 0
+  profileFormRef.value?.clearValidate()
+}
+
+async function saveProfile() {
+  if (profileSaving.value) return
+  const valid = await profileFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+  const u = auth.user
+  const next = {
+    nickname: profileForm.nickname.trim(),
+    realName: profileForm.realName.trim(),
+    email: profileForm.email.trim(),
+    phone: profileForm.phone.trim(),
+  }
+  const payload: UpdateProfilePayload = {}
+  if (auth.editable.nickname && next.nickname !== (u?.nickname ?? '')) payload.nickname = next.nickname
+  if (auth.editable.realName && next.realName !== (u?.realName ?? '')) payload.realName = next.realName
+  if (auth.editable.email && next.email.toLowerCase() !== (u?.email ?? '').toLowerCase()) payload.email = next.email
+  if (auth.editable.phone && next.phone !== (u?.phone ?? '')) payload.phone = next.phone
+  if (auth.editable.gender && profileForm.gender !== (u?.gender ?? 0)) payload.gender = profileForm.gender
+  if (Object.keys(payload).length === 0) {
+    ElMessage.info(t('资料未变化'))
+    return
+  }
+  profileSaving.value = true
+  try {
+    await authApi.updateProfile(payload)
+    await auth.loadProfile()
+    initProfileForm()
+    ElMessage.success(t('资料已更新'))
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+async function uploadAvatar(options: UploadRequestOptions) {
+  const file = options.file
+  if (!auth.editable.avatar) return
+  if (!file.type.startsWith('image/')) {
+    ElMessage.error(t('请选择图片文件'))
+    return
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    ElMessage.error(t('头像图片不能超过 2MB'))
+    return
+  }
+  avatarUploading.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    await authApi.uploadAvatar(form)
+    await auth.loadProfile()
+    ElMessage.success(t('头像已更新'))
+  } finally {
+    avatarUploading.value = false
+  }
+}
+
+async function clearAvatar() {
+  if (avatarUploading.value || !auth.user?.avatar) return
+  avatarUploading.value = true
+  try {
+    await authApi.updateProfile({ avatar: '' })
+    await auth.loadProfile()
+    ElMessage.success(t('头像已移除'))
+  } finally {
+    avatarUploading.value = false
+  }
+}
 
 /* ------------------------------------------------------------ 会员 */
 const membership = ref<MembershipSnapshot | null>(null)
@@ -91,6 +204,13 @@ const hasMembership = hasModule('membership')
 
 onMounted(async () => {
   initPrefs()
+  initProfileForm()
+  try {
+    await auth.loadProfile()
+    initProfileForm()
+  } catch {
+    // 刷新资料失败时沿用路由守卫已加载的用户信息，不阻塞个人中心其它区域
+  }
   if (hasMembership) {
     try {
       membership.value = await membershipApi.me()
@@ -305,9 +425,36 @@ async function changePassword() {
     </div>
 
     <div class="grid">
+      <div class="main-col">
       <section class="card profile-card">
         <div class="profile-head">
-          <div class="big-avatar">{{ auth.initial }}</div>
+          <div class="avatar-wrap">
+            <div class="big-avatar">
+              <img v-if="auth.user?.avatar" :src="auth.user.avatar" alt="" />
+              <template v-else>{{ auth.initial }}</template>
+            </div>
+            <div v-if="auth.editable.avatar" class="avatar-actions">
+              <el-upload
+                :show-file-list="false"
+                accept=".png,.jpg,.jpeg,.gif,.webp,.bmp"
+                :http-request="uploadAvatar"
+              >
+                <el-button link type="primary" size="small" :icon="Upload" :loading="avatarUploading">
+                  {{ $t('更换头像') }}
+                </el-button>
+              </el-upload>
+              <el-button
+                v-if="auth.user?.avatar"
+                link
+                type="danger"
+                size="small"
+                :disabled="avatarUploading"
+                @click="clearAvatar"
+              >
+                {{ $t('移除') }}
+              </el-button>
+            </div>
+          </div>
           <div>
             <h2>{{ auth.displayName }}</h2>
             <p>@{{ auth.user?.username }}</p>
@@ -350,6 +497,43 @@ async function changePassword() {
           </div>
         </dl>
       </section>
+
+      <section v-if="canEditProfile" class="card">
+        <div class="card-head">
+          <h3>{{ $t('基本资料') }}</h3>
+          <span class="dim">{{ $t('管理员可关闭对应资料的修改权限') }}</span>
+        </div>
+        <div class="card-body">
+          <el-form ref="profileFormRef" :model="profileForm" :rules="profileRules" label-position="top">
+            <div class="profile-form">
+              <el-form-item :label="$t('昵称')" prop="nickname">
+                <el-input v-model="profileForm.nickname" :disabled="!auth.editable.nickname" maxlength="64" />
+              </el-form-item>
+              <el-form-item :label="$t('姓名')" prop="realName">
+                <el-input v-model="profileForm.realName" :disabled="!auth.editable.realName" maxlength="64" />
+              </el-form-item>
+              <el-form-item :label="$t('邮箱')" prop="email">
+                <el-input v-model="profileForm.email" :disabled="!auth.editable.email" maxlength="128" />
+              </el-form-item>
+              <el-form-item :label="$t('手机号')" prop="phone">
+                <el-input v-model="profileForm.phone" :disabled="!auth.editable.phone" maxlength="32" />
+              </el-form-item>
+              <el-form-item :label="$t('性别')" prop="gender">
+                <el-select v-model="profileForm.gender" :disabled="!auth.editable.gender" style="width: 100%">
+                  <el-option :label="$t('未设置')" :value="0" />
+                  <el-option :label="$t('男')" :value="1" />
+                  <el-option :label="$t('女')" :value="2" />
+                </el-select>
+              </el-form-item>
+            </div>
+            <el-button type="primary" :loading="profileSaving" @click="saveProfile">
+              {{ $t('保存资料') }}
+            </el-button>
+          </el-form>
+          <p class="tip">{{ $t('灰色字段表示管理员未开放修改，如需调整请联系管理员。') }}</p>
+        </div>
+      </section>
+      </div>
 
       <div class="side-col">
         <section
@@ -625,8 +809,35 @@ async function changePassword() {
   align-items: start;
 }
 
+.main-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
 .profile-card {
   padding: 24px;
+}
+
+.avatar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.avatar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.profile-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
 }
 
 .profile-head {
@@ -660,6 +871,13 @@ async function changePassword() {
   color: #fff;
   background: linear-gradient(135deg, var(--brand-500), var(--brand-700));
   box-shadow: 0 4px 14px color-mix(in srgb, var(--brand-600) 28%, transparent);
+  overflow: hidden;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
 }
 
 .kv {
@@ -1016,6 +1234,12 @@ async function changePassword() {
 
 @media (max-width: 980px) {
   .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .profile-form {
     grid-template-columns: minmax(0, 1fr);
   }
 }

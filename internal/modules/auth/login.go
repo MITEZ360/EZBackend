@@ -36,7 +36,7 @@ func (s *Service) Login(ctx context.Context, in *LoginInput, meta ClientMeta) (*
 	// PoW 在验证码之前：先卡计算成本，再卡人机区分。
 	// 顺序不影响强度（两层都要过），但先算 PoW 能省掉验证码的存储分配，
 	// 也让攻击者在付出成本前拿不到任何反馈。
-	if s.cfg.Security.POWEnabled && fails >= s.captchaThreshold()*2 {
+	if s.currentConfig().Security.POWEnabled && fails >= s.captchaThreshold()*2 {
 		if in.POWChallenge == "" ||
 			!s.pow.Verify(ctx, in.POWChallenge, in.POWNonce, s.powDifficulty(fails)) {
 			// 与验证码错误一样计数：不计数的话，攻击者只要「一直不带 PoW」
@@ -47,7 +47,7 @@ func (s *Service) Login(ctx context.Context, in *LoginInput, meta ClientMeta) (*
 	}
 	// 人机校验按失败次数阶梯触发，而不是全局开关：
 	// 正常用户一次成功，永远看不到验证码；被爆破的账号/出口才会被要求。
-	needCaptcha := s.cfg.Security.CaptchaEnabled || fails >= s.captchaThreshold()
+	needCaptcha := s.currentConfig().Security.CaptchaEnabled || fails >= s.captchaThreshold()
 	if needCaptcha && !s.captcha.Peek(in.CaptchaID, in.CaptchaCode) {
 		// 验证码错误也要计数：否则攻击者只要不带验证码就能把风险分卡在阈值上，
 		// 永远触发不到 PoW 那一级。
@@ -94,7 +94,7 @@ func (s *Service) Login(ctx context.Context, in *LoginInput, meta ClientMeta) (*
 	}
 
 	s.clearFail(ctx, in.Username, meta.IP)
-	if s.cfg.Security.SessionSingle {
+	if s.currentConfig().Security.SessionSingle {
 		_ = s.RevokeUserSessions(ctx, user.ID)
 	}
 	pair, err := s.completeLogin(ctx, &user, meta)
@@ -116,7 +116,7 @@ func (s *Service) SignIn(ctx context.Context, user *model.User, meta ClientMeta)
 		return nil, nil, errs.Forbidden("账号已被禁用，请联系管理员")
 	}
 	s.clearFail(ctx, user.Username, meta.IP)
-	if s.cfg.Security.SessionSingle {
+	if s.currentConfig().Security.SessionSingle {
 		_ = s.RevokeUserSessions(ctx, user.ID)
 	}
 	pair, err := s.completeLogin(ctx, user, meta)
@@ -165,7 +165,7 @@ func (s *Service) completeLogin(ctx context.Context, user *model.User, meta Clie
 // 上限 24 位（约 1600 万次哈希）是为了不让低端设备算到秒级以上——再高
 // 正常人会开始感觉到卡。
 func (s *Service) powDifficulty(fails int) int {
-	base := s.cfg.Security.POWDifficulty
+	base := s.currentConfig().Security.POWDifficulty
 	if base <= 0 {
 		base = 16
 	}
@@ -187,10 +187,10 @@ func (s *Service) powDifficulty(fails int) int {
 func (s *Service) Verification(ctx context.Context, username string, meta ClientMeta) Verification {
 	fails := s.challengeScore(ctx, username, meta.IP)
 	v := Verification{}
-	if s.cfg.Security.CaptchaEnabled || fails >= s.captchaThreshold() {
+	if s.currentConfig().Security.CaptchaEnabled || fails >= s.captchaThreshold() {
 		v.CaptchaRequired = true
 	}
-	if s.cfg.Security.POWEnabled && fails >= s.captchaThreshold()*2 {
+	if s.currentConfig().Security.POWEnabled && fails >= s.captchaThreshold()*2 {
 		v.POWRequired = true
 		v.POWDifficulty = s.powDifficulty(fails)
 		if ch, err := s.pow.Challenge(ctx, v.POWDifficulty); err == nil {
@@ -311,10 +311,10 @@ func (s *Service) countKey(ctx context.Context, key string) int {
 
 // lockThreshold 返回锁定阈值；旧配置只有 max_login_fail，保持兼容。
 func (s *Service) lockThreshold() int {
-	if v := s.cfg.Security.FailLockAfter; v > 0 {
+	if v := s.currentConfig().Security.FailLockAfter; v > 0 {
 		return v
 	}
-	if v := s.cfg.Security.MaxLoginFail; v > 0 {
+	if v := s.currentConfig().Security.MaxLoginFail; v > 0 {
 		return v
 	}
 	return 8
@@ -322,7 +322,7 @@ func (s *Service) lockThreshold() int {
 
 // captchaThreshold 返回「要求人机校验」的失败次数。
 func (s *Service) captchaThreshold() int {
-	if v := s.cfg.Security.FailCaptchaAfter; v > 0 {
+	if v := s.currentConfig().Security.FailCaptchaAfter; v > 0 {
 		return v
 	}
 	return 3
@@ -339,7 +339,7 @@ func (s *Service) failureState(ctx context.Context, username, ip string) (bool, 
 	}
 	ttl, err := s.cache.TTL(ctx, key)
 	if err != nil || ttl <= 0 {
-		ttl = s.cfg.Security.LockDuration
+		ttl = s.currentConfig().Security.LockDuration
 	}
 	return true, ttl
 }
@@ -348,7 +348,7 @@ func (s *Service) onLoginFail(ctx context.Context, userID, username, ip string, 
 	for _, key := range s.failCountKeys(username, ip) {
 		n, _ := s.cache.Incr(ctx, key, 1)
 		if n == 1 {
-			_ = s.cache.Expire(ctx, key, s.cfg.Security.LockDuration)
+			_ = s.cache.Expire(ctx, key, s.currentConfig().Security.LockDuration)
 		}
 	}
 	s.writeLoginLog(ctx, &model.User{Base: model.Base{ID: userID}, Username: username}, meta, 0, msg)

@@ -36,10 +36,10 @@ type SignupInput struct {
 // 由 security.self_register_enabled 控制是否开放（默认关闭）；不依赖 cnauth 模块。
 // 新用户固定关联角色 r_user，避免出现无角色的权限灰区。
 func (s *Service) Signup(ctx context.Context, in *SignupInput, meta ClientMeta) (*TokenPair, *UserInfo, error) {
-	if !s.cfg.Security.SelfRegisterEnabled {
+	if !s.currentConfig().Security.SelfRegisterEnabled {
 		return nil, nil, errs.Forbidden(i18n.Tf(ctx, "自助注册未开放"))
 	}
-	if s.cfg.Security.CaptchaEnabled {
+	if s.currentConfig().Security.CaptchaEnabled {
 		if !s.captcha.Peek(in.CaptchaID, in.CaptchaCode) {
 			return nil, nil, errs.BadRequest(i18n.Tf(ctx, "验证码错误或已过期"))
 		}

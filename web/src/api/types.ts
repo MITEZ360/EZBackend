@@ -29,6 +29,7 @@ export interface UserInfo {
   username: string
   nickname: string
   realName?: string
+  avatar?: string
   email?: string
   phone?: string
   gender?: number
@@ -49,6 +50,16 @@ export interface UserInfo {
   lastLoginAt?: string
   /** 当前会话 ID，用于在在线用户列表中标记自己 */
   sessionId?: string
+}
+
+/** 当前系统允许用户自助修改的个人资料项（由运行参数 profile.* 控制） */
+export interface ProfileEditable {
+  avatar: boolean
+  nickname: boolean
+  realName: boolean
+  email: boolean
+  phone: boolean
+  gender: boolean
 }
 
 /** 菜单节点：type=dir 目录 / menu 页面 / button 权限点 */
@@ -194,6 +205,8 @@ export interface DictTypeRow {
 }
 
 /* ------------------------------------------------------------ 参数与公告 */
+export type ConfigValueType = 'string' | 'text' | 'int' | 'float' | 'bool' | 'select' | 'theme' | 'json'
+
 export interface ConfigRow {
   id: string
   createdAt: string
@@ -204,6 +217,14 @@ export interface ConfigRow {
   encrypted: boolean
   public: boolean
   remark?: string
+  /** 参数值类型，决定编辑控件与后端校验规则 */
+  type: ConfigValueType
+  /** select 类型的候选项 */
+  options?: string[]
+  /** 系统内置参数：不能删除、不能改参数名，只能改值 */
+  builtin?: boolean
+  min?: number
+  max?: number
 }
 
 export type NoticeType = 'notice' | 'announcement' | 'warning'

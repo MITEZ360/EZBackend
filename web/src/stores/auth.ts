@@ -5,13 +5,16 @@ import { tokenStore } from '@/api/client'
 import { normalizeLocale, setLocale, translate } from '@/i18n'
 import { setDisplayTimezone } from '@/utils/format'
 import { useThemeStore } from '@/stores/theme'
-import type { MenuNode, UserInfo } from '@/api/types'
+import type { MenuNode, ProfileEditable, UserInfo } from '@/api/types'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserInfo | null>(null)
   const menus = ref<MenuNode[]>([])
   const perms = ref<Set<string>>(new Set())
   const loaded = ref(false)
+  const editable = ref<ProfileEditable>({
+    avatar: false, nickname: false, realName: false, email: false, phone: false, gender: false,
+  })
 
   const isSuper = computed(() => Boolean(user.value?.isSuper) || perms.value.has('*'))
   /** 必须先改初始口令；后端闸门是权威，这里只负责把用户领到改密页 */
@@ -50,6 +53,9 @@ export const useAuthStore = defineStore('auth', () => {
     const res = await authApi.profile()
     user.value = res.user
     menus.value = res.menus ?? []
+    editable.value = res.editable ?? {
+      avatar: false, nickname: false, realName: false, email: false, phone: false, gender: false,
+    }
     perms.value = new Set(res.user.perms ?? [])
     applyPreferences(res.user)
     loaded.value = true
@@ -69,6 +75,9 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     menus.value = []
     perms.value = new Set()
+    editable.value = {
+      avatar: false, nickname: false, realName: false, email: false, phone: false, gender: false,
+    }
     loaded.value = false
   }
 
@@ -80,7 +89,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   return {
-    user, menus, perms, loaded, isSuper, mustChangePassword, displayName, initial,
+    user, menus, perms, editable, loaded, isSuper, mustChangePassword, displayName, initial,
     can, hasRole, login, loadProfile, logout, reset, savePreferences,
   }
 })

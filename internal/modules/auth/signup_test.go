@@ -117,7 +117,7 @@ func TestSignupRequiresCaptchaWhenEnabled(t *testing.T) {
 func TestSignupHandler(t *testing.T) {
 	h := newHarness(t, enableSignup)
 	seedUserRole(t, h)
-	handler := NewHandler(h.Service, false, false)
+	handler := NewHandler(h.Service, false)
 
 	w, env := apitest.Call(t, handler.Signup, http.MethodPost, "/auth/signup",
 		`{"username":"api-user","password":"`+testPassword+`"}`, nil)

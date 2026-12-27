@@ -37,7 +37,7 @@ func (h *Handler) OAuthProviders(c *gin.Context) {
 // oauthRedirectURI 计算回调地址：优先使用配置的 callback_base（部署在网关后必填），
 // 否则按当前请求推导，本地开发开箱可用。
 func (h *Handler) oauthRedirectURI(c *gin.Context, name string) string {
-	base := strings.TrimRight(strings.TrimSpace(h.svc.cfg.OAuth.CallbackBase), "/")
+	base := strings.TrimRight(strings.TrimSpace(h.svc.currentConfig().OAuth.CallbackBase), "/")
 	if base == "" {
 		scheme := "http"
 		if c.Request.TLS != nil ||
@@ -101,7 +101,7 @@ func (h *Handler) OAuthAuthorize(c *gin.Context) {
 // KE:SWAGGER-END
 func (h *Handler) OAuthCallback(c *gin.Context) {
 	name := c.Param("name")
-	frontend := h.svc.cfg.OAuth.FrontendPath
+	frontend := h.svc.currentConfig().OAuth.FrontendPath
 	if frontend == "" {
 		frontend = "/oauth/callback"
 	}

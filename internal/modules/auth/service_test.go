@@ -723,6 +723,16 @@ func TestProfile(t *testing.T) {
 	if len(p.Menus) != 1 || p.Menus[0].Name != "首页" {
 		t.Fatalf("菜单未透传: %+v", p.Menus)
 	}
+	if !p.Editable.Avatar || !p.Editable.Nickname || !p.Editable.Email || !p.Editable.Phone {
+		t.Fatalf("默认应开放全部资料自助修改: %+v", p.Editable)
+	}
+	h.SetSysConfig(stubSysConfig{"profile.avatar_editable": "false", "profile.email_editable": "false"})
+	p, err = h.Profile(ctx, &authn.Identity{UserID: u.ID, SessionID: "sess-1"})
+	wantOK(t, err)
+	if p.Editable.Avatar || p.Editable.Email || !p.Editable.Nickname {
+		t.Fatalf("资料可编辑范围应跟随配置: %+v", p.Editable)
+	}
+	h.SetSysConfig(nil)
 	if len(p.User.Perms) != 1 || p.User.Perms[0] != "dashboard:view" {
 		t.Fatalf("权限点应取菜单模块的结果: %+v", p.User.Perms)
 	}
@@ -754,14 +764,30 @@ func TestProfile(t *testing.T) {
 	wantCode(t, err, errs.CodeInternal)
 }
 
+func strPtr(s string) *string { return &s }
+func i8Ptr(v int8) *int8      { return &v }
+
+// stubSysConfig 模拟系统参数读取；未设置的键按默认值处理。
+type stubSysConfig map[string]string
+
+func (s stubSysConfig) Get(_ context.Context, key string) (string, bool) {
+	v, ok := s[key]
+	return v, ok
+}
+
 func TestUpdateProfile(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	u := newUser(t, h.db, "quinn")
 
+	// 全空：明确拒绝，而不是静默成功。
+	wantCode(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{}), errs.CodeBadRequest)
+	// 不存在的用户：404。
+	wantCode(t, h.UpdateProfile(ctx, "ghost", &UpdateProfileInput{Nickname: strPtr("x")}), errs.CodeNotFound)
+
 	wantOK(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{
-		Nickname: "Quinn Q", RealName: "曲恩", Email: "q@example.com",
-		Phone: "13800001111", Avatar: "/a.png", Gender: 1,
+		Nickname: strPtr("Quinn Q"), RealName: strPtr("曲恩"), Email: strPtr("Q@Example.com"),
+		Phone: strPtr("13800001111"), Avatar: strPtr("/a.png"), Gender: i8Ptr(1),
 	}))
 
 	var got model.User
@@ -772,6 +798,18 @@ func TestUpdateProfile(t *testing.T) {
 		got.Phone != "13800001111" || got.Avatar != "/a.png" || got.Gender != 1 {
 		t.Fatalf("资料未更新: %+v", got)
 	}
+
+	// 关掉昵称/邮箱后：改这些字段 403；改未提交字段或同值不误伤。
+	h.SetSysConfig(stubSysConfig{"profile.nickname_editable": "false", "profile.email_editable": "false"})
+	wantCode(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{Nickname: strPtr("nope")}), errs.CodeForbidden)
+	wantCode(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{Email: strPtr("new@example.com")}), errs.CodeForbidden)
+	wantOK(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{Nickname: strPtr("Quinn Q")}))
+	wantOK(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{Phone: strPtr("13900002222")}))
+	h.SetSysConfig(nil)
+
+	// 空昵称/非法头像地址在校验层拦下，不落库。
+	wantCode(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{Nickname: strPtr("  ")}), errs.CodeBadRequest)
+	wantCode(t, h.UpdateProfile(ctx, u.ID, &UpdateProfileInput{Avatar: strPtr("javascript:alert(1)")}), errs.CodeBadRequest)
 }
 
 func TestUpdatePreferences(t *testing.T) {

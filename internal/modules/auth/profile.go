@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/MITEZ360/tenon/internal/model"
@@ -33,15 +35,131 @@ func (s *Service) Profile(ctx context.Context, identity *authn.Identity) (*Profi
 	if user.TOTPEnabled {
 		info.RecoveryCodesLeft = s.countRecoveryCodes(ctx, user.ID)
 	}
-	return &Profile{User: info, Menus: menus}, nil
+	return &Profile{User: info, Menus: menus, Editable: s.profileEditable(ctx)}, nil
 }
 
-// UpdateProfile 更新个人资料。
+// boolSysConfig 读取布尔系统参数；未配置或值非法时回落到默认值 true。
+func (s *Service) boolSysConfig(ctx context.Context, key string) bool {
+	if s.sysCfg == nil {
+		return true
+	}
+	raw, ok := s.sysCfg.Get(ctx, key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return true
+	}
+	v, err := strconv.ParseBool(strings.TrimSpace(raw))
+	if err != nil {
+		return true
+	}
+	return v
+}
+
+// profileEditable 个人资料自助修改范围由参数配置 profile.* 控制。
+func (s *Service) profileEditable(ctx context.Context) ProfileEditable {
+	return ProfileEditable{
+		Avatar:   s.boolSysConfig(ctx, "profile.avatar_editable"),
+		Nickname: s.boolSysConfig(ctx, "profile.nickname_editable"),
+		RealName: s.boolSysConfig(ctx, "profile.real_name_editable"),
+		Email:    s.boolSysConfig(ctx, "profile.email_editable"),
+		Phone:    s.boolSysConfig(ctx, "profile.phone_editable"),
+		Gender:   s.boolSysConfig(ctx, "profile.gender_editable"),
+	}
+}
+
+// validAvatarURL 只允许清空、站内相对路径或 http(s) 地址，挡住 data:/javascript: 等协议。
+func validAvatarURL(v string) bool {
+	if v == "" {
+		return true
+	}
+	return strings.HasPrefix(v, "/") ||
+		strings.HasPrefix(v, "https://") || strings.HasPrefix(v, "http://")
+}
+
+// UpdateProfile 按系统参数允许的范围更新个人资料；只处理请求里显式提交的字段。
 func (s *Service) UpdateProfile(ctx context.Context, userID string, in *UpdateProfileInput) error {
-	return s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
-		"nickname": in.Nickname, "real_name": in.RealName, "email": in.Email,
-		"phone": in.Phone, "avatar": in.Avatar, "gender": in.Gender,
-	}).Error
+	if in == nil {
+		return errs.BadRequest("没有需要更新的资料")
+	}
+	var user model.User
+	if err := s.db.WithContext(ctx).First(&user, "id = ?", userID).Error; err != nil {
+		return errs.NotFound("用户不存在")
+	}
+	rules := s.profileEditable(ctx)
+	updates := map[string]any{}
+	touched := false
+
+	if in.Nickname != nil {
+		touched = true
+		v := strings.TrimSpace(*in.Nickname)
+		if v == "" {
+			return errs.BadRequest("昵称不能为空")
+		}
+		if v != user.Nickname {
+			if !rules.Nickname {
+				return errs.Forbidden("当前不允许修改昵称")
+			}
+			updates["nickname"] = v
+		}
+	}
+	if in.RealName != nil {
+		touched = true
+		v := strings.TrimSpace(*in.RealName)
+		if v != user.RealName {
+			if !rules.RealName {
+				return errs.Forbidden("当前不允许修改姓名")
+			}
+			updates["real_name"] = v
+		}
+	}
+	if in.Email != nil {
+		touched = true
+		v := strings.ToLower(strings.TrimSpace(*in.Email))
+		if v != strings.ToLower(user.Email) {
+			if !rules.Email {
+				return errs.Forbidden("当前不允许修改邮箱")
+			}
+			updates["email"] = v
+		}
+	}
+	if in.Phone != nil {
+		touched = true
+		v := strings.TrimSpace(*in.Phone)
+		if v != user.Phone {
+			if !rules.Phone {
+				return errs.Forbidden("当前不允许修改手机号")
+			}
+			updates["phone"] = v
+		}
+	}
+	if in.Avatar != nil {
+		touched = true
+		v := strings.TrimSpace(*in.Avatar)
+		if v != user.Avatar {
+			if !rules.Avatar {
+				return errs.Forbidden("当前不允许修改头像")
+			}
+			if !validAvatarURL(v) {
+				return errs.BadRequest("头像地址无效")
+			}
+			updates["avatar"] = v
+		}
+	}
+	if in.Gender != nil {
+		touched = true
+		if *in.Gender != user.Gender {
+			if !rules.Gender {
+				return errs.Forbidden("当前不允许修改性别")
+			}
+			updates["gender"] = *in.Gender
+		}
+	}
+	if !touched {
+		return errs.BadRequest("没有需要更新的资料")
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(updates).Error
 }
 
 // UpdatePreferences 保存语言、时区与外观偏好；空字符串表示清空并回退系统默认。
@@ -113,8 +231,8 @@ func (s *Service) ValidatePassword(ctx context.Context, pw string) error {
 
 func (s *Service) checkPasswordPolicy(ctx context.Context, pw string) error {
 	policy := authn.PasswordPolicy{
-		MinLen: s.cfg.Security.PasswordMinLen,
-		Level:  s.cfg.Security.PasswordStrength,
+		MinLen: s.currentConfig().Security.PasswordMinLen,
+		Level:  s.currentConfig().Security.PasswordStrength,
 	}
 	switch v, minLen := policy.Check(pw); v {
 	case authn.ViolationTooShort:

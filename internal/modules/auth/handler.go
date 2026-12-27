@@ -16,15 +16,14 @@ import (
 
 // Handler 认证接口。
 type Handler struct {
-	svc            *Service
-	captchaEnabled bool
-	trustProxy     bool
-	refreshCookie  string
+	svc           *Service
+	trustProxy    bool
+	refreshCookie string
 }
 
 // NewHandler 创建认证处理器。
-func NewHandler(svc *Service, captchaEnabled, trustProxy bool) *Handler {
-	return &Handler{svc: svc, captchaEnabled: captchaEnabled, trustProxy: trustProxy, refreshCookie: "tenon_refresh"}
+func NewHandler(svc *Service, trustProxy bool) *Handler {
+	return &Handler{svc: svc, trustProxy: trustProxy, refreshCookie: "tenon_refresh"}
 }
 
 func metaFrom(c *gin.Context, trustProxy bool) ClientMeta {
@@ -55,7 +54,7 @@ func (h *Handler) Captcha(c *gin.Context) {
 		response.Fail(c, errs.Internal("验证码生成失败"))
 		return
 	}
-	response.OK(c, gin.H{"captchaId": id, "image": img, "enabled": h.captchaEnabled})
+	response.OK(c, gin.H{"captchaId": id, "image": img, "enabled": h.svc.currentConfig().Security.CaptchaEnabled})
 }
 
 // Verification 返回当前来源需要的人机校验（验证码 / PoW 挑战）。
@@ -280,6 +279,39 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"message": "资料已更新"})
+}
+
+// UploadAvatar 上传并更新当前用户头像。
+// KE:SWAGGER-BEGIN 本接口注解由路由表自动生成，字段说明见 docs/api.md
+// @Summary UploadAvatar
+// @Tags 认证
+// @Accept json
+// @Produce json
+// @Param body body map[string]interface{} false "请求参数"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
+// @Failure 403 {object} map[string]interface{}
+// @Failure 404 {object} map[string]interface{}
+// @Failure 409 {object} map[string]interface{}
+// @Failure 429 {object} map[string]interface{}
+// @Failure 500 {object} map[string]interface{}
+// @Security BearerAuth
+// @Router /api/v1/auth/profile/avatar [post]
+// KE:SWAGGER-END
+func (h *Handler) UploadAvatar(c *gin.Context) {
+	fh, err := c.FormFile("file")
+	if err != nil {
+		response.Fail(c, errs.BadRequest("请选择要上传的头像"))
+		return
+	}
+	url, err := h.svc.UploadAvatar(c.Request.Context(), middleware.UserID(c), fh)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	middleware.AuditInfo(c, "个人资料", "上传头像")
+	response.OK(c, gin.H{"url": url})
 }
 
 // UpdatePreferences 保存语言与时区偏好。
@@ -546,15 +578,16 @@ func (h *Handler) RevokeSession(c *gin.Context) {
 // @Router /api/v1/public/config [get]
 // KE:SWAGGER-END
 func (h *Handler) PublicConfig(c *gin.Context) {
+	cfg := h.svc.currentConfig()
 	response.OK(c, gin.H{
-		"siteName":            h.svc.cfg.App.Name,
-		"icon":                h.svc.cfg.App.Icon,
-		"version":             h.svc.cfg.App.Version,
-		"env":                 h.svc.cfg.App.Env,
-		"captchaEnabled":      h.svc.cfg.Security.CaptchaEnabled,
-		"selfRegisterEnabled": h.svc.cfg.Security.SelfRegisterEnabled,
+		"siteName":            h.svc.siteName(c.Request.Context()),
+		"icon":                cfg.App.Icon,
+		"version":             cfg.App.Version,
+		"env":                 cfg.App.Env,
+		"captchaEnabled":      cfg.Security.CaptchaEnabled,
+		"selfRegisterEnabled": cfg.Security.SelfRegisterEnabled,
 		// 装配了 cnauth 模块并开放自助注册时，同步反映到标准公开配置。
-		"registerEnabled": h.svc.cfg.CN.RegisterEnabled,
+		"registerEnabled": cfg.CN.RegisterEnabled,
 	})
 }
 

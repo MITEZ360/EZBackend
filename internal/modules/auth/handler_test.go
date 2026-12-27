@@ -15,7 +15,7 @@ import (
 func newAPI(t *testing.T) (*Handler, *harness) {
 	t.Helper()
 	h := newHarness(t)
-	return NewHandler(h.Service, true, false), h
+	return NewHandler(h.Service, false), h
 }
 
 func identityOf(u *model.User, sessionID string) *authn.Identity {
@@ -33,7 +33,8 @@ func cookieOf(w interface{ Result() *http.Response }, name string) *http.Cookie 
 }
 
 func TestCaptchaHandler(t *testing.T) {
-	h, _ := newAPI(t)
+	h, hr := newAPI(t)
+	hr.cfg.Security.CaptchaEnabled = true
 	w, env := apitest.Call(t, h.Captcha, http.MethodGet, "/auth/captcha", "", nil)
 	apitest.Expect(t, w, env, http.StatusOK)
 
@@ -312,6 +313,18 @@ func TestPublicConfigHandler(t *testing.T) {
 		out["captchaEnabled"] != true || out["registerEnabled"] != true {
 		t.Fatalf("公开配置不符: %+v", out)
 	}
+	if out["siteName"] != "Tenon" {
+		t.Fatalf("未配置 site.name 应回落 app.name，实际 %v", out["siteName"])
+	}
+	// 参数配置的站点名称优先于 app.name。
+	h.svc.SetSysConfig(stubSysConfig{"site.name": " Keel 平台 "})
+	w, env = apitest.Call(t, h.PublicConfig, http.MethodGet, "/public/config", "", nil)
+	apitest.Expect(t, w, env, http.StatusOK)
+	apitest.Decode(t, env, &out)
+	if out["siteName"] != "Keel 平台" {
+		t.Fatalf("公开配置应下发 site.name，实际 %v", out["siteName"])
+	}
+	h.svc.SetSysConfig(nil)
 }
 
 func TestValidateSessionHandlerDelegates(t *testing.T) {

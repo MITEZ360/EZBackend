@@ -12,8 +12,9 @@ func init() {
 		Name:  "auth",
 		Label: "登录认证",
 		Desc:  "登录、令牌刷新与在线会话，公开接口依赖，不可关闭",
-		// 登录成功后要渲染身份对应的菜单与权限点，因此依赖菜单模块。
-		DependsOn: []string{"menu"},
+		// 登录成功后要渲染身份对应的菜单与权限点，因此依赖菜单模块；
+		// 个人资料自助修改开关存放在系统参数（config 模块），需要读取其值。
+		DependsOn: []string{"menu", "config"},
 		AlwaysOn:  true,
 		// 第三方账号绑定关系跟着认证模块走。
 		Models: []any{&model.UserOAuthBinding{}},
@@ -26,8 +27,13 @@ func setup(c *modulekit.Context) error {
 	if err != nil {
 		return err
 	}
-	svc := NewService(c.DB, c.Cache, c.JWT, c.Captcha, c.Config, c.Log, c.Authz, menuSvc)
-	h := NewHandler(svc, c.Config.Security.CaptchaEnabled, c.Config.Server.TrustProxy)
+	cfgReader, err := modulekit.Need[modulekit.SysConfigReader](c, modulekit.TokenSysConfig)
+	if err != nil {
+		return err
+	}
+	svc := NewService(c.DB, c.Cache, c.JWT, c.Captcha, c.Config, c.Log, c.Authz, menuSvc, c.Storage)
+	svc.SetSysConfig(cfgReader)
+	h := NewHandler(svc, c.Config.Server.TrustProxy)
 	// 鉴权中间件用它校验会话是否已被踢下线。
 	c.Sessions = h
 	// 自助注册/短信登录（cnauth）要在凭据校验后签发同一套会话与登录日志，
@@ -56,6 +62,7 @@ func setup(c *modulekit.Context) error {
 		g.POST("/auth/logout", routekit.SelfLocked(), h.Logout)
 		g.GET("/auth/profile", routekit.SelfLocked(), h.Profile)
 		g.PUT("/auth/profile", routekit.SelfLocked(), h.UpdateProfile)
+		g.POST("/auth/profile/avatar", routekit.SelfLocked(), h.UploadAvatar)
 		g.PUT("/auth/preferences", routekit.SelfLocked(), h.UpdatePreferences)
 		g.PUT("/auth/password", routekit.SelfLocked(), h.ChangePassword)
 		g.POST("/auth/totp/setup", routekit.SelfLocked(), h.SetupTOTP)

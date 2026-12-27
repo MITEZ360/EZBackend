@@ -123,4 +123,16 @@ export default {
   '非会员': 'Non-member',
   '验证已超时，请重新登录': 'Verification timed out. Please sign in again.',
   '，登录后请尽快修改密码': ', so change your password after signing in as soon as possible',
+  '更换头像': 'Change avatar',
+  '头像已更新': 'Avatar updated',
+  '头像已移除': 'Avatar removed',
+  '基本资料': 'Basic information',
+  '管理员可关闭对应资料的修改权限': 'Administrators can disable editing for individual fields',
+  '保存资料': 'Save profile',
+  '资料未变化': 'No changes to save',
+  '资料已更新': 'Profile updated',
+  '头像图片不能超过 2MB': 'Avatar image must not exceed 2MB',
+  '未设置': 'Not set',
+  '灰色字段表示管理员未开放修改，如需调整请联系管理员。': 'Greyed-out fields cannot be changed; contact an administrator if you need to update them.',
+
 }

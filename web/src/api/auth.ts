@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { MenuNode, TokenPair, UserInfo } from './types'
+import type { MenuNode, ProfileEditable, TokenPair, UserInfo } from './types'
 
 export interface LoginPayload {
   username: string
@@ -34,6 +34,17 @@ export interface CaptchaResult {
 export interface ProfileResult {
   user: UserInfo
   menus: MenuNode[]
+  editable: ProfileEditable
+}
+
+/** 修改个人资料时只提交需要变更的字段 */
+export interface UpdateProfilePayload {
+  nickname?: string
+  realName?: string
+  email?: string
+  phone?: string
+  avatar?: string
+  gender?: number
 }
 
 export const authApi = {
@@ -52,7 +63,10 @@ export const authApi = {
   /** 登录页展示的系统名称等公开配置 */
   publicConfig: () => api.get<Record<string, string>>('/public/config'),
 
-  updateProfile: (payload: Partial<UserInfo>) => api.put<void>('/auth/profile', payload),
+  updateProfile: (payload: UpdateProfilePayload) => api.put<void>('/auth/profile', payload),
+
+  /** 上传并更换当前用户头像（仅位图，≤2MB） */
+  uploadAvatar: (form: FormData) => api.upload<{ url: string }>('/auth/profile/avatar', form),
 
   /** 语言/时区偏好，与资料更新分离，支持只提交其一 */
   updatePreferences: (payload: { locale?: string; timezone?: string; theme?: string }) =>

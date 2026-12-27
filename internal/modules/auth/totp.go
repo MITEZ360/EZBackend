@@ -27,7 +27,7 @@ func (s *Service) SetupTOTP(ctx context.Context, userID string) (*TOTPSetupOutpu
 	if user.TOTPEnabled {
 		return nil, errs.Conflict("两步验证已开启，请先关闭后再重新绑定")
 	}
-	secret, url, err := authn.GenerateTOTP(s.cfg.App.Name, user.Username)
+	secret, url, err := authn.GenerateTOTP(s.currentConfig().App.Name, user.Username)
 	if err != nil {
 		return nil, errs.Internal("动态口令生成失败")
 	}
@@ -35,7 +35,7 @@ func (s *Service) SetupTOTP(ctx context.Context, userID string) (*TOTPSetupOutpu
 	if err != nil {
 		return nil, errs.Internal("二维码生成失败")
 	}
-	enc, err := crypto.Encrypt(secret, s.cfg.Security.DataEncryptKey)
+	enc, err := crypto.Encrypt(secret, s.currentConfig().Security.DataEncryptKey)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func (s *Service) EnableTOTP(ctx context.Context, userID, code string) (*TOTPEna
 	if user.TOTPSecret == "" {
 		return nil, errs.BadRequest("请先获取密钥")
 	}
-	secret, err := crypto.Decrypt(user.TOTPSecret, s.cfg.Security.DataEncryptKey)
+	secret, err := crypto.Decrypt(user.TOTPSecret, s.currentConfig().Security.DataEncryptKey)
 	if err != nil {
 		return nil, errs.Internal("密钥解析失败")
 	}
@@ -114,7 +114,7 @@ func (s *Service) DisableTOTP(ctx context.Context, userID, code string) error {
 			return err
 		}
 	} else {
-		secret, err := crypto.Decrypt(user.TOTPSecret, s.cfg.Security.DataEncryptKey)
+		secret, err := crypto.Decrypt(user.TOTPSecret, s.currentConfig().Security.DataEncryptKey)
 		if err != nil || !authn.ValidateTOTP(secret, code) {
 			return errs.BadRequest("动态验证码错误")
 		}
@@ -137,7 +137,7 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID, code stri
 	if !user.TOTPEnabled {
 		return nil, errs.BadRequest("请先开启两步验证")
 	}
-	secret, err := crypto.Decrypt(user.TOTPSecret, s.cfg.Security.DataEncryptKey)
+	secret, err := crypto.Decrypt(user.TOTPSecret, s.currentConfig().Security.DataEncryptKey)
 	if err != nil {
 		return nil, errs.Internal("密钥解析失败")
 	}
@@ -178,7 +178,7 @@ func (s *Service) verifySecondFactor(ctx context.Context, user *model.User, in *
 	case recovery != "":
 		return s.consumeRecoveryCode(ctx, user, recovery)
 	default:
-		secret, err := crypto.Decrypt(user.TOTPSecret, s.cfg.Security.DataEncryptKey)
+		secret, err := crypto.Decrypt(user.TOTPSecret, s.currentConfig().Security.DataEncryptKey)
 		if err != nil || !authn.ValidateTOTP(secret, code) {
 			return errs.New(http.StatusUnauthorized, CodeTOTPInvalid, "动态验证码错误")
 		}
@@ -226,7 +226,7 @@ func (s *Service) countRecoveryCodes(ctx context.Context, userID string) int {
 }
 
 // recoveryKey 恢复码哈希使用的密钥；未单独配置时与加密密钥一致。
-func (s *Service) recoveryKey() string { return s.cfg.Security.DataEncryptKey }
+func (s *Service) recoveryKey() string { return s.currentConfig().Security.DataEncryptKey }
 
 // isRecoveryCode 区分恢复码与 6 位动态码。
 func isRecoveryCode(code string) bool {
