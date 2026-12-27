@@ -409,3 +409,27 @@
   ③ **多副本与边界**：补齐 `server.trusted_proxies` / `gov.snapshot_parts` 环境变量绑定；网关挂载边缘限流；`govserver.Build` 按灰度命中桶共享 1s 缓存并用 singleflight 合并并发构建；新增 `internal/platform/notify` 轻量失效总线（Redis Pub/Sub 或进程内），策略覆盖、治理 revision、运行参数跨实例秒级收敛，注册探活加租约选主；启动迁移/种子加 MySQL `GET_LOCK` / PostgreSQL `pg_advisory_lock`（同连接释放）互斥；工作台改为通过 `FileStats`/`AuditStats` 可选契约取数，`check_architecture.py` 新增模型归属规则（直查非依赖闭包内业务模型即失败）；用户会员筛选迁入 `membership` 契约。
   ④ **性能与工程闭环**：工作台概览 15s 缓存 + 审计按天范围 COUNT；登录成功会话与统计合并事务；恢复 `web/dist/.gitkeep` 跟踪（Makefile 构建后补回）；新增 `tenon_audit_dropped_total` 与 `audit.drop_policy`（drop/block）；前端 API 按后端模块拆分（`ops.ts`/`system.ts` 删除、`cn.ts` → `cnauth.ts`），清空 `API_FILE_EXCEPTIONS` 与聚合文件例外；Swagger 注解生成器支持 `KE:DATA <Type>` 具名响应 DTO 渐进演进。
 - **后果**：接口鉴权快照更新为 233 条（原 4 条公开内部注册接口迁入 `/internal/gov`）；生产环境升级需确保 `TENON_SECURITY_INTERNAL_TOKEN` 已显式配置；多副本 K8s 部署需按集群网段设置 `TENON_SERVER_TRUSTED_PROXIES`。
+
+## #65　2026-12-27　个人中心资料自助修改与细粒度开关
+
+- **背景**：用户表与 `PUT /api/v1/auth/profile` 早已支持昵称/姓名/邮箱/手机号/头像/性别，但个人中心页面只读展示，无法上传头像与修改资料；且一旦开放，所有字段都只能全开或全关，无法按业务需要限制身份字段。
+- **决定**：① 系统内置参数新增 `profile.avatar_editable` / `nickname_editable` / `real_name_editable` / `email_editable` / `phone_editable` / `gender_editable`（存 `sys_config`，均默认 `true`，在「参数配置」中以开关展示，通过 `modulekit.SysConfigReader` 契约读取）；② `PUT /auth/profile` 改为指针字段逐项处理，关闭项改动返回 403、同值或未提交不误伤，`{}` 返回 400；`GET /auth/profile` 返回 `editable` 对象供前端渲染；③ 新增 `POST /api/v1/auth/profile/avatar`（multipart `file`）使用 `storage.Manager` 落盘，按内容嗅探仅接受 JPG/PNG/GIF/WebP/BMP（不支持 SVG）、≤2MB，旧头像记录不强制清理；④ 个人中心新增「基本资料」卡片（头像上传/移除 + 昵称/姓名/邮箱/手机号/性别，按开关禁用）并刷新资料；认证模块读取配置改为 `config.Get()` 动态快照，修复热更新后服务仍读旧指针的问题；个人资料开关改读系统参数，保存后立即生效。
+- **后果**：接口鉴权快照更新为 234 条；默认全部开放保持既有 API 行为，管理端可在「参数配置 → 个人资料」逐项关闭；头像文件落在现有存储（本地或对象存储），无文件模块依赖。
+
+## #66　2026-12-27　系统参数类型化与内置参数保护
+
+- **背景**：「参数配置」（`sys_config`）里的参数值都是纯文本，前端只有单行输入框，没有合法性校验；内置的站点、安全、上传、邮件等参数与自定义参数混在一起，可以删除或改名，误删会导致业务读取不到默认值；Boolean/多选项也无法用合适的控件表达。
+- **决定**：① `model.SysConfig` 增加 `value_type`（string/text/int/float/bool/select/json/theme）与 `value_options` 两列（迁移 v24），接口返回 `type`、`options`、`builtin`、`min`/`max`。② 新增代码登记的内置参数表（`system/config_schema.go`），启动时 `EnsureBuiltins` 补齐缺失行并同步元数据、保留已有值；内置参数禁止删除、改键/名/分组/属性，只能改值；前端列表隐藏删除按钮、弹窗禁用元数据字段；`ui.theme.default` 清空改为写空值保留登记行。③ 值校验按类型执行：布尔只收 `true/false`，整数/浮点解析并检查内置上下限，下拉必须命中候选项，`theme` 走 `uipref.NormalizeTheme` 规范化，JSON 校验格式；前端按类型渲染开关/数字输入/选择器/文本域，并在提交前做同样的客户端校验。④ 认证模块通过新契约 `modulekit.SysConfigReader` 读取 `profile.*` 开关，参数配置新增/修改/删除后同时失效 `config:values` 与 `config:public` 缓存。
+- **后果**：参数配置页不再能破坏内置参数，默认值随启动自动补齐；所有参数值在前后端都有类型约束；新增内置参数只需在登记表追加一项并执行迁移/启动补齐。`sys_config` 由纯 KV 升级为带类型元数据的参数表，原有 API 保持兼容（未传类型按 `string` 处理）。
+
+## #67　2026-12-27　接入 Cloudflare R2 存储与 Workers KV 缓存
+
+- **背景**：部署场景希望对象存储支持 Cloudflare R2、共享缓存支持 Cloudflare Workers KV，避免额外自建 MinIO / Redis；R2 走 S3 兼容 API，KV 只有 REST API。
+- **决定**：① `config.Storage` 增加 `R2` 段与 `r2` 存储类型（`storage.r2.account_id/bucket/access_key/secret_key/public_url/endpoint`），复用 minio-go 客户端并固定 `Region=auto`，默认端点由 account_id 推导；启动校验桶存在（不自动建桶），桶需预先在 Cloudflare 创建；`public_url` 可填自定义域名或 r2.dev，S3 端点本身不公开；`Manager` 同时保留本地实现以读取迁移前历史文件。② `config.Cache` 增加 `cache.type`（auto/local/redis/cloudflare_kv）与 `cache.kv`（account_id/namespace_id/api_token/api_base/prefix/timeout/optional），`cache.NewForConfig` 按配置选择实现；自动模式同时配 Redis 与 KV 时报错要求显式选择。`kvCache` 基于 Cloudflare REST API 实现 `Cache` 接口并接入缓存管理（list keys 扫描、bulk delete、TTL 查 list、启动 list keys 探测、optional 降级本地）；TTL 按 KV 最小 60s 抬升。③ 明确限制并写入文档：KV 最终一致，`Incr` 读改写非原子，`Lock`/`NewLimiter` 仍只对 Redis 启用分布式版本，无发布订阅；R2/KV 凭据支持环境变量 `TENON_STORAGE_R2_*` / `TENON_CACHE_KV_*`。
+- **后果**：部署无需自建对象存储/缓存即可多实例共享（KV 的锁/限流/强一致计数仍建议保留 Redis）；缓存管理页新增 Cloudflare KV 展示；`storage.type` 运行参数候选项增加 `r2`；默认配置未填 Cloudflare 项时行为不变。
+
+## #68　2026-12-27　管理端标题改为读取参数配置的 site.name
+
+- **背景**：浏览器标题此前来自配置文件 `app.name`，而「参数配置」里的内置参数 `site.name` 只落库从未被读取；管理员修改站点名称后标题、登录页与侧栏品牌均不变，看起来像写死在页面里。`index.html` 里的 `<title>Tenon 管理控制台</title>` 是静态兜底，前端启动时还会用同一常量覆盖服务端值。
+- **决定**：① `/api/v1/public/environment` 与 `/api/v1/public/config` 的 `siteName` 改为优先读取 `sys_config.site.name`（去首尾空白、空值回落 `app.name`），环境接口同时改读最新配置快照使 `app.icon` 热更新生效；② 服务端返回内嵌 `index.html`（根路径与 `/admin/`）时把 `<title>` 替换为当前站点名；③ 前端 `applyDocumentTitle` 记住服务端注入的首屏标题作为公开接口返回前的兜底，不再用写死的默认标题覆盖；④ 参数配置页保存 `site.name` 后立即刷新公开环境信息；⑤ `app.name` 仅保留服务名职责，更新配置中心说明与文档。
+- **后果**：在「参数配置 → 基础 → 站点名称」修改后，浏览器标题、登录页、侧栏品牌与图标首字立即一致；`site.name` 为空时保持兼容回落 `app.name`；直接访问 `/public/config` 的调用方也会拿到最新站点名。

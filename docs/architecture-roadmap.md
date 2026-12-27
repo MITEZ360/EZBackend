@@ -416,7 +416,7 @@
 
 - **现状与代码现场**
   1. **新克隆仓库缺少 `web/dist/.gitkeep`**：[.gitignore:46-49](../.gitignore#L46-L49) 明确写了 `!web/dist/.gitkeep` 并在注释中指出「目录为空会导致 `go build` 失败」，但当前 Git 索引并未跟踪 `web/dist/.gitkeep`（`web/vite.config.ts:29` 开启了 `emptyOutDir: true`）。在全新克隆且未先执行前端构建的环境中，直接运行 `go test ./...` 或 `python3 scripts/check_docs.py` 会在 [web/embed.go:9](../web/embed.go#L9) 报错 `pattern all:dist: no matching files found`。
-  2. **README 非受控段落数字漂移（已部分收敛）**：`check_docs.py` 校验的统计块当前为 **233 条 REST 接口**、**治理面 23 个模块**；正文散落数字（原 `231 条 REST`、`共 19 个模块、166 条路由`）已与统计块对齐，[docs/architecture.md](architecture.md) 审计队列容量已由 `2048` 更正为代码值 `1024`，`session.cleanup` 周期同步为每小时。仍待办：正文里易漂移的静态数字尽量改为引用事实基线或源码常量，避免随迭代再次失真。
+  2. **README 非受控段落数字漂移（已部分收敛）**：`check_docs.py` 校验的统计块当前为 **234 条 REST 接口**、**治理面 23 个模块**；正文散落数字（原 `231 条 REST`、`共 19 个模块、166 条路由`）已与统计块对齐，[docs/architecture.md](architecture.md) 审计队列容量已由 `2048` 更正为代码值 `1024`，`session.cleanup` 周期同步为每小时。仍待办：正文里易漂移的静态数字尽量改为引用事实基线或源码常量，避免随迭代再次失真。
   3. **审计日志满载丢弃策略单一**：[internal/modules/audit/service.go:40-47](../internal/modules/audit/service.go#L40-L47) 的 `Push` 使用容量 `1024` 的内存 channel，队列满时直接丢弃并打一条 `Warn`（且无独立丢弃计数 Prometheus 指标），进程意外 `kill -9` 亦会丢失队列中未刷盘条目。
 
 - **详细改造方案**

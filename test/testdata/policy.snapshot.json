@@ -138,6 +138,13 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/auth/profile/avatar",
+    "module": "auth",
+    "kind": "self",
+    "fixed": true
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth/refresh",
     "module": "auth",
     "kind": "anon",

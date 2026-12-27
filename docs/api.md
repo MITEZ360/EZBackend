@@ -222,8 +222,9 @@ X-API-Key: ak_s_8fQ2mN...
 | POST | `/auth/signup` | 通用账号自助注册（需 `security.self_register_enabled=true`）；`username`/`password`/`nickname`/`email`，开启图形验证码时附 `captchaId`+`captchaCode`；创建用户并关联 `r_user`，成功返回 `token` 与 `user` | 公开 |
 | POST | `/auth/refresh` | 刷新令牌 | 公开 |
 | POST | `/auth/logout` | 登出（撤销当前会话） | 登录 |
-| GET | `/auth/profile` | 个人资料 + 菜单树 + 权限点 | 登录 |
-| PUT | `/auth/profile` | 修改个人资料 | 登录 |
+| GET | `/auth/profile` | 个人资料 + 菜单树 + 权限点 + `editable`（各项资料是否允许自助修改） | 登录 |
+| PUT | `/auth/profile` | 修改个人资料（仅提交需变更字段）；受 `profile.*` 系统参数逐项控制，关闭项禁止修改（403） | 登录 |
+| POST | `/auth/profile/avatar` | 上传并更换头像（multipart `file`，JPG/PNG/GIF/WebP/BMP，≤2MB；需 `profile.avatar_editable=true`），返回 `url` | 登录 |
 | PUT | `/auth/preferences` | 展示偏好：`locale` / `timezone` / `theme`（外观 JSON，≤512 字符，按键名白名单收敛）。`theme` 传空串表示清除个人偏好、回落到系统默认 | 登录 |
 | PUT | `/auth/password` | 修改密码（其他设备下线） | 登录 |
 | POST | `/auth/totp/setup` | 生成 TOTP 密钥、`otpauth` 链接与二维码（PNG data URI） | 登录 |
@@ -396,10 +397,10 @@ X-API-Key: ak_s_8fQ2mN...
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
-| GET | `/configs` | 列表（敏感值展示 `******`） | `system:config:list` |
-| POST | `/configs` | 新增 | `system:config:update` |
-| PUT | `/configs/:id` | 修改 | `system:config:update` |
-| DELETE | `/configs/:id` | 删除 | `system:config:update` |
+| GET | `/configs` | 列表（敏感值展示 `******`；返回 `type` / `options` / `builtin` / `min` / `max`） | `system:config:list` |
+| POST | `/configs` | 新增自定义参数（可带 `type` / `options`，按类型校验值；内置键冲突返回 409） | `system:config:update` |
+| PUT | `/configs/:id` | 修改参数：内置参数只能改 `value`，改名/分组/属性返回 403；值按类型校验 | `system:config:update` |
+| DELETE | `/configs/:id` | 删除自定义参数（内置参数返回 403） | `system:config:update` |
 | GET | `/theme/default` | 当前系统默认外观（`theme` 为空串表示未配置） | `system:config:list` |
 | PUT | `/theme/default` | 保存系统默认外观：`{theme: "<JSON>"}`，落 `sys_config.ui.theme.default` 并标记公开 | `system:config:update` |
 | DELETE | `/theme/default` | 清除系统默认外观，全体未自定义的用户回落到出厂配色 | `system:config:update` |
@@ -408,7 +409,7 @@ X-API-Key: ak_s_8fQ2mN...
 
 | 方法 | 路径 | 说明 | 权限点 |
 | --- | --- | --- | --- |
-| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、图标、版本（无需登录） | — |
+| GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名（参数配置 `site.name`，空值回落 `app.name`）、图标、版本（无需登录） | — |
 | GET | `/environments` | 环境清单分页（设置页） | `system:env:list` |
 | GET | `/environments/switchable` | 可跳转环境（启用且有地址），页头下拉用；登录即可，无需额外权限 | — |
 | GET | `/environments/local-ips` | 本机候选 IPv4，填本环境地址时给下拉用 | `system:env:update` |
@@ -561,7 +562,7 @@ X-API-Key: ak_s_8fQ2mN...
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/public/config` | 站点名称、站点图标（`icon`）、版权、备案号、验证码开关、通用自助注册开关（`selfRegisterEnabled`）等 |
+| GET | `/public/config` | 站点名称（`site.name`）、站点图标（`icon`）、版本、环境、验证码开关、通用自助注册开关（`selfRegisterEnabled`）等 |
 | GET | `/public/configs` | 所有 `public=true` 的参数；`ui.theme.default` 为系统默认外观（管理员配置，登录页也读它） |
 | GET | `/public/dicts/:code` | 指定字典的字典项 |
 | GET | `/public/environment` | 本环境标识：名称、`env`、主题色、站点名、图标（`icon`）、版本（不含其他环境，避免暴露内网地址） |

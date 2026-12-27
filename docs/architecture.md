@@ -188,12 +188,13 @@ key = authz:user:<uid>:v<authz:version>   ttl = 5min
 
 ## 5. 缓存体系
 
-`cache.Cache` 是统一接口（Get/Set/Delete/Exists/Incr/Expire/TTL/Kind），两种实现：
+`cache.Cache` 是统一接口（Get/Set/Delete/Exists/Incr/Expire/TTL/Kind），三种实现：
 
 | 实现 | 触发条件 | 特点 |
 | --- | --- | --- |
-| `redisCache` | `redis.addr` 非空（或 `enabled: true`） | 多实例共享，分布式锁用 `SET NX` + Lua 释放 |
-| `localCache` | `addr` 为空且未强制启用 | 进程内 LRU（10 万条）+ 惰性过期，零依赖 |
+| `redisCache` | `cache.type=redis` 或自动模式下 `redis.addr` 非空（或 `enabled: true`） | 多实例共享，分布式锁用 `SET NX` + Lua 释放 |
+| `kvCache`（Cloudflare Workers KV） | `cache.type=cloudflare_kv` 或自动模式下 `cache.kv` 三项必填齐全 | REST API 跨实例共享；最终一致、TTL 最小 60s；无原子 Incr / 分布式锁 / 限流 |
+| `localCache` | 未配置 Redis / KV 或 `cache.type=local` | 进程内 LRU（10 万条）+ 惰性过期，零依赖 |
 
 上层不关心实现差异：`GetJSON/SetJSON/Remember/Lock` 对两者行为一致。
 配置了地址却连不上时启动直接失败（`redis.optional: true` 才降级），避免"以为共享、
@@ -419,9 +420,9 @@ SSR 只会把 Node 重新塞回运行时。
 
 | 检查项 | 影响 | 解决 |
 | --- | --- | --- |
-| `cache=local` | 验证码、失败计数、限流、任务锁不共享 | 配置 `redis.addr` |
+| `cache=local` | 验证码、失败计数、限流、任务锁不共享 | 配置 `redis.addr` 或 `cache.kv`；分布式锁/限流仍要求 Redis |
 | `ratelimit=local` | 每个实例各放行一份配额 | 同上 |
-| `storage=local` | 其它实例读不到上传文件 | 配置 `storage.s3` |
+| `storage=local` | 其它实例读不到上传文件 | 配置 `storage.s3` 或 `storage.r2` |
 | `db=sqlite` | 多实例并发写锁库 | 换 MySQL / PostgreSQL |
 
 `runtime.stateless=auto` 仅打印 Warn，`strict` 直接拒绝启动（适合部署流水线做门禁），

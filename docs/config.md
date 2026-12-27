@@ -23,14 +23,14 @@
 | 依赖 | 判定方式 | 未配置时 | 配置后 |
 | --- | --- | --- | --- |
 | 数据库 | `db.driver`，留空按 `db.dsn` 推断 | SQLite 本地文件 | MySQL / PostgreSQL |
-| 缓存 | `redis.addr` 非空 | 进程内 LRU | Redis |
-| 限流 | 跟随缓存实现 | 进程内令牌桶 | Redis 令牌桶（跨实例共享配额） |
-| 任务锁 | 跟随缓存实现 | 进程内锁 | Redis 分布式锁（多实例只跑一份） |
-| 文件存储 | `storage.type=auto` 时看 `storage.s3.bucket` 与 `endpoint` | 本地磁盘 | MinIO / OSS / S3 / COS |
+| 缓存 | `cache.type=auto` 时看 `redis.addr` 与 `cache.kv` | 进程内 LRU | Redis / Cloudflare Workers KV |
+| 限流 | 跟随缓存实现 | 进程内令牌桶 | Redis 令牌桶（跨实例共享配额）；KV 下仍为进程内 |
+| 任务锁 | 跟随缓存实现 | 进程内锁 | Redis 分布式锁（多实例只跑一份）；KV 下仍为进程内 |
+| 文件存储 | `storage.type=auto` 时看 `storage.s3` 与 `storage.r2` | 本地磁盘 | MinIO / OSS / S3 / COS / Cloudflare R2 |
 | 邮件 | `mail.provider=mock` 或 `mail.host` 非空 | 不创建实例 | SMTP / mock（写日志） |
 | 服务发现 | `micro.registry.type` | 静态列表 | DNS（K8s Headless） |
 
-显式关闭：`redis.enabled: false`、`mail.enabled: false`、`storage.type: local`。
+显式关闭：`cache.type: local`（或 `redis.enabled: false`）、`mail.enabled: false`、`storage.type: local`。
 `enabled` 不写时按上述规则自动判断，写 `true` 也不会跳过连接检查。
 
 ### runtime
@@ -67,7 +67,7 @@ TENON_RUNTIME_STATELESS=strict go run ./cmd/tenon -config configs/config.service
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `app.name` | `Tenon 企业服务端框架` | 服务名，写入日志与网关调用方标识；同时是管理端页面标题与登录页/侧栏品牌名的来源 |
+| `app.name` | `Tenon 企业服务端框架` | 服务名，写入日志 `service.name`、网关调用方标识、监控与 TOTP 发行者；站点展示名由参数配置的 `site.name` 决定，仅在 `site.name` 为空时兜底 |
 | `app.icon` | 空 | 系统图标地址（`/uploads/...` 或外部图片 URL），用于侧栏、登录页与浏览器标签页 favicon；为空时回退名称首字与内置 `/favicon.svg`。可在「运行参数 → 基础」上传图片或填写地址，热生效 |
 | `app.env` | `dev` | `dev` / `test` / `prod`（也可自定义 `staging`）；`prod` 会启用额外的安全校验。**同时是"我是谁"的判定依据**：启动时按它在环境清单里找到对应记录并置为当前，页头显示该记录的名称与主题色 |
 | `app.version` | 构建注入版本 | 版本号，健康检查返回，同时是实例注册到服务目录时自报的 `version`——**灰度分流按它匹配**。默认取 `-X pkg/version.Version`（`make VERSION=1.1.0 build`），配置里写死则覆盖 |
@@ -184,7 +184,13 @@ dsn: host=127.0.0.1 user=tenon password=Tenon@123456 dbname=tenon port=5432 sslm
 推断规则：`mysql://`、`mysql:`、含 `@tcp(` / `@unix(` → MySQL；`postgres://`、
 `postgresql://`、含 `host=` 且含 `dbname=` → PostgreSQL；其余按 SQLite 处理。
 
-## 5. redis
+## 5. 缓存（cache / redis / cache.kv）
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `cache.type` | `auto` | `auto` / `local` / `redis` / `cloudflare_kv`；`auto` 时优先 Redis，其次 `cache.kv`，都没有用进程内 LRU。同时配置 Redis 与 KV 时必须显式指定，否则启动失败 |
+
+Redis 参数：
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -202,6 +208,38 @@ dsn: host=127.0.0.1 user=tenon password=Tenon@123456 dbname=tenon port=5432 sslm
 > `optional: true`，并在日志中确认降级。
 >
 > 启用 Redis 后，限流与定时任务锁自动切换为分布式实现，无需额外配置。
+
+### 5.1 Cloudflare Workers KV（cache.kv）
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `cache.kv.account_id` | 空 | Cloudflare 账户 ID（32 位） |
+| `cache.kv.namespace_id` | 空 | Workers KV 命名空间 ID |
+| `cache.kv.api_token` | 空 | API Token，权限需包含 Workers KV Storage Read + Write |
+| `cache.kv.api_base` | `https://api.cloudflare.com/client/v4` | REST API 根地址，便于测试或代理 |
+| `cache.kv.prefix` | `tenon` | 写入 KV 时的键前缀，与 Redis 前缀隔离 |
+| `cache.kv.timeout` | `5s` | 单次 REST 请求超时 |
+| `cache.kv.optional` | `false` | 启动探测（list keys）失败时是否降级为进程内缓存 |
+
+`cache.type=cloudflare_kv`（别名 `kv` / `cloudflare`）或 `auto` 且三项必填齐全时启用。启动时用只读 list keys 探测凭据与命名空间，不可用时默认直接失败；`optional: true` 才降级为本地缓存。
+
+**限制**（选型前必读）：KV 是最终一致存储，且不提供原子自增 / 条件写 / 列表订阅：
+
+- `Incr` 采用读-改-写，非原子；登录失败计数等强一致场景多实例会并发偏差，请用 Redis；
+- 分布式锁与分布式限流仍回落到进程内实现（`Lock` / `NewLimiter` 只对 Redis 启用分布式版本）；
+- TTL 最小 60 秒，更短的过期时间按 60 秒写入；同一键每秒最多写入 1 次，超限返回 429；
+- 键上限 512 字节、值上限 25 MiB；运维中心缓存管理的键体积恒为 0（KV 无单键大小接口），TTL 通过 list keys 读取；
+- 不提供发布订阅，治理/路由变更广播需 Redis（未配置 Redis 时 `notify` 只在本进程内生效）。
+
+```yaml
+cache:
+  type: cloudflare_kv
+  kv:
+    account_id: "<account_id>"
+    namespace_id: "<namespace_id>"
+    api_token: "<api_token>"
+    prefix: tenon
+```
 
 ## 6. jwt
 
@@ -278,11 +316,47 @@ PoW 求解规则：`sha256(challenge + ":" + nonce)` 的前导零位数 ≥ 难�
 被锁时会记 `tenon_auth_lockout_total{scope="account_source"}` 并写一条 `Warn`
 日志（带用户名与来源 IP）。指标不带用户名——攻击者用随机用户名会把标签基数打爆。
 
+### 7.3 个人资料自助修改（profile）
+
+`profile.*` 是系统内置参数，存放在「参数配置」（`sys_config`，参数配置 → 个人资料分组），默认全部 `true`；关闭后个人中心对应字段禁用，接口拒绝修改并返回 403，管理员用户接口不受影响。修改后立即生效（`config:values` 与参数列表缓存同步失效）。
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `profile.avatar_editable` | `true` | 是否允许上传/更换/移除头像（`POST /api/v1/auth/profile/avatar` 与 `avatar` 字段） |
+| `profile.nickname_editable` | `true` | 是否允许修改昵称 |
+| `profile.real_name_editable` | `true` | 是否允许修改姓名 |
+| `profile.email_editable` | `true` | 是否允许修改邮箱 |
+| `profile.phone_editable` | `true` | 是否允许修改手机号 |
+| `profile.gender_editable` | `true` | 是否允许修改性别 |
+
+`GET /api/v1/auth/profile` 返回的 `editable` 对象即上述开关的当前值，前端据此展示与禁用输入。头像上传按文件内容嗅探类型（不支持 SVG），单张上限 2MB。
+
+### 7.4 系统参数类型与内置保护
+
+「参数配置」的参数值带类型：`string` / `text` / `int` / `float` / `bool` / `select` / `json` / `theme`。前端按类型渲染控件（布尔用开关、枚举用选择器、数字用步进输入、主题/JSON 用文本域），提交前后端按同一套规则校验（整数范围、下拉候选、主题 JSON 规范化等）。
+
+以下内置参数由代码登记并在启动时自动补齐，不能删除，也不能修改参数名、分组、类型与权限属性，只能修改参数值：
+
+| 分组 | 键 | 类型 | 默认值 |
+| --- | --- | --- | --- |
+| basic | `site.name` | string | `Tenon 企业管理平台` |
+| basic | `site.copyright` | string | `© 2026 Tenon Framework` |
+| security | `security.password.min_len` | int（6–64） | `8` |
+| security | `security.login.max_fail` | int（0–100） | `5` |
+| storage | `upload.max_size_mb` | int（1–1024） | `20` |
+| mail | `mail.from_name` | string | `Tenon 通知` |
+| ui | `ui.theme.default` | theme | 空 |
+| profile | `profile.*`（6 项） | bool | `true` |
+
+其中 `site.name` 是管理端展示名的权威来源：浏览器标题、登录页与侧栏品牌名均读取它（`/public/environment` 与 `/public/config` 下发），为空时回落到 `app.name`；服务端在返回 `index.html` 时直接把 `<title>` 替换为该值，前端首屏同步前不会闪回占位标题。在「参数配置 → 基础 → 站点名称」修改后保存即刷新标题与品牌名。
+
+自定义参数新增/编辑时可选择值类型、填写下拉候选项；自定义参数仍支持删除与改名。
+
 ## 8. storage
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `type` | `auto` | `auto` / `local` / `s3`；`auto` 时看 `s3.endpoint` 与 `s3.bucket` |
+| `type` | `auto` | `auto` / `local` / `s3` / `r2`；`auto` 时依次看 `s3` 与 `r2` 配置 |
 | `local_dir` | `data/uploads` | 本地存储根目录，按 `yyyy/MM/dd` 分目录 |
 | `base_url` | `/uploads` | 本地文件对外前缀 |
 | `max_size` | `20971520`（20MB） | 单文件上限 |
@@ -320,7 +394,33 @@ storage:
 >
 > 多实例部署请使用对象存储：本地磁盘只有当前实例可见，`runtime.stateless` 会给出告警。
 
-### 8.1 mail
+### 8.1 Cloudflare R2（storage.r2）
+
+R2 通过 S3 兼容 API 接入，固定 `region=auto`，使用 R2 API Token 生成的 Access Key ID / Secret Access Key。**存储桶需要在 Cloudflare 控制台预先创建**，启动时只校验存在性，不自动建桶。
+
+| 键 | 默认值 | 说明 |
+| --- | --- | --- |
+| `storage.r2.account_id` | 空 | Cloudflare 账户 ID；未填 `endpoint` 时用它推导 `https://<account_id>.r2.cloudflarestorage.com` |
+| `storage.r2.bucket` | 空 | R2 桶名（需先创建） |
+| `storage.r2.access_key` | 空 | R2 Access Key ID |
+| `storage.r2.secret_key` | 空 | R2 Secret Access Key（与 access_key 同时必填） |
+| `storage.r2.public_url` | 空 | 浏览器可访问前缀：自定义域名或 `https://pub-xxxx.r2.dev`；留空按 `endpoint/<bucket>` 拼接待签名的 S3 地址 |
+| `storage.r2.endpoint` | 空 | 可选，覆盖 S3 API 地址（如私有网关或测试用 mock） |
+
+```yaml
+storage:
+  type: r2
+  r2:
+    account_id: "<account_id>"
+    bucket: "tenon-files"
+    access_key: "<access_key_id>"
+    secret_key: "<secret_access_key>"
+    public_url: "https://files.example.com"
+```
+
+> R2 的 S3 端点 `*.r2.cloudflarestorage.com` 不对外公开，`url` 字段若要能被浏览器直接打开，请配置自定义域名或 `public_url`；文件下载走 `GET /api/v1/files/:id/download` 时不依赖公开访问。`storage.type=auto` 且同时配置了 S3 与 R2 时优先 S3，建议显式写 `type`。迁移到 R2 前写入本地的历史文件仍可通过保存的 `storage=local` 读取。
+
+### 8.2 mail
 
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -852,12 +952,24 @@ TENON_DB_DRIVER=mysql
 TENON_DB_DSN="tenon:pass@tcp(mysql:3306)/tenon?charset=utf8mb4&parseTime=True"
 # 缓存（填地址即启用，无需 TENON_REDIS_ENABLED）
 TENON_REDIS_ADDR=redis:6379
+# 或使用 Cloudflare Workers KV（与 Redis 互斥，自动模式二选一）
+# TENON_CACHE_TYPE=cloudflare_kv
+# TENON_CACHE_KV_ACCOUNT_ID=...
+# TENON_CACHE_KV_NAMESPACE_ID=...
+# TENON_CACHE_KV_API_TOKEN=...
 # 文件存储（填了 endpoint 与 bucket 即启用）
 TENON_STORAGE_TYPE=auto
 TENON_STORAGE_S3_ENDPOINT=minio:9000
 TENON_STORAGE_S3_BUCKET=tenon
 TENON_STORAGE_S3_ACCESS_KEY=...
 TENON_STORAGE_S3_SECRET_KEY=...
+# 或使用 Cloudflare R2
+# TENON_STORAGE_TYPE=r2
+# TENON_STORAGE_R2_ACCOUNT_ID=...
+# TENON_STORAGE_R2_BUCKET=tenon-files
+# TENON_STORAGE_R2_ACCESS_KEY=...
+# TENON_STORAGE_R2_SECRET_KEY=...
+# TENON_STORAGE_R2_PUBLIC_URL=https://files.example.com
 # 邮件（填 host 即启用）
 TENON_MAIL_HOST=smtp.example.com
 TENON_MAIL_USERNAME=...

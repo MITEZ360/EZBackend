@@ -29,6 +29,9 @@
 - **`make cover` 口径修正**：加 `-coverpkg=./internal/...,./pkg/...`，此前跨包调用
   （bootstrap / router / database）被记成 0%
 - **`make verify` 纳入集成测试与静态分析**：只跑单测时集成用例的语义漂移不会被发现
+- **个人中心资料自助修改与细粒度开关**：系统内置参数新增 `profile.*` 开关（头像/昵称/姓名/邮箱/手机号/性别，默认 true，在「参数配置」中以开关展示），`GET /auth/profile` 返回 `editable`，`PUT /auth/profile` 逐字段校验并在关闭项返回 403；新增 `POST /auth/profile/avatar` 头像上传（按内容嗅探位图、≤2MB、走统一存储）；个人中心新增「基本资料」卡片与头像更换/移除
+- **系统参数类型化与内置保护**：`sys_config` 增加值类型与候选项（迁移 v24），「参数配置」按类型渲染开关/数字输入/下拉选择/JSON 文本并校验合法性（布尔、整数范围、下拉候选、主题 JSON）；内置参数启动自动补齐，禁止删除、改名或改属性，只允许改值
+- **Cloudflare R2 与 Workers KV 集成**：文件存储新增 `storage.type=r2`（S3 兼容 API、region=auto、固定 R2 端点、公网地址可配、保留本地历史文件读取）；缓存新增 `cache.type=cloudflare_kv`（REST API、启动探测、支持读/写/删/自增/过期/TTL 与缓存管理扫描，TTL 最小 60s，分布式锁与限流仍走 Redis），并支持 `cache.type` 显式选择及 Redis/KV 同时配置时的启动报错
 
 ### 安全
 - **prod 不再写入默认口令**：优先 `TENON_ADMIN_PASSWORD`（按策略校验），否则生成 24 位
@@ -42,6 +45,7 @@
 - Excel 导出逐处检查 excelize 返回值：此前写入失败会被吞掉，产出一份缺行但能下载的报表
 - 流程引擎 `afterTaskDone` 的错误被丢弃；集群命令状态存在冗余赋值
 - seed 的 `initialAdminPassword` 对 nil logger 崩溃
+- **管理端标题改为读取参数配置 `site.name`**：`/public/environment` 与 `/public/config` 原先读配置文件 `app.name`，导致在「参数配置」修改站点名称后标题、登录页与侧栏品牌不变；现改为优先 `site.name`（空值回落 `app.name`），`index.html` 由服务端按当前站点名注入 `<title>`，前端首屏保留注入值不再闪回写死的「Tenon 管理控制台」，保存 `site.name` 后即时刷新
 - **日志字段对齐 OTel 语义约定**：`msg→body`、`level→severity_text`、新增 `severity_number`
   （DEBUG 5 / INFO 9 / WARN 13 / ERROR 17 / FATAL 21，按 Data Model 取区间最小值）、
   Resource 改为 `service.name` / `service.version` / `service.instance.id` /

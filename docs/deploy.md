@@ -247,7 +247,7 @@ env:
 
 1. 配置 `TENON_REDIS_ADDR=redis:6379` 即自动启用 Redis，验证码、登录失败计数、
    权限缓存、限流配额、任务锁全部共享；无需再设 `TENON_REDIS_ENABLED`。
-2. 文件改用对象存储（`TENON_STORAGE_TYPE=auto` + `TENON_STORAGE_S3_*`）。
+2. 文件改用对象存储（`TENON_STORAGE_TYPE=auto` + `TENON_STORAGE_S3_*`，或 `TENON_STORAGE_TYPE=r2` + `TENON_STORAGE_R2_*`）。
    继续用 `storage.local_dir` 必须挂 RWX 共享卷（NFS / CephFS / 阿里云 NAS），
    且只适合小规模；`emptyDir` 会导致文件随机 404。
 3. SQLite 不适合多副本：并发写会锁库，改用 MySQL / PostgreSQL，并把
@@ -456,7 +456,7 @@ tenon -config configs/config.yaml migrate down-to 1  # 回滚到指定版本
 - 每份附带 `.meta.json`：时间、大小、SHA-256、表清单、用户数、文件数与文件清单
 - SQLite 用 `VACUUM INTO` 生成在线一致性快照（含 WAL 已提交数据），**不需要停服**
 - 旧格式 `*.db[.gz]` / `*.sql[.gz]` 仍可正常校验与恢复（读取时自动识别）
-- 对象存储模式（`storage.type: s3`）跳过文件资产，元信息标注 `storageMode: s3`，由对象存储自身保障
+- 对象存储模式（`storage.type: s3` / `r2`）跳过文件资产，元信息标注存储类型，由对象存储自身保障
 
 **保留策略（GFS）**：默认按小时/天/周/月分档保留 24/14/8/12 份，逐档按**槽位**挑选
 （同槽位只留最新），避免断档时误删窗口内唯一备份；**最新一份永不删除**。四档全设 0 时退回
