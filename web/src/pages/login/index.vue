@@ -20,7 +20,7 @@ const isDev = import.meta.env.DEV
 const auth = useAuthStore()
 // 登录页也要能看出登录的是哪套环境：误登生产是所有多环境平台的头号事故。
 const env = useEnvironmentStore()
-/** 品牌名、图标与首字回退跟随配置中心的 app.name / app.icon，未取到或为空时回退默认品牌 */
+/** 品牌名、图标与首字回退跟随参数配置的 site.name 与运行参数 app.icon，未取到或为空时回退默认品牌 */
 const brandName = computed(() => env.siteName || 'Tenon')
 const brandInitial = computed(() => brandName.value.slice(0, 1).toUpperCase())
 

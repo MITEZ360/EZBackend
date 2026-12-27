@@ -369,3 +369,33 @@ func TestExternalWebDirDualMount(t *testing.T) {
 		t.Fatalf("默认模式 / 应返回内嵌控制台入口: code=%d", w.Code)
 	}
 }
+
+func TestIndexTitleComesFromSiteNameParameter(t *testing.T) {
+	cfg := testCfg()
+	cfg.App.Name = "配置文件名"
+	db, err := database.Open(config.DB{DSN: filepath.Join(t.TempDir(), "router.db")}, nil)
+	if err != nil {
+		t.Fatalf("打开测试库失败: %v", err)
+	}
+	if err := db.Exec("CREATE TABLE sys_config (id TEXT, value TEXT, config_key TEXT, deleted_at DATETIME)").Error; err != nil {
+		t.Fatalf("建表失败: %v", err)
+	}
+	if err := db.Exec("INSERT INTO sys_config (id, value, config_key) VALUES ('1', 'Keel 企业管理平台', 'site.name')").Error; err != nil {
+		t.Fatalf("写入参数失败: %v", err)
+	}
+	d := Deps{Cfg: cfg, Log: zap.NewNop(), DB: db}
+	e := gin.New()
+	e.NoRoute(d.notFound)
+	w := do(e, http.MethodGet, "/login", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<title>Keel 企业管理平台</title>") {
+		t.Fatalf("首页标题应来自 site.name: code=%d body=%s", w.Code, w.Body.String())
+	}
+	// 删掉参数后回落到 app.name；都为空才用出厂占位标题。
+	if err := db.Exec("DELETE FROM sys_config").Error; err != nil {
+		t.Fatal(err)
+	}
+	w = do(e, http.MethodGet, "/login", nil)
+	if !strings.Contains(w.Body.String(), "<title>配置文件名</title>") {
+		t.Fatalf("无 site.name 应回落 app.name: %s", w.Body.String())
+	}
+}

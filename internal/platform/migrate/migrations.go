@@ -615,5 +615,40 @@ func (r *Runner) definitions() []definition {
 				return db.WithContext(ctx).Exec("ALTER TABLE news_article DROP COLUMN premium").Error
 			},
 		},
+		{
+			Version: 24,
+			Name:    "sys_config_typed_values",
+			// 系统参数增加值类型与候选项，前端按类型渲染开关/选择器并校验合法性。
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.SysConfig{}) {
+					return nil
+				}
+				for _, col := range []string{"Type", "OptionsRaw"} {
+					if !m.HasColumn(&model.SysConfig{}, col) {
+						if err := m.AddColumn(&model.SysConfig{}, col); err != nil {
+							return err
+						}
+					}
+				}
+				return db.WithContext(ctx).Model(&model.SysConfig{}).
+					Where("value_type IS NULL OR value_type = ''").
+					Update("value_type", "string").Error
+			},
+			Down: func(ctx context.Context, db *gorm.DB) error {
+				m := db.WithContext(ctx).Migrator()
+				if !m.HasTable(&model.SysConfig{}) {
+					return nil
+				}
+				for _, col := range []string{"value_options", "value_type"} {
+					if m.HasColumn(&model.SysConfig{}, col) {
+						if err := db.WithContext(ctx).Exec("ALTER TABLE sys_config DROP COLUMN " + col).Error; err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			},
+		},
 	}
 }

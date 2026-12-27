@@ -201,10 +201,18 @@ function inMenus(path: string, nodes = useAuthStore().menus): boolean {
   return false
 }
 
-/** 页面标题以中文原文作为翻译 key，切换语言时由 App.vue 重新调用；基础标题取配置中心下发的站点名 */
+/**
+ * 服务端渲染首页时会把 <title> 替换成参数配置里的站点名；记下这个首屏值，
+ * 作为公开环境接口尚未返回时的兜底，避免首屏闪回写死的默认标题。
+ */
+const initialDocumentTitle = typeof document !== 'undefined' ? document.title.trim() : ''
+
+/** 页面标题以中文原文作为翻译 key，切换语言时由 App.vue 重新调用；基础标题取参数配置下发的站点名 */
 export function applyDocumentTitle(title?: string) {
   const site = useEnvironmentStore().siteName
-  const base = site || translate('Tenon 管理控制台')
+  const fallback = translate('Tenon 管理控制台')
+  // 服务端注入的站点名优先于出厂占位标题；与占位标题相同或为空时按语言翻译兜底。
+  const base = site || (initialDocumentTitle && initialDocumentTitle !== 'Tenon 管理控制台' ? initialDocumentTitle : fallback)
   document.title = title ? `${translate(title)} · ${base}` : base
 }
 

@@ -97,6 +97,11 @@ func setupDict(c *modulekit.Context) error {
 
 func setupConfig(c *modulekit.Context) error {
 	svc := NewConfigService(c.DB, c.Cache, c.Config)
+	if err := svc.EnsureBuiltins(context.Background()); err != nil {
+		return err
+	}
+	// 供认证等模块读取系统参数（如个人资料自助修改开关），写入仍只走参数配置接口。
+	c.Provide(modulekit.TokenSysConfig, svc)
 	h := NewConfigHandler(svc)
 	// 系统默认外观与参数同源：管理员统一配置，用户可在个人设置里覆盖
 	th := NewThemeHandler(svc)

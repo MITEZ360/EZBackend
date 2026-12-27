@@ -74,10 +74,11 @@ func (s *ConfigService) SetDefaultTheme(ctx context.Context, raw string) (string
 }
 
 // ClearDefaultTheme 清除系统默认外观，全体未自定义的用户回落到出厂配色。
+// 内置参数不能删除，因此把值清空并保留登记行。
 func (s *ConfigService) ClearDefaultTheme(ctx context.Context) error {
-	// 硬删：留着软删记录会让下一次「设为系统默认」撞唯一索引
-	err := s.db.WithContext(ctx).Unscoped().
-		Where("config_key = ?", uipref.Key).Delete(&model.SysConfig{}).Error
+	err := s.db.WithContext(ctx).Model(&model.SysConfig{}).
+		Where("config_key = ?", uipref.Key).
+		Updates(map[string]any{"value": "", "public": true}).Error
 	if err != nil {
 		return err
 	}

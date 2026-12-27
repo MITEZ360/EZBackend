@@ -275,15 +275,43 @@ type EnvPublic struct {
 	Version string `json:"version"`
 }
 
+// currentConfig 读取最新配置快照：配置中心热更新 app.icon/app.name 后，
+// 环境公开接口仍下发最新值，而不是构造服务时捕获的旧指针。
+func (s *EnvironmentService) currentConfig() *config.Config {
+	if c := config.Get(); c != nil {
+		return c
+	}
+	return s.cfg
+}
+
+// siteName 取参数配置中的站点名称（sys_config.site.name）；未配置或为空时
+// 回落到平台配置的 app.name，保证升级前后品牌名不会突然变空。
+func (s *EnvironmentService) siteName(ctx context.Context) string {
+	var row struct{ Value string }
+	err := s.db.WithContext(ctx).Raw(
+		"SELECT value FROM sys_config WHERE config_key = ? AND deleted_at IS NULL LIMIT 1",
+		"site.name").Scan(&row).Error
+	if err == nil {
+		if v := strings.TrimSpace(row.Value); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(s.currentConfig().App.Name)
+}
+
 // Public 返回本环境标识（无需登录）。
 //
 // 只暴露自己的名称/配色，不下发环境清单：清单里是内网 IP 与端口，
 // 匿名可见等于把拓扑图挂在公网上。
+//
+// SiteName 是管理端页面标题与登录页/侧栏品牌名的来源：优先取「参数配置」
+// 的 site.name，而不是写死在代码或前端产物里。
 func (s *EnvironmentService) Public(ctx context.Context) (*EnvPublic, error) {
 	env := s.ownEnv()
 	var row model.SysEnvironment
+	cfg := s.currentConfig()
 	out := &EnvPublic{Env: env, Name: envDefaultName(env), Color: envDefaultColor(env),
-		SiteName: s.cfg.App.Name, Icon: s.cfg.App.Icon, Version: s.cfg.App.Version}
+		SiteName: s.siteName(ctx), Icon: cfg.App.Icon, Version: cfg.App.Version}
 	if err := s.db.WithContext(ctx).Where("env = ?", env).First(&row).Error; err == nil {
 		if row.Name != "" {
 			out.Name = row.Name

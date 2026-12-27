@@ -32,7 +32,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const env = useEnvironmentStore()
 
-/** 品牌名与首字图标跟随配置中心基础信息的 app.name；未取到或为空时回退默认品牌 */
+/** 品牌名与首字图标跟随参数配置的 site.name（回落 app.name）；未取到或为空时回退默认品牌 */
 const brandName = computed(() => env.siteName || 'Tenon')
 const brandInitial = computed(() => brandName.value.slice(0, 1).toUpperCase())
 

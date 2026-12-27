@@ -2,6 +2,8 @@ package system
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -11,6 +13,7 @@ import (
 	"github.com/MITEZ360/tenon/internal/platform/cache"
 	"github.com/MITEZ360/tenon/internal/platform/config"
 	"github.com/MITEZ360/tenon/internal/platform/crypto"
+	"github.com/MITEZ360/tenon/internal/platform/uipref"
 	"github.com/MITEZ360/tenon/pkg/errs"
 	"github.com/MITEZ360/tenon/pkg/query"
 	"github.com/MITEZ360/tenon/pkg/utils"
@@ -44,11 +47,124 @@ func (s *ConfigService) List(ctx context.Context, p *query.Params) ([]*model.Sys
 		return nil, 0, err
 	}
 	for _, c := range list {
+		s.decorate(c)
 		if c.Encrypted && c.Value != "" {
 			c.Value = utils.MaskedPlaceholder
 		}
 	}
 	return list, total, nil
+}
+
+// decorate 补齐类型、候选项与内置标记，并让内置参数始终展示登记的元数据。
+func (s *ConfigService) decorate(c *model.SysConfig) {
+	t := NormalizeConfigType(c.Type)
+	c.Type = t
+	c.Options = decodeOptions(c.OptionsRaw)
+	if b, ok := builtinConfigIndex[c.Key]; ok {
+		c.Builtin = true
+		c.Name, c.Group, c.Remark, c.Public = b.Name, b.Group, b.Remark, b.Public
+		c.Type = NormalizeConfigType(b.Type)
+		c.Options = append([]string(nil), b.Options...)
+		c.Min, c.Max = b.Min, b.Max
+		c.Encrypted = false
+	}
+}
+
+// EnsureBuiltins 补齐系统内置参数并同步其元数据，保留管理员已保存的值。
+// 内置参数由代码定义，不能删除或改名，因此每次启动都对齐到登记表。
+func (s *ConfigService) EnsureBuiltins(ctx context.Context) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, b := range builtinConfigs {
+			var c model.SysConfig
+			err := tx.Unscoped().First(&c, "config_key = ?", b.Key).Error
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				c = model.SysConfig{
+					Key: b.Key, Value: b.Default, Name: b.Name, Group: b.Group,
+					Public: b.Public, Remark: b.Remark, Type: NormalizeConfigType(b.Type),
+					OptionsRaw: encodeOptions(b.Options),
+				}
+				if err := tx.Create(&c).Error; err != nil {
+					return err
+				}
+			case err != nil:
+				return err
+			default:
+				changes := map[string]any{}
+				if c.DeletedAt.Valid {
+					changes["deleted_at"] = nil
+				}
+				if c.Name != b.Name {
+					changes["name"] = b.Name
+				}
+				if c.Group != b.Group {
+					changes["group_name"] = b.Group
+				}
+				if c.Public != b.Public {
+					changes["public"] = b.Public
+				}
+				if c.Remark != b.Remark {
+					changes["remark"] = b.Remark
+				}
+				if c.Type != NormalizeConfigType(b.Type) {
+					changes["value_type"] = NormalizeConfigType(b.Type)
+				}
+				opts := encodeOptions(b.Options)
+				if c.OptionsRaw != opts {
+					changes["value_options"] = opts
+				}
+				if c.Encrypted {
+					changes["encrypted"] = false
+				}
+				if len(changes) > 0 {
+					if err := tx.Unscoped().Model(&model.SysConfig{}).Where("id = ?", c.ID).Updates(changes).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// Values 返回全部参数键值（敏感值已解密），带短时缓存。供模块间按契约读取。
+func (s *ConfigService) Values(ctx context.Context) (map[string]string, error) {
+	const key = "config:values"
+	var cached map[string]string
+	if ok, err := cache.GetJSON(ctx, s.cache, key, &cached); err == nil && ok {
+		return cached, nil
+	}
+	var list []model.SysConfig
+	if err := s.db.WithContext(ctx).Find(&list).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(list))
+	for _, c := range list {
+		val := c.Value
+		if c.Encrypted {
+			val, _ = crypto.Decrypt(val, s.cfg.Security.DataEncryptKey)
+		}
+		if c.Key == uipref.Key && val == "" {
+			continue
+		}
+		out[c.Key] = val
+	}
+	_ = cache.SetJSON(ctx, s.cache, key, out, 5*time.Minute)
+	return out, nil
+}
+
+// Get 按配置键读取一个系统参数，实现 modulekit.SysConfigReader。
+func (s *ConfigService) Get(ctx context.Context, key string) (string, bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", false
+	}
+	vals, err := s.Values(ctx)
+	if err != nil {
+		return "", false
+	}
+	v, ok := vals[key]
+	return v, ok
 }
 
 // Public 返回可公开的配置集合（登录页等使用），带缓存。
@@ -68,6 +184,9 @@ func (s *ConfigService) Public(ctx context.Context) (map[string]string, error) {
 		if c.Encrypted {
 			val, _ = crypto.Decrypt(val, s.cfg.Security.DataEncryptKey)
 		}
+		if c.Key == uipref.Key && val == "" {
+			continue
+		}
 		out[c.Key] = val
 	}
 	_ = cache.SetJSON(ctx, s.cache, key, out, 5*time.Minute)
@@ -76,23 +195,39 @@ func (s *ConfigService) Public(ctx context.Context) (map[string]string, error) {
 
 // Input 配置入参。
 type Input struct {
-	Key       string `json:"key" binding:"required,max=64" label:"配置键"`
-	Value     string `json:"value" label:"配置值"`
-	Name      string `json:"name" binding:"required,max=64" label:"配置名称"`
-	Group     string `json:"group" binding:"max=32" label:"分组"`
-	Encrypted bool   `json:"encrypted"`
-	Public    bool   `json:"public"`
-	Remark    string `json:"remark" binding:"max=255" label:"备注"`
+	Key       string   `json:"key" binding:"required,max=64" label:"配置键"`
+	Value     string   `json:"value" label:"配置值"`
+	Name      string   `json:"name" binding:"required,max=64" label:"配置名称"`
+	Group     string   `json:"group" binding:"max=32" label:"分组"`
+	Encrypted bool     `json:"encrypted"`
+	Public    bool     `json:"public"`
+	Remark    string   `json:"remark" binding:"max=255" label:"备注"`
+	Type      string   `json:"type" binding:"max=16" label:"值类型"`
+	Options   []string `json:"options" label:"候选项"`
 }
 
-// Create 新增配置。
+// Create 新增自定义配置。系统内置键只能由代码登记，不允许通过接口创建/覆盖。
 func (s *ConfigService) Create(ctx context.Context, in *Input) (*model.SysConfig, error) {
+	if _, ok := builtinConfigIndex[in.Key]; ok {
+		return nil, errs.Conflict("系统内置参数由系统维护，不能重复新增")
+	}
 	var n int64
 	s.db.WithContext(ctx).Model(&model.SysConfig{}).Where("config_key = ?", in.Key).Count(&n)
 	if n > 0 {
 		return nil, errs.Conflict("配置键已存在")
 	}
-	val := in.Value
+	if !ValidConfigType(in.Type) {
+		return nil, errs.BadRequest("不支持的参数值类型")
+	}
+	typ := NormalizeConfigType(in.Type)
+	opts := NormalizeOptions(in.Options)
+	if typ == ConfigTypeSelect && len(opts) == 0 {
+		return nil, errs.BadRequest("下拉选择参数必须填写候选项")
+	}
+	val, err := ValidateConfigValue(typ, opts, in.Value, nil, nil)
+	if err != nil {
+		return nil, err
+	}
 	if in.Encrypted && val != "" {
 		enc, err := crypto.Encrypt(val, s.cfg.Security.DataEncryptKey)
 		if err != nil {
@@ -105,27 +240,59 @@ func (s *ConfigService) Create(ctx context.Context, in *Input) (*model.SysConfig
 		group = "default"
 	}
 	c := &model.SysConfig{Key: in.Key, Value: val, Name: in.Name, Group: group,
-		Encrypted: in.Encrypted, Public: in.Public, Remark: in.Remark}
+		Encrypted: in.Encrypted, Public: in.Public, Remark: in.Remark,
+		Type: typ, OptionsRaw: encodeOptions(opts)}
 	if err := s.db.WithContext(ctx).Create(c).Error; err != nil {
 		return nil, err
 	}
 	s.invalidate(ctx, in.Public)
+	s.decorate(c)
 	c.Value = utils.MaskIfSet(c.Value)
 	return c, nil
 }
 
-// Update 更新配置。
+// Update 更新配置。系统内置参数只允许改值，改名称/键/分组/属性返回 403。
 func (s *ConfigService) Update(ctx context.Context, id string, in *Input) error {
 	var c model.SysConfig
 	if err := s.db.WithContext(ctx).First(&c, "id = ?", id).Error; err != nil {
 		return errs.NotFound("配置项不存在")
 	}
-	updates := map[string]any{"name": in.Name, "group_name": in.Group, "encrypted": in.Encrypted,
-		"public": in.Public, "remark": in.Remark}
+	b, builtin := builtinConfigIndex[c.Key]
+	typ := NormalizeConfigType(in.Type)
+	opts := NormalizeOptions(in.Options)
+	min, max := (*int64)(nil), (*int64)(nil)
+	if builtin {
+		if in.Name != c.Name || in.Group != c.Group || in.Public != c.Public ||
+			in.Encrypted != c.Encrypted || in.Remark != c.Remark {
+			return errs.Forbidden("系统内置参数只能修改参数值")
+		}
+		typ = NormalizeConfigType(b.Type)
+		opts = append([]string(nil), b.Options...)
+		min, max = b.Min, b.Max
+	} else if !ValidConfigType(in.Type) {
+		return errs.BadRequest("不支持的参数值类型")
+	} else if typ == ConfigTypeSelect && len(opts) == 0 {
+		return errs.BadRequest("下拉选择参数必须填写候选项")
+	}
+
+	updates := map[string]any{}
+	if !builtin {
+		updates["name"] = in.Name
+		updates["group_name"] = in.Group
+		updates["encrypted"] = in.Encrypted
+		updates["public"] = in.Public
+		updates["remark"] = in.Remark
+		updates["value_type"] = typ
+		updates["value_options"] = encodeOptions(opts)
+	}
 	// 值为 ****** 表示前端未修改敏感项
 	if in.Value != utils.MaskedPlaceholder {
-		val := in.Value
-		if in.Encrypted && val != "" {
+		val, err := ValidateConfigValue(typ, opts, in.Value, min, max)
+		if err != nil {
+			return err
+		}
+		encrypted := in.Encrypted && !builtin
+		if encrypted && val != "" {
 			enc, err := crypto.Encrypt(val, s.cfg.Security.DataEncryptKey)
 			if err != nil {
 				return err
@@ -133,6 +300,9 @@ func (s *ConfigService) Update(ctx context.Context, id string, in *Input) error 
 			val = enc
 		}
 		updates["value"] = val
+	}
+	if len(updates) == 0 {
+		return nil
 	}
 	err := s.db.WithContext(ctx).Model(&model.SysConfig{}).Where("id = ?", id).Updates(updates).Error
 	if err == nil {
@@ -148,6 +318,9 @@ func (s *ConfigService) Delete(ctx context.Context, id string) error {
 	if err := s.db.WithContext(ctx).First(&c, "id = ?", id).Error; err != nil {
 		return errs.NotFound("配置项不存在")
 	}
+	if _, ok := builtinConfigIndex[c.Key]; ok {
+		return errs.Forbidden("系统内置参数不支持删除")
+	}
 	if err := s.db.WithContext(ctx).Delete(&model.SysConfig{}, "id = ?", id).Error; err != nil {
 		return err
 	}
@@ -156,6 +329,7 @@ func (s *ConfigService) Delete(ctx context.Context, id string) error {
 }
 
 func (s *ConfigService) invalidate(ctx context.Context, public bool) {
+	_ = s.cache.Delete(ctx, "config:values")
 	if public {
 		_ = s.cache.Delete(ctx, "config:public")
 	}

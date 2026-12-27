@@ -24,7 +24,7 @@ func newEnvService(t *testing.T, env string) (*EnvironmentService, *gorm.DB) {
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
-	if err := db.AutoMigrate(&model.SysEnvironment{}); err != nil {
+	if err := db.AutoMigrate(&model.SysEnvironment{}, &model.SysConfig{}); err != nil {
 		t.Fatalf("建表失败: %v", err)
 	}
 	cfg := &config.Config{
@@ -239,6 +239,38 @@ func TestPublicFallsBackToDefaults(t *testing.T) {
 	}
 	if got.SiteName != "测试控制台" || got.Icon != "/uploads/brand/icon.png" || got.Version != "1.2.3" {
 		t.Fatalf("站点信息未透传: %+v", got)
+	}
+}
+
+func TestPublicPrefersSiteNameParameter(t *testing.T) {
+	svc, db := newEnvService(t, "test")
+	ctx := context.Background()
+	// 参数配置里的 site.name 是标题/品牌名的权威来源，优先于配置文件的 app.name。
+	if err := db.Create(&model.SysConfig{Key: "site.name", Value: "  Keel 企业管理平台  ", Name: "站点名称", Group: "basic", Public: true, Type: "string"}).Error; err != nil {
+		t.Fatalf("写入站点名称参数失败: %v", err)
+	}
+	got, err := svc.Public(ctx)
+	if err != nil {
+		t.Fatalf("Public: %v", err)
+	}
+	if got.SiteName != "Keel 企业管理平台" {
+		t.Fatalf("应优先读取 site.name，实际 %q", got.SiteName)
+	}
+	// 改参数后立即反映，无需重启。
+	if err := db.Model(&model.SysConfig{}).Where("config_key = ?", "site.name").Update("value", "新的平台名").Error; err != nil {
+		t.Fatalf("更新参数失败: %v", err)
+	}
+	got, err = svc.Public(ctx)
+	if err != nil || got.SiteName != "新的平台名" {
+		t.Fatalf("更新 site.name 后应即时生效: %+v %v", got, err)
+	}
+	// 空值回落 app.name（避免清空参数后标题变空）。
+	if err := db.Model(&model.SysConfig{}).Where("config_key = ?", "site.name").Update("value", "   ").Error; err != nil {
+		t.Fatalf("清空参数失败: %v", err)
+	}
+	got, err = svc.Public(ctx)
+	if err != nil || got.SiteName != "测试控制台" {
+		t.Fatalf("空 site.name 应回落 app.name: %+v %v", got, err)
 	}
 }
 

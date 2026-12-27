@@ -40,6 +40,15 @@ type SysConfig struct {
 	Encrypted bool   `gorm:"default:false" json:"encrypted"`
 	Public    bool   `gorm:"default:false" json:"public"`
 	Remark    string `gorm:"size:255" json:"remark,omitempty"`
+	// Type 参数值类型：string / text / int / float / bool / select / theme。
+	Type string `gorm:"column:value_type;size:16;default:string" json:"type"`
+	// OptionsRaw 是 select 类型的候选项 JSON 数组；接口以 Options 暴露。
+	OptionsRaw string   `gorm:"column:value_options;size:512" json:"-"`
+	Options    []string `gorm:"-" json:"options,omitempty"`
+	// Builtin / Min / Max 由内置参数登记表计算，不落库。
+	Builtin bool   `gorm:"-" json:"builtin,omitempty"`
+	Min     *int64 `gorm:"-" json:"min,omitempty"`
+	Max     *int64 `gorm:"-" json:"max,omitempty"`
 }
 
 // TableName 指定表名。

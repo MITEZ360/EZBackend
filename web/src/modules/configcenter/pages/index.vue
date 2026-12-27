@@ -54,10 +54,10 @@ function shown(item: ConfigItem) {
   return item.secret ? '' : item.value
 }
 
-/** 系统图标无图时的预览首字：优先当前编辑中的服务名称，其次是已加载站点名 */
+/** 系统图标无图时的预览首字：与侧栏品牌一致，取参数配置的站点名，未加载时回落服务名称 */
 const iconFallback = computed(() => {
   const nameItem = current.value?.items.find((i) => i.key === 'app.name')
-  return (nameItem ? shown(nameItem) : '') || env.siteName || 'Tenon'
+  return env.siteName || (nameItem ? shown(nameItem) : '') || 'Tenon'
 })
 
 function setValue(item: ConfigItem, value: string) {
@@ -163,8 +163,9 @@ async function save() {
     const res: ConfigApplyResult = await configApi.save(items)
     ElMessage.success(t(res.message))
     await load()
-    // 站点名/图标属于公开环境信息，保存后立刻刷新，侧栏、登录页与 favicon 无需手动刷新。
-    if (items.some((i) => i.key === 'app.icon' || i.key === 'app.name')) {
+    // 图标属于公开环境信息，保存后立刻刷新，侧栏、登录页与 favicon 无需手动刷新；
+    // 站点名称（site.name）在参数配置页维护，单独刷新那里的公开环境信息。
+    if (items.some((i) => i.key === 'app.icon')) {
       await env.loadCurrent(true)
     }
     if (res.needRestart?.length) {

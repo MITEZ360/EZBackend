@@ -10,14 +10,17 @@
 package router
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
+	"html"
 	"io/fs"
 	"mime"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -202,7 +205,7 @@ func New(d Deps) *gin.Engine {
 		d.Log.Warn("server.web_dir 未找到 index.html，仍按内置控制台根路径托管",
 			zap.String("web_dir", wd))
 	}
-	mountSPA(e, d.Cfg.Server)
+	mountSPA(e, d.Cfg.Server, d.documentTitle)
 
 	// ---- 自动接口文档（开发环境默认开启，生产默认禁用）----
 	if d.Cfg.Docs.UseDocs(d.Cfg.IsProd()) {
@@ -440,7 +443,7 @@ func (d Deps) notFound(c *gin.Context) {
 		d.serveExternalWeb(c, dir)
 		return
 	}
-	serveIndex(c)
+	serveIndex(c, d.documentTitle(c.Request.Context()))
 }
 
 // mountDocs 挂载 Swagger UI 与生成的 OpenAPI 描述。
@@ -468,9 +471,9 @@ func mountDocs(e *gin.Engine, cfg config.Docs) {
 //   - 默认：内置管理控制台挂在根路径，/assets 与 favicon 走内嵌资源；
 //   - server.web_dir 指向外部目录：根路径留给外部用户端（由 notFound 兜底），
 //     内置管理控制台挂到 /admin/，并支持子路径构建产物（VITE_BASE_PATH=/admin/）。
-func mountSPA(e *gin.Engine, server config.Server) {
+func mountSPA(e *gin.Engine, server config.Server, title func(context.Context) string) {
 	if externalWebDir(server.WebDir) != "" {
-		mountAdminSPA(e, "/admin")
+		mountAdminSPA(e, "/admin", title)
 		return
 	}
 	sub, err := fs.Sub(web.FS, "dist")
@@ -507,7 +510,7 @@ func externalWebDir(webDir string) string {
 // mountAdminSPA 在外部用户端模式下把内嵌控制台挂到 base（/admin）。
 // base 本身不单独注册路由，由 notFound 将 /admin 301 到 /admin/，避免
 // Gin 静态段与通配段冲突；/admin/assets/* 走内容 hash 长缓存。
-func mountAdminSPA(e *gin.Engine, base string) {
+func mountAdminSPA(e *gin.Engine, base string, title func(context.Context) string) {
 	sub, err := fs.Sub(web.FS, "dist")
 	if err != nil {
 		return
@@ -515,7 +518,7 @@ func mountAdminSPA(e *gin.Engine, base string) {
 	e.GET(base+"/*filepath", func(c *gin.Context) {
 		rel := strings.TrimPrefix(c.Param("filepath"), "/")
 		if rel == "" {
-			serveIndex(c)
+			serveIndex(c, title(c.Request.Context()))
 			return
 		}
 		if rel == "favicon.ico" {
@@ -532,7 +535,7 @@ func mountAdminSPA(e *gin.Engine, base string) {
 		if serveEmbeddedFile(c, sub, rel) {
 			return
 		}
-		serveIndex(c)
+		serveIndex(c, title(c.Request.Context()))
 	})
 }
 
@@ -608,11 +611,62 @@ func (d Deps) serveExternalWeb(c *gin.Context, dir string) {
 	c.Data(http.StatusOK, "text/html; charset=utf-8", data)
 }
 
-func serveIndex(c *gin.Context) {
+// defaultDocumentTitle 是 index.html 模板里的出厂占位标题，服务端渲染时会被
+// 参数配置的 site.name 替换；仅当数据库与配置都取不到站点名时才会出现在页面上。
+const defaultDocumentTitle = "Tenon 管理控制台"
+
+var titleTagRe = regexp.MustCompile(`(?is)<title>.*?</title>`)
+
+// documentTitle 解析首页应输出的标题：优先系统参数 site.name，其次 app.name。
+func (d Deps) documentTitle(ctx context.Context) string {
+	if d.DB != nil {
+		var row struct{ Value string }
+		if err := d.DB.WithContext(ctx).Raw(
+			"SELECT value FROM sys_config WHERE config_key = ? AND deleted_at IS NULL LIMIT 1",
+			"site.name").Scan(&row).Error; err == nil {
+			if v := strings.TrimSpace(row.Value); v != "" {
+				return v
+			}
+		}
+	}
+	cfg := config.Get()
+	if cfg == nil {
+		cfg = d.Cfg
+	}
+	if cfg != nil {
+		if v := strings.TrimSpace(cfg.App.Name); v != "" {
+			return v
+		}
+	}
+	return defaultDocumentTitle
+}
+
+// injectTitle 把 index.html 里的静态 <title> 替换为当前站点名称，让浏览器在
+// JS 与公开配置接口返回之前就显示正确标题，避免闪一下写死的默认标题。
+func injectTitle(data []byte, title string) []byte {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return data
+	}
+	replacement := []byte("<title>" + html.EscapeString(title) + "</title>")
+	if titleTagRe.Match(data) {
+		return titleTagRe.ReplaceAllFunc(data, func([]byte) []byte { return replacement })
+	}
+	if idx := bytes.Index(data, []byte("</head>")); idx >= 0 {
+		out := make([]byte, 0, len(data)+len(replacement))
+		out = append(out, data[:idx]...)
+		out = append(out, replacement...)
+		out = append(out, data[idx:]...)
+		return out
+	}
+	return data
+}
+
+func serveIndex(c *gin.Context, title string) {
 	data, err := fs.ReadFile(web.FS, "dist/index.html")
 	if err != nil {
 		c.String(http.StatusNotFound, i18n.T(c, "前端资源未打包"))
 		return
 	}
-	c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+	c.Data(http.StatusOK, "text/html; charset=utf-8", injectTitle(data, title))
 }

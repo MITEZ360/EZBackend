@@ -4,10 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { configApi, type ConfigPayload } from '@/api/config'
-import type { ConfigRow } from '@/api/types'
+import type { ConfigRow, ConfigValueType } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
+import { useEnvironmentStore } from '@/stores/environment'
 
 const { t } = useI18n()
+const env = useEnvironmentStore()
 
 const groups = ref<string[]>([])
 
@@ -33,9 +35,22 @@ const { rows, total, loading, pager, filters, load, reload, changePage, changePa
 /* ---------------------------------------------------------------- 表单 */
 const formVisible = ref(false)
 const editingId = ref('')
+const editingRow = ref<ConfigRow | null>(null)
 const isEdit = computed(() => Boolean(editingId.value))
+const isBuiltin = computed(() => Boolean(editingRow.value?.builtin))
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
+
+const typeOptions: { value: ConfigValueType; label: string }[] = [
+  { value: 'string', label: '文本' },
+  { value: 'text', label: '长文本' },
+  { value: 'int', label: '整数' },
+  { value: 'float', label: '小数' },
+  { value: 'bool', label: '开关 (true/false)' },
+  { value: 'select', label: '下拉选择' },
+  { value: 'json', label: 'JSON' },
+  { value: 'theme', label: '外观 JSON' },
+]
 
 const form = reactive<ConfigPayload>({
   key: '',
@@ -45,7 +60,48 @@ const form = reactive<ConfigPayload>({
   encrypted: false,
   public: false,
   remark: '',
+  type: 'string',
+  options: [],
 })
+
+function validateValue(_rule: unknown, value: string, cb: (error?: Error) => void) {
+  const v = String(value ?? '').trim()
+  if (form.encrypted && v === '******') return cb()
+  switch (form.type) {
+    case 'bool':
+      return v === 'true' || v === 'false'
+        ? cb()
+        : cb(new Error(t('布尔参数值只能是 true 或 false')))
+    case 'int': {
+      if (!/^-?\d+$/.test(v)) return cb(new Error(t('参数值必须是整数')))
+      const n = Number(v)
+      const min = editingRow.value?.min
+      const max = editingRow.value?.max
+      if (min !== undefined && n < min) return cb(new Error(t('参数值不能小于 {min}', { min })))
+      if (max !== undefined && n > max) return cb(new Error(t('参数值不能大于 {max}', { max })))
+      return cb()
+    }
+    case 'float':
+      return v !== '' && Number.isFinite(Number(v))
+        ? cb()
+        : cb(new Error(t('参数值必须是数字')))
+    case 'select':
+      return v && (form.options ?? []).includes(v)
+        ? cb()
+        : cb(new Error(t('请选择有效的候选项')))
+    case 'json':
+    case 'theme':
+      if (!v) return cb()
+      try {
+        JSON.parse(v)
+        return cb()
+      } catch {
+        return cb(new Error(t('参数值必须是合法 JSON')))
+      }
+    default:
+      return cb()
+  }
+}
 
 const rules = computed<FormRules>(() => ({
   key: [
@@ -57,6 +113,7 @@ const rules = computed<FormRules>(() => ({
     },
   ],
   name: [{ required: true, message: t('请输入配置名称'), trigger: 'blur' }],
+  value: [{ validator: validateValue, trigger: 'blur' }],
 }))
 
 function resetForm() {
@@ -68,12 +125,15 @@ function resetForm() {
     encrypted: false,
     public: false,
     remark: '',
+    type: 'string',
+    options: [],
   })
   formRef.value?.clearValidate()
 }
 
 function openCreate() {
   editingId.value = ''
+  editingRow.value = null
   resetForm()
   if (filters.group) form.group = filters.group
   formVisible.value = true
@@ -81,6 +141,7 @@ function openCreate() {
 
 function openEdit(row: ConfigRow) {
   editingId.value = row.id
+  editingRow.value = row
   Object.assign(form, {
     key: row.key,
     // 后端约定：敏感项提交 ****** 表示保持原值不动
@@ -90,23 +151,50 @@ function openEdit(row: ConfigRow) {
     encrypted: row.encrypted,
     public: row.public,
     remark: row.remark ?? '',
+    type: row.type ?? 'string',
+    options: [...(row.options ?? [])],
   })
   formRef.value?.clearValidate()
   formVisible.value = true
 }
 
+function onTypeChange() {
+  if (form.type === 'bool' && form.value !== 'true' && form.value !== 'false') {
+    form.value = 'true'
+  } else if (form.type === 'select') {
+    const opts = form.options ?? []
+    if (!opts.includes(form.value)) form.value = opts[0] ?? ''
+  }
+  formRef.value?.clearValidate('value')
+}
+
 async function submitForm() {
+  if (form.type === 'select' && !(form.options ?? []).length) {
+    ElMessage.warning(t('请填写下拉候选项'))
+    return
+  }
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
 
+  const payload: ConfigPayload = {
+    ...form,
+    options:
+      form.type === 'select'
+        ? (form.options ?? []).map((v) => v.trim()).filter(Boolean)
+        : [],
+  }
   submitting.value = true
   try {
     if (isEdit.value) {
-      await configApi.update(editingId.value, { ...form })
+      await configApi.update(editingId.value, payload)
       ElMessage.success(t('已保存'))
     } else {
-      await configApi.create({ ...form })
+      await configApi.create(payload)
       ElMessage.success(t('参数已创建'))
+    }
+    // 站点名称同时驱动浏览器标题、登录页与侧栏品牌，保存后立刻刷新公开环境信息。
+    if (payload.key === 'site.name') {
+      await env.loadCurrent(true)
     }
     formVisible.value = false
     load()
@@ -184,6 +272,7 @@ onMounted(load)
             <div class="cfg-cell">
               <span class="c-name">{{ row.name }}</span>
               <div class="c-tags">
+                <span v-if="row.builtin" class="mini-tag is-builtin">{{ $t('内置') }}</span>
                 <span v-if="row.public" class="mini-tag is-public">{{ $t('公开') }}</span>
                 <span v-if="row.encrypted" class="mini-tag is-secret">{{ $t('加密') }}</span>
               </div>
@@ -200,6 +289,12 @@ onMounted(load)
         <el-table-column :label="$t('配置值')" min-width="220">
           <template #default="{ row }">
             <span v-if="row.encrypted" class="secret">••••••••</span>
+            <el-switch
+              v-else-if="row.type === 'bool'"
+              :model-value="row.value === 'true'"
+              disabled
+              size="small"
+            />
             <span v-else class="cfg-value" :title="row.value">{{ row.value || '—' }}</span>
           </template>
         </el-table-column>
@@ -221,7 +316,13 @@ onMounted(load)
             <el-button v-perm="'system:config:update'" link type="primary" @click="openEdit(row)">
               {{ $t('编辑') }}
             </el-button>
-            <el-button v-perm="'system:config:update'" link type="danger" @click="removeConfig(row)">
+            <el-button
+              v-if="!row.builtin"
+              v-perm="'system:config:update'"
+              link
+              type="danger"
+              @click="removeConfig(row)"
+            >
               {{ $t('删除') }}
             </el-button>
           </template>
@@ -245,24 +346,80 @@ onMounted(load)
 
     <el-dialog
       v-model="formVisible"
-      :title="isEdit ? $t('编辑参数') : $t('新增参数')"
-      width="600px"
+      :title="isEdit ? (isBuiltin ? $t('修改参数值') : $t('编辑参数')) : $t('新增参数')"
+      width="620px"
       append-to-body
       :close-on-click-modal="false"
       destroy-on-close
     >
+      <el-alert
+        v-if="isBuiltin"
+        class="builtin-alert"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="$t('系统内置参数不支持删除或修改参数名，只能修改参数值')"
+      />
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <div class="form-grid">
           <el-form-item :label="$t('配置键')" prop="key">
-            <el-input v-model="form.key" :placeholder="$t('如 site.title')" class="mono-input" />
+            <el-input v-model="form.key" :disabled="isEdit" :placeholder="$t('如 site.title')" class="mono-input" />
           </el-form-item>
           <el-form-item :label="$t('参数名称')" prop="name">
-            <el-input v-model="form.name" :placeholder="$t('如 站点标题')" />
+            <el-input v-model="form.name" :disabled="isBuiltin" :placeholder="$t('如 站点标题')" />
           </el-form-item>
         </div>
 
-        <el-form-item :label="$t('配置值')">
+        <div class="form-grid">
+          <el-form-item :label="$t('值类型')">
+            <el-select v-model="form.type" class="w-full" :disabled="isBuiltin" @change="onTypeChange">
+              <el-option v-for="o in typeOptions" :key="o.value" :label="$t(o.label)" :value="o.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="form.type === 'select'" :label="$t('候选项')">
+            <el-select
+              v-model="form.options"
+              class="w-full"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              :disabled="isBuiltin"
+              :placeholder="$t('输入候选项后回车')"
+            />
+          </el-form-item>
+        </div>
+
+        <el-form-item :label="$t('配置值')" prop="value">
+          <el-switch
+            v-if="form.type === 'bool'"
+            :model-value="form.value === 'true'"
+            :active-text="$t('开启')"
+            :inactive-text="$t('关闭')"
+            @change="(v: any) => (form.value = v ? 'true' : 'false')"
+          />
+          <el-input-number
+            v-else-if="form.type === 'int' || form.type === 'float'"
+            :model-value="form.value === '' ? undefined : Number(form.value)"
+            :min="editingRow?.min"
+            :max="editingRow?.max"
+            :step="form.type === 'float' ? 0.1 : 1"
+            controls-position="right"
+            style="width: 100%"
+            @change="(v: any) => (form.value = v === undefined || v === null ? '' : String(v))"
+          />
+          <el-select v-else-if="form.type === 'select'" v-model="form.value" class="w-full" filterable>
+            <el-option v-for="o in form.options ?? []" :key="o" :label="o" :value="o" />
+          </el-select>
           <el-input
+            v-else-if="form.type === 'text' || form.type === 'theme' || form.type === 'json'"
+            v-model="form.value"
+            type="textarea"
+            :rows="form.type === 'theme' ? 3 : 2"
+            :placeholder="form.type === 'json' || form.type === 'theme' ? $t('请输入合法 JSON') : $t('请输入参数值')"
+          />
+          <el-input
+            v-else
             v-model="form.value"
             :type="form.encrypted ? 'password' : 'text'"
             :show-password="form.encrypted"
@@ -272,23 +429,23 @@ onMounted(load)
 
         <div class="form-grid">
           <el-form-item :label="$t('分组')">
-            <el-input v-model="form.group" placeholder="default" />
+            <el-input v-model="form.group" :disabled="isBuiltin" placeholder="default" />
           </el-form-item>
           <el-form-item :label="$t('权限属性')">
             <div class="switch-col">
-              <el-switch v-model="form.public" :active-text="$t('公开')" :inactive-text="$t('私有')" />
+              <el-switch v-model="form.public" :disabled="isBuiltin" :active-text="$t('公开')" :inactive-text="$t('私有')" />
               <span class="switch-hint">{{ $t('公开参数允许未登录读取') }}</span>
             </div>
           </el-form-item>
         </div>
 
         <el-form-item :label="$t('加密存储')">
-          <el-switch v-model="form.encrypted" :active-text="$t('加密')" :inactive-text="$t('明文')" />
+          <el-switch v-model="form.encrypted" :disabled="isBuiltin" :active-text="$t('加密')" :inactive-text="$t('明文')" />
           <span class="switch-hint">{{ $t('密钥、令牌等敏感值建议加密，列表中将以掩码展示') }}</span>
         </el-form-item>
 
         <el-form-item :label="$t('备注')">
-          <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="255" show-word-limit />
+          <el-input v-model="form.remark" type="textarea" :rows="2" :disabled="isBuiltin" maxlength="255" show-word-limit />
         </el-form-item>
       </el-form>
 
@@ -334,6 +491,15 @@ onMounted(load)
     color: #b45309;
     background: #fef7e6;
   }
+
+  &.is-builtin {
+    color: var(--brand-700);
+    background: var(--brand-50);
+  }
+}
+
+.builtin-alert {
+  margin-bottom: 14px;
 }
 
 .cfg-key,

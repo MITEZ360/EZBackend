@@ -24,7 +24,7 @@ export const useEnvironmentStore = defineStore('environment', () => {
   /** 页头徽标文案：拿不到时退回环境标识本身 */
   const label = computed(() => current.value?.name || current.value?.env || '')
   const color = computed(() => current.value?.color || '')
-  /** 站点显示名（配置中心基础信息的 app.name）：页面标题与登录页/侧栏品牌名共用 */
+  /** 站点显示名（参数配置的 site.name，缺省回落 app.name）：页面标题与登录页/侧栏品牌名共用 */
   const siteName = computed(() => (current.value?.siteName ?? '').trim())
   /** 站点图标（配置中心基础信息的 app.icon）：侧栏、登录页品牌与浏览器标签页共用 */
   const siteIcon = computed(() => (current.value?.icon ?? '').trim())

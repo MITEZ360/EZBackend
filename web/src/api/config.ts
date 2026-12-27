@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { ConfigRow, ListQuery, PageResult } from './types'
+import type { ConfigRow, ConfigValueType, ListQuery, PageResult } from './types'
 
 export interface ConfigPayload {
   key: string
@@ -9,6 +9,8 @@ export interface ConfigPayload {
   encrypted: boolean
   public: boolean
   remark?: string
+  type?: ConfigValueType
+  options?: string[]
 }
 
 export const configApi = {
