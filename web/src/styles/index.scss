@@ -1,4 +1,5 @@
-/* 样式入口：顺序不可调换 —— 令牌 → Element 覆盖 → 基础层 */
+/* 样式入口：顺序不可调换 —— 令牌 → Element 覆盖 → 基础层 → 响应式 */
 @use './tokens.scss';
 @use './element.scss';
 @use './base.scss';
+@use './responsive.scss';

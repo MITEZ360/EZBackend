@@ -150,6 +150,8 @@ body:has(.shell) {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   box-shadow: var(--sh-xs);
+  /* 作为 grid/flex 子项时允许收缩到轨道宽度，避免长内容撑出视口 */
+  min-width: 0;
 }
 
 .card-pad {

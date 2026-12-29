@@ -205,6 +205,11 @@ onMounted(load)
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 22px;
+  flex-wrap: wrap;
+
+  > div:first-child {
+    min-width: 0;
+  }
 }
 
 /* ------------------------------------------------------------ 指标卡 */

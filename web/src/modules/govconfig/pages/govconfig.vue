@@ -906,15 +906,43 @@ onMounted(async () => {
 
 @media (max-width: 1000px) {
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .ns-card {
     position: static;
+    min-width: 0;
   }
 
   .form-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .card-head {
+    flex-wrap: wrap;
+  }
+
+  /* 环境切换按钮组在窄屏允许换行，避免横向顶出卡片 */
+  .env-bar .el-radio-group {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    max-width: 100%;
+  }
+
+  .env-bar .env-add {
+    flex: 1 1 140px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .env-tip {
+    margin: 0 12px 8px;
+  }
+
+  .hint.inline {
+    margin-left: 0;
   }
 }
 </style>

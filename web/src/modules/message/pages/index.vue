@@ -914,4 +914,34 @@ onMounted(async () => {
   color: var(--ink-400);
   line-height: 32px;
 }
+
+@media (max-width: 767px) {
+  .msg-tabs :deep(.el-tabs__header) {
+    padding: 0 10px;
+  }
+
+  .msg-row {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .msg-actions {
+    opacity: 1;
+  }
+
+  .pager {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .detail {
+    padding: 18px 16px;
+  }
+
+  .detail-head h2 {
+    font-size: 17px;
+  }
+}
 </style>

@@ -684,4 +684,38 @@ async function remove(lv: MembershipLevel) {
   margin: 2px 0 0;
   font-size: 12px;
 }
+
+@media (max-width: 767px) {
+  .summary {
+    gap: 14px 18px;
+    padding: 12px 14px;
+  }
+
+  .summary-tip {
+    margin-left: 0;
+    flex: 1 1 100%;
+  }
+
+  .level-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .form-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  /* 三个输入纵向排，删除按钮固定在首行右侧 */
+  .benefit-row {
+    grid-template-columns: minmax(0, 1fr) 32px;
+    gap: 6px 8px;
+
+    > .el-button {
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: center;
+      align-self: center;
+    }
+  }
+}
 </style>

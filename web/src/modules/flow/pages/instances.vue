@@ -228,4 +228,10 @@ onMounted(load)
 .record-name { margin-left: 8px; color: var(--ink-600); }
 .record-comment { display: block; margin-top: 3px; color: var(--ink-500); font-size: 12px; }
 .rollback { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 767px) {
+  .rollback .el-select,
+  .rollback .el-input {
+    width: 100% !important;
+  }
+}
 </style>

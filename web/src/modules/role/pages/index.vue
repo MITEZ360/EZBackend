@@ -723,6 +723,22 @@ onMounted(load)
   gap: 8px;
 }
 
+@media (max-width: 767px) {
+  .perm-tools {
+    flex-wrap: wrap;
+    gap: 6px;
+
+    .el-input {
+      flex: 1 1 100%;
+      width: 100% !important;
+    }
+
+    .el-button + .el-button {
+      margin-left: 0;
+    }
+  }
+}
+
 @media (max-width: 720px) {
   .form-grid,
   .scope-group {

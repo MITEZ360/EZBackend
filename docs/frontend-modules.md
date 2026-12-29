@@ -333,6 +333,29 @@ ls web/dist/assets | grep -iE "news|recharge|apikey|cluster|workflow"
 
 参考实现：`web/src/modules/user/pages/index.vue` 的「重置密码」弹窗。
 
+### 10.5 响应式（手机 / 平板 / 桌面）
+
+断点只有一处定义：`mobile ≤ 767px`、`tablet 768–1023px`、`desktop ≥ 1024px`。
+JS 侧见 `web/src/composables/useViewport.ts`（`BP_MOBILE` / `BP_TABLET`），
+CSS 侧见 `web/src/styles/responsive.scss`，两者由 `tests/composables/useViewport.spec.ts`
+与 `tests/styles/responsive.spec.ts` 校验一致，改动必须同步两边。
+
+- **布局外壳**（`BasicLayout.vue`）：桌面为可折叠固定侧栏（偏好存本地）；平板默认折叠为
+  图标栏，允许临时展开；手机改为左侧抽屉（宽度 `min(84vw, 300px)`），点顶栏菜单按钮开合，
+  点遮罩、按 Esc 或切换路由自动关闭。手机顶栏隐藏面包屑前缀（只留当前页名）、语言按钮、
+  用户文字信息与环境名称，语言切换收进用户下拉菜单。
+- **全局窄屏规则**（`responsive.scss`）：`.page` / 卡片 / `.toolbar` 收紧留白并纵向排布，
+  筛选输入铺满一行（覆盖内联固定宽度）；弹窗宽度改 `calc(100vw - 20px)`、右侧抽屉全屏；
+  表单项 label 换到控件上方；分页与提示框自适应宽度；表格固定列在手机改为普通列，
+  保留表格内部横向滚动；触摸设备上按钮/输入框最小高度 40px（小号控件 34px）。
+- **页面内规则**：多列栅格与固定像素尺寸（画布、图表卡、分栏）由页面自己的
+  `@media (max-width: 767px)` 处理；grid 轨道写 `minmax(0, 1fr)`，不要写 `1fr`，
+  否则长内容会撑出视口。
+- **新页面检查清单**：① 筛选控件放在 `.toolbar-left` / `.toolbar-right` 内，避免另起
+  固定像素宽度容器；② 用 `el-dialog` / `el-drawer` 默认尺寸即可，全局规则已兜底，
+  但内部自定义 grid 要补单列断点；③ 在 375px、768px、1280px 三个宽度检查无横向溢出；
+  ④ 新增微交互（抽屉开合、断点切换）配测试。
+
 ## 11. 主题与配色
 
 外观是用户级偏好，不是每个页面自己的事。规矩只有一条：**颜色只出现在

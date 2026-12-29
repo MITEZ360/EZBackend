@@ -469,4 +469,66 @@ onMounted(load)
 .config-id { font-family: var(--font-mono); font-size: 11px; color: var(--ink-500); }
 .assignee-row { display: flex; align-items: center; gap: 6px; width: 100%; margin-bottom: 6px; }
 .condition { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+
+@media (max-width: 900px) {
+  .designer {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .palette {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .palette-title {
+    margin: 0;
+  }
+
+  .palette-item {
+    width: auto;
+    margin: 0;
+  }
+
+  .palette-tip {
+    flex: 1 1 100%;
+    margin: 0;
+  }
+
+  .canvas-wrap {
+    height: 62vh;
+    min-height: 380px;
+  }
+}
+
+@media (max-width: 767px) {
+  .head-left {
+    width: 100%;
+  }
+
+  .head-left > .el-input {
+    flex: 1 1 100%;
+    width: 100% !important;
+  }
+
+  .node-list {
+    width: calc(100% - 24px);
+    max-height: 42%;
+  }
+
+  .assignee-row {
+    flex-wrap: wrap;
+
+    .el-select {
+      width: 100% !important;
+    }
+  }
+
+  .condition .el-select {
+    width: 100% !important;
+  }
+}
 </style>

@@ -25,7 +25,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:9000', changeOrigin: true },
+      // 默认连本机 9000 的全量服务；联调其它端口/发行版时用 VITE_API_TARGET 覆盖
+      '/api': { target: process.env.VITE_API_TARGET || 'http://127.0.0.1:9000', changeOrigin: true },
     },
   },
   build: {

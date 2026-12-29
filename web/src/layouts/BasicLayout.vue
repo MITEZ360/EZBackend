@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { getItem, setItem } from '@/utils/storage'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
-import { ArrowDown, Expand, Fold, Setting, SwitchButton, User } from '@element-plus/icons-vue'
+import { ArrowDown, Expand, Fold, Menu as MenuIcon, Setting, SwitchButton, User } from '@element-plus/icons-vue'
 import SideMenuItem from '@/components/SideMenuItem.vue'
 import MessageBell from '@/components/MessageBell.vue'
 import ThemeDrawer from '@/components/ThemeDrawer.vue'
+import { useViewport } from '@/composables/useViewport'
 import { useAuthStore } from '@/stores/auth'
 import { useEnvironmentStore } from '@/stores/environment'
 import { membershipApi } from '@/api/membership'
@@ -49,11 +50,49 @@ function onSwitchEnv(id: string) {
   env.jumpTo(target)
 }
 
-/** 侧栏折叠状态：本机偏好，不随账号同步 */
+/**
+ * 侧栏形态由视口决定：
+ * - 桌面（≥1024px）：固定侧栏，折叠偏好持久化到本地；
+ * - 平板（768–1023px）：默认折叠为图标栏，点按钮可临时展开，不写本地偏好；
+ * - 手机（≤767px）：固定侧栏改为抽屉，由顶栏菜单按钮开合，点遮罩/切路由/Esc 关闭。
+ */
 const SIDE_MINI_KEY = 'tenon.side.mini'
-const mini = ref(getItem(SIDE_MINI_KEY) === '1')
+const { isMobile, isTablet } = useViewport()
+const desktopMini = ref(getItem(SIDE_MINI_KEY) === '1')
+const tabletMini = ref(true)
+const mini = computed(() => {
+  if (isMobile.value) return false
+  return isTablet.value ? tabletMini.value : desktopMini.value
+})
+const mobileNavOpen = ref(false)
+
 /** 主题面板：外观设置常改常看，做成右侧抽屉而不是独立页面 */
 const themeOpen = ref(false)
+
+function toggleMini() {
+  if (isMobile.value) {
+    mobileNavOpen.value = !mobileNavOpen.value
+    return
+  }
+  if (isTablet.value) {
+    tabletMini.value = !tabletMini.value
+    return
+  }
+  desktopMini.value = !desktopMini.value
+  setItem(SIDE_MINI_KEY, desktopMini.value ? '1' : '0')
+}
+
+const navButtonLabel = computed(() => {
+  if (isMobile.value) return mobileNavOpen.value ? t('收起菜单') : t('展开菜单')
+  return mini.value ? t('展开菜单') : t('收起菜单')
+})
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && mobileNavOpen.value) mobileNavOpen.value = false
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 // 会员徽章：会员模块不在本产品里就不请求；模块在但未启用时也静默忽略。
 const membership = ref<MembershipSnapshot | null>(null)
@@ -89,12 +128,11 @@ const breadcrumbs = computed<string[]>(() => {
   return route.meta.title ? [route.meta.title as string] : []
 })
 
-function toggleMini() {
-  mini.value = !mini.value
-  setItem(SIDE_MINI_KEY, mini.value ? '1' : '0')
-}
-
 async function onCommand(cmd: string) {
+  if (cmd.startsWith('locale:')) {
+    void onLocaleChange(cmd.slice('locale:'.length) as AppLocale)
+    return
+  }
   if (cmd === 'profile') {
     router.push('/profile')
     return
@@ -126,16 +164,23 @@ watch(() => auth.user?.locale, (v) => { if (v) locale.value = normalizeLocale(v)
 watch(
   () => route.path,
   () => {
+    mobileNavOpen.value = false
     nextTick(() => {
       if (contentRef.value) contentRef.value.scrollTop = 0
     })
   },
 )
+
+// 切回桌面/平板时收起移动端抽屉，避免缩放窗口后残留遮罩
+watch(isMobile, (mobile) => {
+  if (!mobile) mobileNavOpen.value = false
+})
 </script>
 
 <template>
-  <div class="shell">
-    <aside class="side" :class="{ mini }">
+  <div class="shell" :class="{ 'is-mobile': isMobile }">
+    <div v-if="isMobile && mobileNavOpen" class="side-mask" aria-hidden="true" @click="mobileNavOpen = false" />
+    <aside class="side" :class="{ mini, 'is-mobile': isMobile, open: mobileNavOpen }">
       <div class="brand">
         <div class="logo">
           <img v-if="env.siteIcon" :src="env.siteIcon" alt="" />
@@ -166,8 +211,8 @@ watch(
     <div class="main">
       <header class="top">
         <span v-if="env.color" class="env-stripe" aria-hidden="true" />
-        <button class="icon-btn" :title="mini ? t('展开菜单') : t('收起菜单')" :aria-label="mini ? t('展开菜单') : t('收起菜单')" @click="toggleMini">
-          <el-icon :size="17"><Expand v-if="mini" /><Fold v-else /></el-icon>
+        <button class="icon-btn" :title="navButtonLabel" :aria-label="navButtonLabel" :aria-expanded="isMobile ? mobileNavOpen : !mini" @click="toggleMini">
+          <el-icon :size="17"><MenuIcon v-if="isMobile" /><Expand v-else-if="mini" /><Fold v-else /></el-icon>
         </button>
 
         <div class="crumb">
@@ -207,7 +252,7 @@ watch(
             </template>
           </el-dropdown>
           <el-dropdown trigger="click" @command="onLocaleChange">
-            <button class="icon-btn" :title="t('切换语言')" :aria-label="t('切换语言')">
+            <button class="icon-btn locale-btn" :title="t('切换语言')" :aria-label="t('切换语言')">
               <span class="locale-tag">{{ locale === 'en' ? 'EN' : '中' }}</span>
             </button>
             <template #dropdown>
@@ -251,6 +296,16 @@ watch(
                 <el-dropdown-item command="profile">
                   <el-icon><User /></el-icon>{{ t('个人中心') }}
                 </el-dropdown-item>
+                <!-- 窄屏顶栏放不下独立的语言按钮，收进用户菜单里 -->
+                <template v-if="isMobile">
+                  <el-dropdown-item disabled divided>{{ t('切换语言') }}</el-dropdown-item>
+                  <el-dropdown-item
+                    v-for="opt in SUPPORTED_LOCALES"
+                    :key="`locale-${opt.value}`"
+                    :command="`locale:${opt.value}`"
+                    :disabled="opt.value === locale"
+                  >{{ opt.label }}</el-dropdown-item>
+                </template>
                 <el-dropdown-item command="logout" divided>
                   <el-icon><SwitchButton /></el-icon>{{ t('退出登录') }}
                 </el-dropdown-item>
@@ -619,5 +674,104 @@ watch(
   overflow-x: hidden;
   /* 滚到边界后不再把滚动链传给 body，触控板下不会出现整页回弹 */
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ------------------------------------------------------------ 响应式 */
+/* 移动端侧栏遮罩：点击任意位置关闭抽屉 */
+.side-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(10, 12, 19, 0.46);
+}
+
+@media (max-width: 767px) {
+  .top {
+    gap: 6px;
+    padding: 0 8px;
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .top-right {
+    gap: 2px;
+  }
+
+  /* 窄屏面包屑只保留当前页名，避免长路径把右侧操作挤出视口 */
+  .crumb {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--top-fg);
+  }
+
+  .crumb span:not(.current) {
+    display: none;
+  }
+
+  .env-chip {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .env-name,
+  .env-caret {
+    display: none;
+  }
+
+  .locale-btn,
+  .divider,
+  .user-meta,
+  .user-chip .caret {
+    display: none;
+  }
+
+  .user-chip {
+    padding: 0;
+    gap: 0;
+  }
+
+  .avatar {
+    width: 32px;
+    height: 32px;
+  }
+
+  .side.is-mobile {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1001;
+    width: min(84vw, 300px);
+    padding-bottom: env(safe-area-inset-bottom);
+    transform: translateX(-100%);
+    transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: var(--sh-xl);
+
+    &.open {
+      transform: translateX(0);
+    }
+
+    .brand {
+      padding: 0 16px;
+    }
+
+    .side-nav :deep(.el-menu-item),
+    .side-nav :deep(.el-sub-menu__title) {
+      height: 46px;
+      line-height: 46px;
+      font-size: 14px;
+    }
+  }
 }
 </style>

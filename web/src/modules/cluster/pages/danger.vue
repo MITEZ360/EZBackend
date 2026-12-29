@@ -410,7 +410,62 @@ onMounted(load)
 
 @media (max-width: 900px) {
   .restart-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .restart-box {
+    min-width: 0;
+    padding: 14px;
+  }
+
+  .box-head {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .box-head code {
+    word-break: break-all;
+  }
+
+  .box-head + .box-desc {
+    min-height: 0;
+  }
+
+  .flush-box .el-button,
+  .flush-box .flush-input {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .flush-box .flush-input {
+    flex: 1 1 100%;
+  }
+
+  /* 节点名是主机名，可能比屏幕宽：允许换行，避免整行横向溢出 */
+  .node-picks {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .node-picks .el-checkbox {
+    height: auto;
+    margin-right: 0;
+    white-space: normal;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .node-picks :deep(.el-checkbox__label) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    white-space: normal;
+    word-break: break-all;
+    min-width: 0;
   }
 }
 </style>

@@ -831,10 +831,19 @@ onMounted(load)
 }
 
 @media (max-width: 900px) {
-  .stat-row,
+  .stat-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .form-grid,
   .form-grid-3,
   .ver-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 360px) {
+  .stat-row {
     grid-template-columns: 1fr;
   }
 }

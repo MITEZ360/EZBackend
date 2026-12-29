@@ -499,4 +499,46 @@ onMounted(load)
   justify-content: flex-end;
   padding: 14px 0 2px;
 }
+
+@media (max-width: 767px) {
+  /* 访问地址：协议 + 端口一行，主机输入独占下一行 */
+  .addr {
+    flex-wrap: wrap;
+  }
+
+  .addr > .el-select {
+    order: 1;
+    flex: 0 0 88px;
+    width: 88px !important;
+  }
+
+  .addr > .el-input-number {
+    order: 2;
+    flex: 1 1 0;
+    width: auto !important;
+    min-width: 0;
+  }
+
+  .addr > .el-autocomplete,
+  .addr > .el-input {
+    order: 3;
+    flex: 1 1 100%;
+    width: 100% !important;
+    min-width: 0;
+  }
+
+  .color-row {
+    flex-wrap: wrap;
+  }
+
+  .color-row .el-input {
+    flex: 1 1 140px;
+    width: auto !important;
+    min-width: 0;
+  }
+
+  .hint.inline {
+    margin: 4px 0 0;
+  }
+}
 </style>

@@ -316,7 +316,7 @@ const methodSummary = computed(() => {
 
 .kv {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
   margin: 0 16px;
   background: var(--line-soft);
@@ -329,6 +329,7 @@ const methodSummary = computed(() => {
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    min-width: 0;
     padding: 8px 11px;
     background: var(--bg-card);
   }
@@ -341,6 +342,7 @@ const methodSummary = computed(() => {
 
   dd {
     margin: 0;
+    min-width: 0;
     font-size: 12.5px;
     color: var(--ink-800);
     text-align: right;
@@ -448,11 +450,17 @@ const methodSummary = computed(() => {
   }
 
   .info-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 640px) {
+  .stat-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 360px) {
   .stat-row {
     grid-template-columns: 1fr;
   }

@@ -618,11 +618,28 @@ onMounted(() => loadTypes())
 
 @media (max-width: 900px) {
   .dict-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .type-list {
     max-height: 260px;
+  }
+}
+
+@media (max-width: 767px) {
+  .item-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .panel-head .el-input {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .head-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
   }
 }
 

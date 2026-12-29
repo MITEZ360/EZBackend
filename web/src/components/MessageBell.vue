@@ -143,6 +143,13 @@ onBeforeUnmount(() => store.stop())
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+@media (max-width: 767px) {
+  .bell {
+    width: 40px;
+    height: 40px;
+  }
+}
 </style>
 
 <style lang="scss">
