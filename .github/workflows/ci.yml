@@ -30,7 +30,7 @@ jobs:
       - name: 静态检查
         run: go vet ./...
       - name: 静态分析
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v1.64.8
           args: --timeout 6m
